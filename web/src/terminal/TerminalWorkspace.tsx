@@ -76,7 +76,13 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
   const mark=useCallback((id:string,patch:Flags)=>{
     setFlags(old=>({...old,[id]:{...old[id],...patch}}))
   },[])
-  const [rail,setRail]=useState(()=>setting('term.rail',window.innerWidth>1180?'yes':'no')==='yes')
+  const [rail,setRail]=useState(desktopRail)
+  useEffect(()=>{
+    const media=window.matchMedia('(max-width: 950px)')
+    const update=()=>setRail(desktopRail())
+    media.addEventListener('change',update)
+    return ()=>media.removeEventListener('change',update)
+  },[])
   const [prefs,setPrefs]=useState(preferences)
   const [files,setFiles]=useState(false)
   const directories=useRef(new Map<string,string>())
@@ -236,7 +242,7 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
       <div className="workbar">
         <div className="inline">
           {!full && <IconButton icon={PanelLeft} label={rail&&!filesOpen?'收起节点列表':'显示节点列表'} className={cx('term-rail-toggle',rail&&!filesOpen&&'active')}
-            onClick={()=>{const visible=filesOpen||!rail;setFiles(false);remember('term.rail',visible?'yes':'no');setRail(visible)}}/>}
+            onClick={()=>{const visible=filesOpen||!rail;setFiles(false);if(window.innerWidth>950)remember('term.rail',visible?'yes':'no');setRail(visible)}}/>}
           <Button icon={Plus} size="sm" variant="primary" onClick={add}>新建连接</Button>
           {tabs.length>0 && <Menu align="start" trigger={<Button size="sm" variant="ghost" icon={SquareTerminal} className="session-chooser" aria-label="切换终端">{openCount}/{tabs.length}<ChevronDown/></Button>}>
             <Item icon={Search} onClick={()=>setQuick('tabs')}>快速切换与查找<kbd>Alt ⇧ P</kbd></Item>
@@ -334,6 +340,10 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
       </Modal>}
     </div>
   </PaneContext.Provider>
+}
+
+function desktopRail(){
+  return window.innerWidth>950&&setting('term.rail',window.innerWidth>1180?'yes':'no')==='yes'
 }
 
 function NodeRail({activeID,onClose,tabs,focused,latest,phases,onSelect}:{

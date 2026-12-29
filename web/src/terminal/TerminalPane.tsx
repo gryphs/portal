@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParentTabState, useParentTabsetState, type TabNode } from 'react-resizable-panels'
 import {
-  ArrowDown, ArrowUp, CaseSensitive, Check, ChevronDown, ChevronUp, Clipboard, Columns2,
+  ArrowDown, CaseSensitive, Check, ChevronDown, ChevronUp, Clipboard, Columns2,
   Copy, Download, Ellipsis, Eraser, FileCode2, FolderOpen, Keyboard, KeyboardOff, LoaderCircle, LockKeyhole,
   Pencil, PlusSquare, Power, RefreshCw, Search, X,
 } from 'lucide-react'
@@ -11,6 +11,7 @@ import { Actions, Button, IconButton, Item, Menu, MenuDivider, Modal, Notice, us
 import { useWorkspace } from '../workspace'
 import { TerminalEngine, themes, type Phase, type Target, type TerminalAction } from './engine'
 import { useTerm } from './TerminalWorkspace'
+import { Keypad } from './Keypad'
 import { Commands } from './Commands'
 import { unsafePaste, validCommand } from './commandText'
 
@@ -41,6 +42,7 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
   const [multiline,setMultiline]=useState('')
   const [menu,setMenu]=useState<{x:number;y:number} | null>(null)
   const [snips,setSnips]=useState(false)
+  const [expanded,setExpanded]=useState(false)
   const [control,setControl]=useState(false)
   const [locked,setLocked]=useState(false)
   const activity=useRef<''|'output'|'bell'>('')
@@ -67,6 +69,7 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
     engine.current?.setLocked(!locked)
     setLocked(!locked)
     setControl(false)
+    setExpanded(false)
     mark(tab.id,{locked:!locked})
     focus()
   }
@@ -126,6 +129,7 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
           setMultiline('')
           setSnips(false)
           setControl(false)
+          setExpanded(false)
         }
         setPhase(value)
         setHint(detail || '')
@@ -152,6 +156,7 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
   },[tab.id])
 
   useEffect(()=>{engine.current?.apply(prefs)},[prefs])
+  useEffect(()=>{if(!front)setControl(false)},[front])
   useEffect(()=>{
     if (shown) engine.current?.resize()
     if (!front || searchOpen || multiline || snips || !el.current) return
@@ -192,7 +197,7 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
   const searchNext=(forward:boolean)=>engine.current?.find(query,forward,sensitive)
   function key(data:string) {
     const term=engine.current?.terminal
-    if (!term||!editable) return
+    if (!term||!editable||term.options.disableStdin||!shown) return
     term.input(data,true)
     term.focus()
   }
@@ -234,13 +239,8 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
           <button key={id} disabled={id==='paste'&&!editable} role="menuitem" className="dropdown-item" onClick={()=>{setMenu(null);handleAction(id)}}><Icon/>{label}</button>)}
       </div>}
     </div>
-    {editable&&<div className="term-keybar">
-      <button onClick={()=>key('\x1b')}>Esc</button><button onClick={()=>key('\t')}>Tab</button>
-      <button className={control?'active':''} onClick={()=>{setControl(!control);focus()}}>Ctrl</button>
-      <button onClick={()=>key('\x03')}>^C</button>
-      <button aria-label="向左" onClick={()=>key('\x1b[D')}>←</button><button aria-label="向下" onClick={()=>key('\x1b[B')}><ArrowDown/></button>
-      <button aria-label="向上" onClick={()=>key('\x1b[A')}><ArrowUp/></button><button aria-label="向右" onClick={()=>key('\x1b[C')}>→</button>
-    </div>}
+    {editable&&<Keypad control={control} setControl={setControl} expanded={expanded} setExpanded={setExpanded}
+      focus={focus} application={()=>!!engine.current?.terminal.modes.applicationCursorKeysMode} send={key}/>}
     <div className="term-foot">
       <span className="connection-label" title={connection(target)+(sessionID?' · 会话 '+sessionID.slice(0,8):'')}>
         <LockKeyhole className={'phase-'+phase}/><b className="truncate">{connection(target)}</b>
@@ -255,6 +255,7 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
       <Menu trigger={<Button variant="ghost" className="icon-btn" size="sm" aria-label="终端菜单" icon={Ellipsis}/>}>
         <Item icon={Copy} onClick={()=>handleAction('copy')}>复制选区</Item>
         <Item icon={Clipboard} disabled={!editable} onClick={()=>handleAction('paste')}>粘贴</Item>
+        <Item icon={Keyboard} disabled={!editable} onClick={()=>{setExpanded(!expanded);setControl(false);focus()}}>{expanded?'收起辅助键盘':'打开辅助键盘'}</Item>
         <Item icon={Eraser} onClick={()=>{engine.current?.terminal.clear();focus()}}>清空回滚记录</Item>
         <Item icon={Download} onClick={save}>导出文本</Item>
         <MenuDivider/>
