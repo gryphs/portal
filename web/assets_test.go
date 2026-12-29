@@ -112,3 +112,28 @@ func TestEmbeddedReleaseAssets(t *testing.T) {
 	}
 	t.Logf("%d assets, %d precompressed", len(list), compressed)
 }
+
+func TestVerificationWorkerPolicy(t *testing.T) {
+	fixtures := fstest.MapFS{
+		"assets/checksum.worker-123.js": {Data: []byte("worker")},
+		"assets/app-abc.js":             {Data: []byte("app")},
+		"assets/checksum.worker-a.css":  {Data: []byte("test")},
+		"index.html":                    {Data: []byte("html")},
+	}
+	for name := range fixtures {
+		w := httptest.NewRecorder()
+		w.Header().Set("Content-Security-Policy", "script-src 'self'")
+		serve(fixtures).ServeHTTP(w, httptest.NewRequest("GET", "/"+name, nil))
+		policy := w.Header().Get("Content-Security-Policy")
+		if strings.Contains(policy, "'unsafe-eval'") || w.Code != 200 {
+			t.Fatal(name, policy, w.Code)
+		}
+		if name == "assets/checksum.worker-123.js" {
+			if !strings.Contains(policy, "'wasm-unsafe-eval'") || !strings.Contains(policy, "connect-src 'none'") || strings.Contains(policy, "'self'") {
+				t.Fatal(policy)
+			}
+		} else if policy != "script-src 'self'" {
+			t.Fatal("unexpected policy", name, policy)
+		}
+	}
+}

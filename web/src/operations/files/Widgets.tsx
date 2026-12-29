@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { ChevronRight, CornerDownLeft, File, FileArchive, FileCode2, FileText, Folder, HardDrive, Link, Pencil, Shield } from 'lucide-react'
+import type { Target } from '../shared'
+import { checksum } from './checksum'
 import { dateTime } from '../../format'
 import { Button, CopyButton, IconButton, Modal, TextInput } from '../../ui'
-import { maxEdit, names, validPath, type Entry } from './model'
+import { maxEdit, maxTransfer, names, validPath, type Entry } from './model'
 
 export function FileIcon({entry}:{entry:Entry}){
   if(entry.kind==='dir')return <Folder className="folder-icon"/>
@@ -46,7 +49,10 @@ export function Breadcrumbs({path,navigate}:{path:string;navigate:(p:string)=>vo
   </div>
 }
 
-export function Details({entry,close}:{entry:Entry;close:()=>void}){
+export function Details({entry,close,node}:Target&{entry:Entry;close:()=>void}){
+  const canVerify=entry.kind==='file'&&entry.size<=maxTransfer
+  const hash=useQuery({queryKey:['file-checksum',node.id,node.revision,entry.path,entry.version],enabled:false,
+    queryFn:({signal})=>checksum(node,entry,signal),gcTime:0})
   return <Modal title="文件属性" description={entry.name} onClose={close}>
     <dl className="data-lines">
       <div><dt>位置</dt><dd className="mono">{entry.path}<CopyButton text={entry.path}/></dd></div>
@@ -55,6 +61,11 @@ export function Details({entry,close}:{entry:Entry;close:()=>void}){
       <div><dt>修改时间</dt><dd>{dateTime(entry.modified,true)}</dd></div>
       <div><dt>UID / GID</dt><dd>{entry.uid} / {entry.gid}</dd></div>
       <div><dt>权限</dt><dd className="mono">{entry.permissions} ({entry.mode})</dd></div>
+      {canVerify&&<div><dt>SHA-256</dt><dd className="file-hash">
+        {hash.data?<span className="inline"><code>{hash.data.digest}</code><CopyButton text={hash.data.digest} label="复制 SHA-256"/></span>:
+          <Button size="sm" busy={hash.isFetching} onClick={()=>hash.refetch()}>计算摘要</Button>}
+        {hash.error&&<p className="danger small">{hash.error.message}</p>}
+      </dd></div>}
     </dl>
     {entry.kind==='link'&&<p className="ops-caption">出于安全考虑，文件工具不打开符号链接的目标。</p>}
     {entry.kind==='file'&&entry.size>maxEdit&&<p className="ops-caption">在线编辑限 1 MiB 以内的 UTF-8 文本文件。</p>}

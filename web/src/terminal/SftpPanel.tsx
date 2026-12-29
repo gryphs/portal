@@ -108,7 +108,7 @@ export default function SftpPanel({node,directory,editable,remember,close,insert
       <span>{disabled?'目录不可用':visible.length+' 项'}</span>
       <Button icon={FolderInput} disabled={disabled||!editable} variant="ghost" size="sm" onClick={()=>fill(path,true)}>填入 cd 命令</Button>
     </div>
-    {sheet?.type==='info'&&<Details entry={sheet.entry} close={done}/>}
+    {sheet?.type==='info'&&<Details node={node} entry={sheet.entry} close={done}/>}
     {sheet?.type==='transfer'&&<Transfer files={sheet.files} entry={sheet.entry} path={path} node={node} close={done} saved={()=>void query.refetch()}/>}
     {sheet?.type==='mkdir'&&<ActionDialog action="mkdir" node={node} path={path} close={done} saved={saved}/>}
     {sheet?.type==='editor'&&<Suspense fallback={<Loading/>}>

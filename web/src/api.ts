@@ -94,7 +94,7 @@ export const nodePath = (node: NodeInfo, feature: string) => 'hosts/' + node.id 
 export const nodePost = <T = void>(node: NodeInfo, feature: string, body: unknown, signal?: AbortSignal) =>
   post<T>(nodePath(node, feature), body, { revision: node.revision, signal })
 
-export async function upload(node: NodeInfo, path: string, file: File, progress: (fraction: number) => void, signal: AbortSignal, retry = true): Promise<void> {
+export async function upload(node: NodeInfo, path: string, file: File, digest:string, progress: (fraction: number) => void, signal: AbortSignal, retry = true): Promise<void> {
   const original = csrf
   try {
     await new Promise<void>((resolve, reject) => {
@@ -107,9 +107,17 @@ export async function upload(node: NodeInfo, path: string, file: File, progress:
       req.setRequestHeader('X-Portal-CSRF', csrf)
       req.setRequestHeader('X-Portal-Revision', String(node.revision))
       req.setRequestHeader('Content-Type', 'application/octet-stream')
+      req.setRequestHeader('X-Portal-SHA256',digest)
       req.responseType = 'json'
       req.upload.onprogress = e => { if (e.lengthComputable) progress(e.loaded / e.total) }
-      req.onload = () => req.status === 204 ? resolve() : reject(failure(req.response, req.status, original !== csrf))
+      req.onload = () => {
+        if(req.status!==204){reject(failure(req.response,req.status,original!==csrf));return}
+        if(original!==csrf||signal.aborted){reject(new Error('传输已中止，请检查文件状态'));return}
+        if(req.getResponseHeader('X-Portal-SHA256')!==digest){
+          reject(new Error('未收到一致的校验结果，请检查远端文件'));return
+        }
+        resolve()
+      }
       req.onerror = () => reject(new APIError('network', '上传中断，请核对远程文件状态'))
       req.onabort = () => reject(new Error('上传已取消'))
       req.onloadend = () => signal.removeEventListener('abort', abort)
@@ -117,7 +125,7 @@ export async function upload(node: NodeInfo, path: string, file: File, progress:
     })
   } catch (err) {
     if (retry && err instanceof APIError && err.code === 'verify' && promptForProof && await promptForProof() && original === csrf) {
-      return upload(node, path, file, progress, signal, false)
+      return upload(node, path, file, digest, progress, signal, false)
     }
     throw err
   }

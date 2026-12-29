@@ -20,7 +20,7 @@ const labels:Record<string,string>={
   'terminal.open':'打开 SSH 终端','terminal.resume':'恢复 SSH 会话','terminal.close':'关闭 SSH 终端','terminal.disconnect':'单独断开终端','service.start':'启动服务','service.stop':'停止服务','service.restart':'重启服务','service.reload':'重载配置',
   'service.enable':'启用自启','service.disable':'禁用自启','logs.read':'读取日志','disk.usage':'目录分析','disk.large':'查找大文件',
   'file.create':'创建文件','file.edit':'编辑文件','file.read':'读取文本','file.rename':'移动文件','file.mkdir':'新建目录','file.chmod':'修改文件权限','file.delete':'删除文件',
-  'file.relay':'跨节点复制','file.download':'下载文件','file.upload':'上传文件','jail.banip':'封禁 IP','jail.unbanip':'解除封禁','jail.maxretry':'调整失败阈值','jail.bantime':'调整封禁时长',
+  'file.checksum':'校验文件','file.relay':'跨节点复制','file.download':'下载文件','file.upload':'上传文件','jail.banip':'封禁 IP','jail.unbanip':'解除封禁','jail.maxretry':'调整失败阈值','jail.bantime':'调整封禁时长',
   'firewall.add':'添加入站规则','firewall.remove':'移除入站规则',
 }
 const results:Record<string,string>={ok:'成功',started:'开始',denied:'拒绝',failed:'失败'}

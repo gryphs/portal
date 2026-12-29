@@ -177,7 +177,7 @@ export default function Files({node}:Target){
     </section>
     {sheet?.type==='relay'&&<Relay entry={sheet.entry} node={node} close={close}/>}
     {sheet?.type==='action'&&<ActionDialog action={sheet.action} entry={sheet.entry} path={path} node={node} close={close} saved={saved}/>}
-    {sheet?.type==='info'&&<Details entry={sheet.entry} close={close}/>}
+    {sheet?.type==='info'&&<Details node={node} entry={sheet.entry} close={close}/>}
     {sheet?.type==='transfer'&&<Transfer files={sheet.files} entry={sheet.entry} path={path} node={node} close={close} saved={()=>void query.refetch()}/>}
     {sheet?.type==='editor'&&<Suspense fallback={<Modal title="文件编辑器" onClose={close}><Loading/></Modal>}>
       <Editor entry={sheet.entry} path={path} node={node} close={close} saved={saved}/>

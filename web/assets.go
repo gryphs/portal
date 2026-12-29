@@ -129,6 +129,11 @@ func serve(files fs.FS) http.Handler {
 				}
 			}
 		}
+		// A file digest worker has no network access and imports no other code.
+		// Limit WebAssembly compilation to this embedded worker, never the page.
+		if strings.HasPrefix(name, "assets/checksum.worker-") && strings.HasSuffix(name, ".js") {
+			h.Set("Content-Security-Policy", "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+		}
 		h.Set("Content-Type", kind)
 		h.Set("Content-Length", strconv.FormatInt(size, 10))
 		if asset {

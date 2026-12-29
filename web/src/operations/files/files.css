@@ -127,3 +127,14 @@
 .relay-progress .row { flex-wrap: wrap }
 .relay-receipt .pin-value { margin: 0 }
 .relay-receipt code { word-break: break-all }
+
+.transfer-item .grow { min-width: 0 }
+.file-progress { margin-top: 6px; flex-wrap: wrap }
+.file-verified { margin-top: 5px }
+.file-verified details { margin-top: 7px; color: var(--muted); font-size: 12px }
+.file-verified summary { cursor: pointer; color: var(--blue); width: fit-content }
+.file-verified .inline { margin: 4px 0 }
+.file-verified code,.file-hash code { overflow-wrap: anywhere; min-width: 0; font-size: 11px; user-select: all; line-height: 1.65 }
+.file-check-option { display: flex; align-items: center; gap: 16px; justify-content: space-between; font-size: 13px; padding: 5px 0 }
+.file-check-option b { color: var(--fg); font-weight: 550 }
+.file-check-option p { margin: 3px 0 0; color: var(--muted); font-size: 12px; line-height: 1.7 }

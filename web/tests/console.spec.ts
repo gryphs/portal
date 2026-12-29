@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Locator } from '@playwright/test'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { TOTP } from 'otpauth'
 
@@ -288,6 +289,30 @@ async function files(page:Page) {
   await d.getByRole('textbox').fill('changed.json')
   await button(d,'永久删除').click()
   await expect(page.locator('.files-table').getByText('changed.json')).toHaveCount(0)
+  // Exceed the native one-shot threshold. Compare the worker with a separate
+  // implementation, then check the receipt, the download and the saved file.
+  const buffer=Buffer.alloc(3*1024*1024+15,'Portal 文件校验')
+  const expected=createHash('sha256').update(buffer).digest('hex')
+  const file='large.bin'
+  await page.locator('input[type="file"]').setInputFiles({name:file,mimeType:'application/octet-stream',buffer})
+  await button(d,'上传 1 个文件').click()
+  await expect(d).toContainText('已核验 SHA-256',{timeout:15000})
+  await d.getByText('查看摘要').click()
+  await expect(d).toContainText('WebAssembly')
+  await expect(d).toContainText(expected)
+  await button(d,'关闭').last().click()
+  await button(page,file+' 更多操作').click()
+  await page.getByRole('menuitem',{name:'属性',exact:true}).click()
+  await button(d,'计算摘要').click()
+  await expect(d).toContainText(expected)
+  await button(d,'关闭').click()
+  await button(page,'下载 '+file).click()
+  const saveBinary=page.waitForEvent('download')
+  await button(d,'开始下载').click()
+  const saved=await saveBinary
+  expect(createHash('sha256').update(readFileSync(await saved.path())).digest('hex')).toBe(expected)
+  await expect(d).toContainText('已核验 SHA-256')
+  await button(d,'关闭').last().click()
 }
 
 async function modules(page:Page) {

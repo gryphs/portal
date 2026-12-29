@@ -116,7 +116,7 @@ func headers(h http.Header, host string) {
 	h.Set("Strict-Transport-Security", "max-age=86400")
 	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
 	h.Set("Cache-Control", "no-store")
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' wss://"+host+"; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' wss://"+host+"; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'")
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
