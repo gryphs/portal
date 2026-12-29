@@ -70,6 +70,7 @@ func New(parent context.Context, cfg Config) (*Server, error) {
 	s.terminalRoutes()
 	s.snippetRoutes()
 	s.connectionRoutes()
+	s.diagnosticRoutes()
 	s.wg.Go(s.sweep)
 	return s, nil
 }
@@ -140,7 +141,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	origin := r.Header.Values("Origin")
-	needsOrigin := r.Method != http.MethodGet || strings.HasSuffix(r.URL.Path, "/terminal")
+	needsOrigin := r.Method != http.MethodGet || strings.HasSuffix(r.URL.Path, "/terminal") || r.URL.Path == "/api/diagnostics/ws"
 	if (needsOrigin || len(origin) > 0) && (len(origin) != 1 || !strings.EqualFold(origin[0], "https://"+r.Host)) {
 		reject(w, errOrigin)
 		return

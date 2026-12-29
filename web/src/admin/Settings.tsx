@@ -4,6 +4,7 @@ import { Download, Fingerprint, KeyRound, Laptop, LockKeyhole, LogOut, Monitor, 
 import { toast } from 'sonner'
 import { api, message, post, remove } from '../api'
 import { PasswordForm } from '../auth'
+import { ConnectionCheck } from './ConnectionCheck'
 import { LiveTerminals } from './LiveTerminals'
 import { Enrollment, FactorFields } from './Enrollment'
 import { dateTime, download, duration } from '../format'
@@ -81,6 +82,7 @@ function Account(){
         </div>
         <Button size="sm" onClick={()=>setPanel('recovery')}>重新生成</Button>
       </div>}
+      <ConnectionCheck/>
     </div>
     {panel==='mfa'&&!me.profile.mfa&&<Enrollment close={close} showRecovery={showRecovery}/>}
     {(panel==='mfa'&&me.profile.mfa||panel==='recovery')&&<FactorChange close={close} disable={panel==='mfa'}/>}
