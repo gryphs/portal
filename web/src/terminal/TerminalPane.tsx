@@ -18,7 +18,7 @@ const snippets = [
 ]
 
 export function TerminalPane({tab}:{tab:TabNode<Target>}) {
-  const {active,focused,prefs,change,select,status,close,rename}=useTerm()
+  const {active,full,focused,prefs,change,select,status,close,rename}=useTerm()
   const {hosts,connect,go}=useWorkspace()
   const confirm=useConfirm()
   const node=hosts.find(h=>h.id===tab.data.id)
@@ -49,7 +49,7 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
   const stale=!node||node.revision!==target.revision
   const code=themes[prefs.palette]
   const focus=()=>requestAnimationFrame(()=>{
-    if (el.current?.offsetWidth && !document.querySelector('[role=dialog]')) engine.current?.focus()
+    if (el.current?.offsetWidth && el.current.closest('.term-pane.front') && !document.querySelector('[role=dialog]')) engine.current?.focus()
   })
   const showSearch=()=>{
     setSearchOpen(true)
@@ -110,8 +110,18 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
   useEffect(()=>{engine.current?.apply(prefs)},[prefs])
   useEffect(()=>{
     if (shown) engine.current?.resize()
-    if (front && !searchOpen && !multiline && !snips) focus()
-  },[shown,front,searchOpen,multiline,snips,open])
+    if (!front || searchOpen || multiline || snips || !el.current) return
+    // A dock can temporarily hide its panels while measuring a new split
+    // or focus-mode layout. Wait for the first visible frame of this pane.
+    const element=el.current
+    const observer=new ResizeObserver(()=>{
+      if (!element.offsetWidth || !element.offsetHeight) return
+      observer.disconnect()
+      focus()
+    })
+    observer.observe(element)
+    return ()=>observer.disconnect()
+  },[shown,front,full,searchOpen,multiline,snips,open])
   useEffect(()=>{
     if (shown && setState?.isActive) select(tab.id)
   },[shown,setState?.isActive,tab.id,select])

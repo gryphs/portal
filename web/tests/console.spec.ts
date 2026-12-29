@@ -1,0 +1,257 @@
+import { expect, test, type Page, type Locator } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { TOTP } from 'otpauth'
+
+interface Node {
+  name: string
+  port: number
+  privateKey: string
+  fingerprint: string
+}
+const state: { admin:string; login:string; ssh:string; nodes:Node[] } =
+  JSON.parse(readFileSync(process.env.PORTAL_E2E_STATE!, 'utf8'))
+const [edge,api] = state.nodes
+const button = (root:Page|Locator, name:string) => root.getByRole('button',{name,exact:true})
+const nav = (page:Page,name:string) => button(page.getByRole('navigation'),name).click()
+
+async function login(page:Page) {
+  await page.getByPlaceholder('输入平台账号').fill(state.admin)
+  await page.getByPlaceholder('输入密码').fill(state.login)
+  await button(page,'登录').click()
+}
+
+async function provision(page:Page) {
+  const d=page.getByRole('dialog')
+  await button(page,'添加节点').click()
+  await d.getByLabel('节点名称').fill(edge.name)
+  await d.getByLabel('分组').fill('生产环境')
+  await d.getByLabel('IP 地址或域名').fill('127.0.0.1')
+  await d.getByLabel('SSH 端口').fill(String(edge.port))
+  await button(d,'获取指纹').click()
+  await expect(d.getByText(edge.fingerprint,{exact:true})).toBeVisible()
+  await expect(button(d,'下一步')).toBeDisabled()
+  await d.getByRole('checkbox').check()
+  await button(d,'下一步').click()
+  await button(d,'密码').click()
+  await d.getByPlaceholder('输入远程用户密码').fill(state.ssh)
+  await button(d,'测试连接并保存').click()
+  await expect(d).toBeHidden()
+
+  const result = await page.evaluate(async ({nodes,ssh})=>{
+    const {csrf}=await (await fetch('/api/session')).json()
+    for (const [i,n] of nodes.entries()) {
+      if (!i) continue
+      const credential=i%2?{mode:'key',privateKey:n.privateKey}:{mode:'password',password:ssh}
+      const r=await fetch('/api/hosts',{method:'POST',headers:{'X-Portal-CSRF':csrf,'Content-Type':'application/json'},
+        body:JSON.stringify({name:n.name,address:'127.0.0.1',user:'root',port:n.port,group:['生产环境','生产环境','数据库','数据库','预发布','计算节点'][i],tags:[],fingerprint:n.fingerprint,credential})})
+      if(!r.ok) return 'create '+r.status
+    }
+    const raw=await (await fetch('/api/hosts')).text()
+    if(raw.includes(ssh)||raw.includes('PRIVATE KEY'))return 'credential disclosure'
+    return JSON.parse(raw).length
+  },{nodes:state.nodes,ssh:state.ssh})
+  expect(result).toBe(state.nodes.length)
+  await page.reload()
+  await expect(page.getByRole('heading',{name:'集群概览'})).toBeVisible()
+}
+
+async function terminal(page:Page) {
+  await button(page,'连接 '+edge.name).click()
+  const pane = page.locator('.term-pane:visible')
+  const rows = (n:number) => pane.nth(n).locator('.xterm-rows')
+  const terminalInput = (n:number) => pane.nth(n).locator('.xterm-helper-textarea')
+  await expect(rows(0)).toContainText('fixture$')
+  await expect(terminalInput(0)).toBeFocused()
+  await page.keyboard.type('edge-only')
+  await page.keyboard.insertText('中文')
+  await expect(rows(0)).toContainText('edge-only中文')
+  await button(page,'向右分屏').click()
+  const d=page.getByRole('dialog')
+  await d.getByText(api.name,{exact:true}).click()
+  await expect(pane).toHaveCount(2)
+  await expect(rows(1)).toContainText('fixture$')
+  await expect(terminalInput(1)).toBeFocused()
+  await page.keyboard.type('api-only')
+  await expect(rows(1)).toContainText('api-only')
+  await expect(rows(0)).not.toContainText('api-only')
+  const first=await pane.first().boundingBox(), second=await pane.last().boundingBox()
+  expect(first!.height).toBeGreaterThan(200)
+  expect(first!.width).toBeGreaterThan(230)
+  expect(second!.x).toBeGreaterThan(first!.x+first!.width-1)
+  const divider=page.locator('.dock-divider')
+  const box=await divider.boundingBox()
+  await page.mouse.move(box!.x+box!.width/2,box!.y+box!.height/2)
+  await page.mouse.down()
+  await page.mouse.move(box!.x+70,box!.y+box!.height/2,{steps:8})
+  await page.mouse.up()
+  await expect.poll(async()=> (await pane.first().boundingBox())!.width).toBeGreaterThan(first!.width+40)
+  await page.keyboard.press('Alt+1')
+  await expect(terminalInput(0)).toBeFocused()
+  await page.keyboard.press('Control+Shift+f')
+  const search=page.getByPlaceholder('搜索终端输出')
+  await search.fill('edge-only')
+  await search.press('Escape')
+  await expect(terminalInput(0)).toBeFocused()
+  await terminalInput(0).evaluate(input=>{
+    const clipboardData=new DataTransfer()
+    clipboardData.setData('text/plain','line_1\nline_2')
+    input.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}))
+  })
+  await expect(d.getByLabel('待粘贴内容')).toHaveValue('line_1\nline_2')
+  await button(d,'取消').click()
+  await expect(rows(0)).not.toContainText('line_1')
+  await nav(page,'集群概览')
+  await expect(pane).toHaveCount(0)
+  await nav(page,'SSH 工作台')
+  await expect(rows(0)).toContainText('edge-only中文')
+  await expect(rows(1)).toContainText('api-only')
+  await button(page,'专注模式').click()
+  await expect(page.locator('.term-pane.front .xterm-helper-textarea')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(button(page,'退出专注模式')).toBeVisible()
+  await button(page,'退出专注模式').click()
+  await button(page,'关闭 '+api.name).click()
+  await button(d,'关闭会话').click()
+  await expect(pane).toHaveCount(1)
+  await expect(rows(0)).toContainText('edge-only中文')
+  await button(page,'关闭 '+edge.name).click()
+  await button(d,'关闭会话').click()
+  await expect(page.locator('.terminal-welcome')).toBeVisible()
+}
+
+async function compact(page:Page, selector:string) {
+  for(const width of [390,320]) {
+    await page.setViewportSize({width,height:844})
+    await expect(page.locator(selector+' tbody tr').first()).toBeVisible()
+    await expect.poll(()=>page.locator(selector).evaluate(t=>{
+      const list=t.parentElement!
+      return Math.max(list.scrollWidth-list.clientWidth,document.documentElement.scrollWidth-innerWidth)
+    })).toBeLessThanOrEqual(1)
+    const cell=page.locator(selector+' tbody tr').first().locator('td:last-child button').last()
+    const box=await cell.boundingBox()
+    expect(box!.x+box!.width).toBeLessThanOrEqual(width)
+  }
+  await page.setViewportSize({width:1440,height:940})
+}
+
+async function files(page:Page) {
+  await nav(page,'文件管理')
+  await button(page,'新建文件').click()
+  const d=page.getByRole('dialog'),f='portal-ui.json'
+  const original='{"title":"测试文本"}\n'
+  await d.getByLabel('文件名').fill(f)
+  await d.locator('.cm-content').click()
+  await page.keyboard.insertText(original)
+  await button(d,'创建文件').click()
+  await expect(d).toBeHidden()
+  await compact(page,'.files-table')
+  await page.getByText(f,{exact:true}).click()
+  await expect(d.locator('.cm-content')).toContainText('测试文本')
+  await d.locator('.cm-content').click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('second')
+  await button(page,'对比更改').click()
+  await expect(d.locator('.cm-changedLine').first()).toBeVisible()
+  await button(d,'保存修改').click()
+  await button(page,'写入文件').click()
+  await expect(d).toBeHidden()
+  await button(page,'下载 '+f).click()
+  const ready=page.waitForEvent('download')
+  await button(page,'开始下载').click()
+  const downloaded=await ready
+  expect(readFileSync(await downloaded.path(),'utf8')).toBe(original+'second')
+  await button(d,'关闭').last().click()
+  await page.getByText(f,{exact:true}).click({button:'right'})
+  await page.getByRole('menuitem',{name:'重命名或移动'}).click()
+  await d.getByLabel('名称',{exact:true}).fill('changed.json')
+  await button(d,'保存修改').click()
+  await expect(d).toBeHidden()
+  await button(page,'changed.json 更多操作').click()
+  await page.getByRole('menuitem',{name:'删除'}).click()
+  await expect(button(d,'永久删除')).toBeDisabled()
+  await d.getByRole('textbox').fill('changed.json')
+  await button(d,'永久删除').click()
+  await expect(page.locator('.files-table').getByText('changed.json')).toHaveCount(0)
+}
+
+async function modules(page:Page) {
+  const d=page.getByRole('dialog')
+  await nav(page,'系统服务')
+  await compact(page,'.unit-table')
+  await button(page,'nginx.service 操作').click()
+  await page.getByRole('menuitem',{name:'停止',exact:true}).click()
+  await expect(d).toContainText('systemctl stop nginx.service')
+  await button(d,'停止').click()
+  await expect(page.locator('.unit-table tr').filter({hasText:'nginx.service'})).toContainText('dead')
+  await nav(page,'系统日志')
+  await expect(page.getByText(/配置已加载/).first()).toBeVisible()
+  await nav(page,'存储分析')
+  await button(page,'开始扫描').click()
+  await expect(page.locator('.disk-table .entry-name[title="/var"]')).toBeVisible()
+  await button(page,'查找大文件').click()
+  await button(page,'开始扫描').click()
+  await expect(page.getByText(/archive.tar/).first()).toBeVisible()
+  await nav(page,'安全中心')
+  await expect(page.getByText(/192.0.2.123/).first()).toBeVisible()
+  await nav(page,'防火墙')
+  await expect(page.getByText(/443/).first()).toBeVisible()
+  await nav(page,'审计日志')
+  await button(page,'校验完整性').click()
+  await expect(page.getByText(/最近一次校验于/)).toBeVisible()
+}
+
+async function factors(page:Page) {
+  await nav(page,'平台设置')
+  await button(page,'启用两步验证').click()
+  const d=page.getByRole('dialog')
+  await d.locator('input[type=password]').fill(state.login)
+  await button(d,'下一步').click()
+  const secret=await d.locator('.qr-box code').innerText()
+  const code=new TOTP({secret}).generate()
+  await d.getByPlaceholder('输入 6 位动态口令').fill(code)
+  await button(d,'验证并启用').click()
+  const recovery=page.locator('.recovery-codes code')
+  await expect(recovery).toHaveCount(8)
+  const once=await recovery.first().innerText()
+  await expect(button(page,'返回登录')).toBeDisabled()
+  await page.getByRole('checkbox').check()
+  await button(page,'返回登录').click()
+  await login(page)
+  await page.getByPlaceholder('输入验证码').fill(once)
+  await button(page,'验证并登录').click()
+  await expect(page.getByRole('navigation')).toBeVisible()
+  expect(await page.evaluate(()=>JSON.stringify(localStorage).includes('PRIVATE KEY')||JSON.stringify(sessionStorage).includes('PRIVATE KEY'))).toBeFalsy()
+}
+
+test('standalone HTTPS • multi-host administration',async({page})=>{
+  const errors:string[]=[]
+  page.on('pageerror',err=>errors.push(err.name))
+  await page.goto('/')
+  await test.step('initialize the first pinned SSH node, add password and key nodes',async()=>{
+    await login(page)
+    await provision(page)
+    await compact(page,'.hosts-table')
+  })
+  // A new document isolates failures, while one in-memory login avoids
+  // storing cookies or exercising the login throttle in unrelated checks.
+  for(const [name,run] of [
+    ['WSS, focus, split, drag, search, paste, navigation and close',terminal],
+    ['SFTP file editing, compare, download, move and delete',files],
+    ['systemd, journal, disk, access controls and audit',modules],
+    ['two-factor enrollment and one-time recovery login',factors],
+  ] as const) {
+    await test.step(name,async()=>{
+      const next=await page.context().newPage()
+      next.on('pageerror',err=>errors.push(err.name))
+      try {
+        await next.goto('/')
+        await run(next)
+      } catch(err) {
+        errors.push(name+'\n'+(err as Error).stack)
+      } finally {
+        await next.close()
+      }
+    })
+  }
+  expect(errors).toEqual([])
+})

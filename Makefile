@@ -6,7 +6,7 @@ ARCH ?= $(shell $(GO) env GOARCH)
 OUT ?= bin/portal
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: build web-deps frontend binary check test race
+.PHONY: build web-deps frontend binary check test race e2e e2e-only
 
 build: web-deps
 	$(MAKE) frontend
@@ -28,6 +28,15 @@ test:
 
 race:
 	$(GO) test -race ./...
+
+e2e:
+	$(MAKE) frontend
+	$(MAKE) binary
+	$(MAKE) e2e-only
+
+e2e-only:
+	cd web && ./node_modules/.bin/tsc --noEmit -p tests
+	PORTAL_E2E_BINARY="$(abspath $(OUT))" $(GO) test -tags=e2e -count=1 -timeout=4m -v ./integration
 
 check:
 	cd web && $(NPM) run check

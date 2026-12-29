@@ -1,0 +1,225 @@
+//go:build e2e
+
+// Package integration exercises a packaged Portal instance against private
+// loopback-only SSH protocol fixtures. Received commands are never executed.
+package integration
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"portal/internal/sshtest"
+)
+
+type testNode struct {
+	Name       string `json:"name"`
+	Port       int    `json:"port"`
+	Pin        string `json:"fingerprint"`
+	PrivateKey string `json:"privateKey"`
+}
+type testState struct {
+	Origin string     `json:"origin"`
+	SPKI   string     `json:"spki"`
+	Admin  string     `json:"admin"`
+	Login  string     `json:"login"`
+	SSH    string     `json:"ssh"`
+	Nodes  []testNode `json:"nodes"`
+}
+
+func TestBrowser(t *testing.T) {
+	path := os.Getenv("PORTAL_E2E_BINARY")
+	if path == "" {
+		t.Skip("set PORTAL_E2E_BINARY to a Linux Portal executable")
+	}
+	binary, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	base := "https://127.0.0.1:11888"
+	state := testState{Origin: base, Admin: "admin", Login: rand.Text(), SSH: sshtest.Password}
+	for i, name := range []string{"edge-sfo-01", "api-tokyo-02", "db-sg-01", "cache-hk-01", "staging-01", "worker-eu-03"} {
+		server := sshtest.New(t, commands(i, name))
+		state.Nodes = append(state.Nodes, testNode{name, server.Port, server.Fingerprint, server.PrivateKey})
+	}
+	init := exec.Command(binary, "init", "--password-stdin", "--data-dir", root)
+	init.Stdin = strings.NewReader(state.Login + "\n")
+	if output, err := init.CombinedOutput(); err != nil {
+		t.Fatalf("init: %v %s", err, output)
+	}
+	pub, err := os.ReadFile(filepath.Join(root, "portal.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(pub)
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+	state.SPKI = base64.StdEncoding.EncodeToString(pin[:])
+	pool := x509.NewCertPool()
+	pool.AddCert(cert)
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13}}, Timeout: time.Second}
+	defer client.CloseIdleConnections()
+	server := exec.Command(binary, "serve", "--data-dir", root, "--bind=127.0.0.1", "--ssh-cidr=127.0.0.1/32")
+	server.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
+	server.Stdout = os.Stdout
+	server.Stderr = os.Stderr
+	if err = server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		server.Process.Signal(syscall.SIGTERM)
+		if err := server.Wait(); err != nil {
+			t.Error(err)
+		}
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		r, err := client.Get(base)
+		if err == nil {
+			r.Body.Close()
+			if r.StatusCode != 200 {
+				t.Fatal("web returned", r.StatusCode)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+		time.Sleep(80 * time.Millisecond)
+	}
+	stateFile := filepath.Join(root, "browser.json")
+	hold := os.Getenv("PORTAL_E2E_HOLD")
+	if hold != "" {
+		info, err := os.Lstat(hold)
+		if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+			t.Fatal("private preview directory required")
+		}
+		stateFile = filepath.Join(hold, "browser.json")
+	}
+	b, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(stateFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(stateFile)
+	if _, err = f.Write(b); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if hold != "" {
+		t.Log("Preview ready", stateFile)
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Minute)
+		defer cancel()
+		for {
+			if _, err := os.Stat(filepath.Join(hold, "stop")); err == nil {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+		}
+	}
+	cmd := exec.CommandContext(t.Context(), "./node_modules/.bin/playwright", "test")
+	cmd.Dir = "../web"
+	cmd.Env = append(os.Environ(), "PORTAL_E2E_STATE="+stateFile)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err = cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func commands(i int, name string) sshtest.ExecFunc {
+	var step, userTime atomic.Int64
+	var active atomic.Bool
+	active.Store(true)
+	return func(cmd string, _ io.Reader, out, _ io.Writer) uint32 {
+		switch {
+		case strings.Contains(cmd, "portal:metrics"):
+			n := 2 + int(step.Add(1))
+			cpu := 14 + (i*19+n*7)%41
+			busy := int(userTime.Add(int64(cpu)))
+			free := 3700 + (i*535+n*130)%2600
+			used := 23 + (i*11)%60
+			counters := func(a int) string {
+				ticks := busy - (n-a)*cpu
+				return fmt.Sprintf("cpu %d 0 0 %d\neth0: %d 0 0 0 0 0 0 0 %d", ticks, a*100-ticks, a*10563211, a*3781901)
+			}
+			osName := []string{"Ubuntu 24.04 LTS", "Debian GNU/Linux 13", "Rocky Linux 9", "Ubuntu 22.04 LTS", "AlmaLinux 9", "Debian GNU/Linux 13"}[i]
+			io.WriteString(out, strings.Join([]string{
+				counters(n - 1), "2457123 123456", fmt.Sprintf("MemTotal: 8388608 kB\nMemAvailable: %d kB\nSwapTotal: 2097152 kB\nSwapFree: 2097152 kB", free*1024),
+				"0.61 0.53 0.44 2/243 53112", name + "\n6.8.0-48-generic\nx86_64", "PRETTY_NAME=" + osName, "4\nmodel name : Virtual processor",
+				fmt.Sprintf("/dev/vda1 104857600 %d %d %d%% /\n/dev/vdb 524288000 97517568 426770432 19%% /data", used*1048576, (100-used)*1048576, used),
+				"boot", counters(n),
+			}, "\x00"))
+		case strings.Contains(cmd, "portal:services"):
+			state := "inactive dead"
+			if active.Load() {
+				state = "active running"
+			}
+			fmt.Fprintf(out, "nginx.service loaded %s Nginx Web Server\nssh.service loaded active running OpenSSH Server\ncron.service loaded active running Regular background program processing daemon\npostgresql.service loaded active running PostgreSQL Server\nredis-server.service loaded failed failed Redis service\n\x00nginx.service enabled enabled\nssh.service enabled enabled\ncron.service enabled enabled\nredis-server.service disabled disabled\npostgresql.service enabled enabled\n", state)
+		case strings.Contains(cmd, "portal:service-change"):
+			if strings.Contains(cmd, "'stop'") {
+				active.Store(false)
+			} else {
+				active.Store(true)
+			}
+		case strings.Contains(cmd, "portal:processes"):
+			io.WriteString(out, "1 root 0.0 0.2 12136 28412 Ss systemd\n535 www-data 13.5 2.3 83832 1362 S nginx\n636 postgres 6.1 15.6 546712 83156 R postgres\n")
+		case strings.Contains(cmd, "portal:system-log"):
+			io.WriteString(out, "status: fixture ready\n")
+		case strings.Contains(cmd, "portal:journal"):
+			for row := range 40 {
+				obj := map[string]string{"MESSAGE": "Configuration loaded successfully · 配置已加载", "PRIORITY": strconv.Itoa(3 + row%5), "SYSLOG_IDENTIFIER": "nginx", "_PID": "535", "__REALTIME_TIMESTAMP": strconv.FormatInt(time.Now().Add(time.Duration(row-40)*time.Second).UnixMicro(), 10)}
+				json.NewEncoder(out).Encode(obj)
+			}
+		case strings.Contains(cmd, "portal:security"):
+			io.WriteString(out, strings.Join([]string{"127.0.0.1", "permitrootlogin prohibit-password\npasswordauthentication no\npubkeyauthentication yes\npermitemptypasswords no\nmaxauthtries 6\nx11forwarding no\nkbdinteractiveauthentication no", "Status for the jail: sshd\nTotal failed: 42\nTotal banned: 6\nBanned IP list: 192.0.2.123\nbantime: 600\nmaxretry: 5", "ss\ntcp LISTEN 0 512 0.0.0.0:443 0.0.0.0:*\n", "admin pts/0 2026-12-29 12:00", "AppArmor Y"}, "\x00"))
+		case strings.Contains(cmd, "portal:firewall"):
+			io.WriteString(out, "22\x00ufw\x00Status: active\n22/tcp ALLOW IN Anywhere\n443/tcp ALLOW IN Anywhere\n80/tcp ALLOW IN Anywhere\n")
+		case strings.Contains(cmd, "portal:disk"):
+			switch {
+			case strings.Contains(cmd, "-type f"):
+				io.WriteString(out, "3489660928\t/var/log/archive.tar\x00123456789\t/data/test.dat\x00\x00portal-status=0\x00")
+			case strings.Contains(cmd, "'/var'"):
+				io.WriteString(out, "4294967296\t/var/log\x005368709120\t/var\x00\x00portal-status=0\x00")
+			default:
+				io.WriteString(out, "25769803776\t/var\x0012884901888\t/usr\x008589934592\t/home\x006442450944\t/opt\x003221225472\t/root\x001073741824\t/etc\x0066571993088\t/\x00\x00portal-status=0\x00")
+			}
+		default:
+			return 127
+		}
+		return 0
+	}
+}

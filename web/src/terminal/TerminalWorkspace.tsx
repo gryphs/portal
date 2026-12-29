@@ -24,6 +24,7 @@ interface Props {
 type Tab = TabNode<Target>
 interface TerminalContext {
   active:boolean
+  full:boolean
   focused:string
   prefs:TerminalPrefs
   change:(changes:Partial<TerminalPrefs>)=>void
@@ -105,7 +106,7 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
     ref.current?.closeTab(tab.id)
   },[confirm,phases,ref])
   const rename=useCallback((tab:Tab)=>{setNewName(tab.title || tab.data.name);setRenaming(tab)},[])
-  const context=useMemo(()=>({active,focused,prefs,change,select,status,close,rename}),[active,focused,prefs,change,select,status,close,rename])
+  const context=useMemo(()=>({active,full,focused,prefs,change,select,status,close,rename}),[active,full,focused,prefs,change,select,status,close,rename])
 
   function activate(id:string) { ref.current?.selectTab(id); setFocused(id) }
   useEffect(()=>{
