@@ -21,6 +21,11 @@ func testManager(t *testing.T, failEnable bool) (Manager, string, *[]string) {
 			t.Fatal(err)
 		}
 	}
+	for _, file := range []string{"/etc/passwd", "/etc/group"} {
+		if err := os.WriteFile(m.path(file), nil, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	m.control = func(_ context.Context, args ...string) (string, error) {
 		calls = append(calls, strings.Join(args, " "))
 		switch args[0] {

@@ -126,6 +126,9 @@ func (m Manager) Prepare(ctx context.Context) error {
 	if state != "not-found" {
 		return ErrForeign
 	}
+	if err := m.checkIdentity(0, 0); err != nil {
+		return err
+	}
 	if err := vault.PrivateDir(m.path("/etc/portal")); err != nil {
 		return err
 	}
@@ -409,6 +412,9 @@ func (m Manager) Manage(ctx context.Context, action string) (string, error) {
 			return "", err
 		}
 		if action != "stop" {
+			if err := m.checkIdentity(0, 0); err != nil {
+				return "", err
+			}
 			if _, err := m.previousFor(rec); err != nil {
 				return "", err
 			}

@@ -12,7 +12,7 @@
 
 ## 安装 Linux 服务
 
-需要实际运行 systemd 的系统，`/usr/bin/systemctl` 版本至少 247，并支持 [systemd 凭据](https://systemd.io/CREDENTIALS/)、动态用户和服务隔离。`/usr/local/bin`、`/etc/systemd/system` 和 `/var/lib` 等父目录应已存在，归 root 所有且不可由组或其他用户写入。请预留 `portal-svc` 身份给服务。受限容器或未提供 systemd 的发行版可使用独立模式。
+需要实际运行 systemd 的系统，`/usr/bin/systemctl` 版本至少 247，并支持 [systemd 凭据](https://systemd.io/CREDENTIALS/)、动态用户和服务隔离。`/usr/local/bin`、`/etc/systemd/system` 和 `/var/lib` 等父目录应已存在，归 root 所有且不可由组或其他用户写入。请为服务保留 `portal-svc` 名称。受限容器或未提供 systemd 的发行版可使用独立模式。
 
 以下示例使用本机网卡 `10.60.0.10`、管理来源 `10.60.0.0/16` 和子服务器 `10.80.2.0/24`。根据实际网络修改，已做地址转换时，`--bind` 仍须是本机 IP，`--san` 可另含管理人员访问的映射 IP。单个来源或目标使用 `/32` 或 `/128`。更多策略见[入口和目标范围](ACCESS.md#管理网入口和-ssh-目标范围)。
 
@@ -28,6 +28,8 @@ sudo /usr/local/bin/portal cert
 ```
 
 `unit` 只输出计划中的服务单元。`install` 先检查已有受管记录、同名服务和路径，要求本地设置管理员密码，部署到 `/usr/local/bin/portal` 与 `/etc/systemd/system/portal.service`，启用服务并等待就绪。新管理员账号以英文字母开头，长度 2–40，可包含字母、数字、点、横线与下划线。密码至少 15 个字符，至多 512 字节。使用密码管理器生成长且唯一的口令。自动部署可使用 `--password-stdin` 从受保护的管道输入一行，避免使用命令行明文、环境变量、shell 历史或日志。平台主机管理员有权重置账号和撤销验证器。
+
+[systemd 对动态身份的规定](https://man7.org/linux/man-pages/man5/systemd.exec.5.html#USER/GROUP_IDENTITY)允许复用已有的同名静态账号。安装器检查本机 `/etc/passwd`、`/etc/group` 的名称和成员冲突。服务启动时检查凭据目录、动态 UID/GID 范围 61184–65519 和本机静态身份占用，再读取主密钥。如使用 LDAP 等外部目录，请在目录服务侧独立保留名称和范围。发生冲突时检查账号来源，避免直接删除其他应用使用的账号。仍可停止或卸载受管实例。
 
 服务锁定核心转储，使用 `DynamicUser`、`LoadCredential`、`NoNewPrivileges` 和严格的文件系统写入范围。`/var/lib/portal` 可能是 systemd 管理的链接。不要修改其归属或权限。数据库 `portal.db` 与公共证书 `portal.crt` 在状态目录内。程序和主单元的散列、版本、网络选项由 `/etc/portal/installation.json` 管理。请勿手改受管文件。在 `portal.service.d/` 使用本地覆盖时，应复核最终单元和权限。安装器不代为验证或移除本地覆盖文件。
 

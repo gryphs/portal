@@ -65,7 +65,7 @@ Type=notify
 ExecStart=%s serve --data-dir=%s --key-file=%%d/master.key%s
 LoadCredential=master.key:%s
 DynamicUser=yes
-User=portal-svc
+User=%s
 StateDirectory=portal
 StateDirectoryMode=0700
 UMask=0077
@@ -102,5 +102,5 @@ SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=multi-user.target
-`, Binary, Data, flags, Key), nil
+`, Binary, Data, flags, Key, serviceUser), nil
 }

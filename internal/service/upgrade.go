@@ -212,6 +212,9 @@ func (m Manager) Upgrade(ctx context.Context, executable, version string, change
 		return result, err
 	}
 	defer lock.Close()
+	if err := m.checkIdentity(0, 0); err != nil {
+		return result, err
+	}
 	old, err := m.readRecord(ctx)
 	if err != nil {
 		return result, err
@@ -346,6 +349,9 @@ func (m Manager) activate(ctx context.Context, expected record, active bool) err
 	}
 	if !active {
 		return nil
+	}
+	if err := m.checkIdentity(0, 0); err != nil {
+		return err
 	}
 	if _, err := m.control(ctx, "start", Name); err != nil {
 		return err

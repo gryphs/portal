@@ -99,6 +99,8 @@ func explain(err error) error {
 		hint = "已存在受管服务，请使用 portal status 查看状态"
 	case errors.Is(err, service.ErrForeign):
 		hint = "现有文件、路径或服务归属不明确，已停止操作"
+	case errors.Is(err, service.ErrIdentity):
+		hint = "服务需要独立的动态身份，请检查 portal-svc 静态账号、组、附属成员和 systemd 动态 UID/GID 范围"
 	case errors.Is(err, service.ErrRoot):
 		hint = "管理系统服务需要 root 权限"
 	default:
@@ -247,6 +249,9 @@ func (c cli) run(args []string) error {
 		}
 		return c.printCert(paths, cert, false)
 	case "serve", "run":
+		if err := service.CheckRuntime(paths.Key); err != nil {
+			return err
+		}
 		handler, err := web.Handler()
 		if err != nil {
 			return err
