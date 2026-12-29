@@ -228,7 +228,7 @@ func TestHostRouting(t *testing.T) {
 	c.login("admin", loginPassword)
 	h := c.addHost(node)
 	base := "hosts/" + h.ID
-	for _, p := range []string{"hosts", base, base + "/services", base + "/logs?source=system&limit=10&priority=7", base + "/firewall", base + "/files?path=/"} {
+	for _, p := range []string{"hosts", "metrics", base, base + "/services", base + "/logs?source=system&limit=10&priority=7", base + "/firewall", base + "/files?path=/"} {
 		data := c.call("GET", p, nil, 200)
 		if bytes.Contains(data, []byte(sshtest.Password)) {
 			t.Fatal("credential in API")

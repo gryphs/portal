@@ -28,6 +28,13 @@ func (s *Server) summary(h inventory.Host) hostViewModel {
 }
 
 func (s *Server) hosts() {
+	s.route("GET /api/metrics", signedIn, false, short, func(q *request) (any, error) {
+		hosts, err := s.nodes.List(q.session.Profile.Access)
+		if err != nil {
+			return nil, err
+		}
+		return s.sampler.Aggregate(hosts, time.Now()), nil
+	})
 	s.route("GET /api/hosts", signedIn, false, short, func(q *request) (any, error) {
 		hosts, err := s.nodes.List(q.session.Profile.Access)
 		if err != nil {

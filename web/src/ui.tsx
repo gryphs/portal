@@ -117,9 +117,9 @@ export function Segments<T extends string>({ value, options, onChange, label }: 
 export function Status({ status }: { status: Health }) {
   return <span className={cx('status','status-' + status)}><i/>{healthNames[status]}</span>
 }
-export function Meter({ value, color, label = true }: { value?: number; color?: string; label?: boolean }) {
+export function Meter({ value, color, label = true, warning = true }: { value?: number; color?: string; label?: boolean; warning?:boolean }) {
   return <div className="meter" aria-label={percent(value)}>
-    <div><i style={{width: Math.min(100, Math.max(value || 0, 0)) + '%', background: (value || 0) >= 90 ? 'var(--red)' : color}}/></div>
+    <div><i style={{width: Math.min(100, Math.max(value || 0, 0)) + '%', background: warning && (value || 0) >= 90 ? 'var(--red)' : color}}/></div>
     {label && <span>{percent(value)}</span>}
   </div>
 }
