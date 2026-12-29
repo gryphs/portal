@@ -27,7 +27,7 @@ body:
         - SFTP 与存储分析
         - 服务、进程、日志与网络
         - 成员权限与审计
-        - 文档或其他
+        - 其他功能
   - type: textarea
     id: environment
     attributes:

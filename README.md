@@ -216,6 +216,6 @@ make verify-binary VERSION=1.0.0 \
 | 安装与日常操作 | [部署与诊断](docs/DEPLOYMENT.md) · [界面导览](docs/PREVIEW.md) · [终端与快捷键](docs/TERMINAL.md) · [文件与校验](docs/FILES.md) · [节点运维](docs/OPERATIONS.md) |
 | 权限和数据安全 | [角色与凭据](docs/ACCESS.md) · [架构与信任边界](docs/ARCHITECTURE.md) · [备份、恢复与审计](docs/RECOVERY.md) |
 | 版本与交付 | [最新发行版](https://github.com/gryphs/portal/releases/latest) · [构建与供应链清单](docs/BUILD.md) · [验收记录](docs/VERIFICATION.md) · [逐次更新](docs/CHANGELOG.md) |
-| 参与改进 | [开发准则](AGENTS.md) · [反馈问题与建议](https://github.com/gryphs/portal/issues/new/choose) · [私下报告安全问题](SECURITY.md) |
+| 参与改进 | [参与指南](CONTRIBUTING.md) · [开发准则](AGENTS.md) · [反馈问题与建议](https://github.com/gryphs/portal/issues/new/choose) · [私下报告安全问题](SECURITY.md) |
 
 发行页附有该版本的离线手册、校验清单、CycloneDX SBOM 和第三方许可。也可在本机用 `./portal sbom` 和 `./portal notices` 导出。
