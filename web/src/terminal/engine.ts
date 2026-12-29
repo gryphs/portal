@@ -11,7 +11,7 @@ import '@xterm/xterm/css/xterm.css'
 
 export type Target = Pick<NodeInfo,'id'|'name'|'address'|'user'|'port'|'revision'|'fingerprint'>
 export type Phase = 'connecting' | 'recovering' | 'open' | 'closed' | 'error'
-export type TerminalAction = 'search' | 'copy' | 'paste' | 'duplicate' | 'split' | 'close' | 'zoomIn' | 'zoomOut' | 'zoomReset'
+export type TerminalAction = 'search' | 'copy' | 'paste' | 'duplicate' | 'split' | 'close' | 'commands' | 'zoomIn' | 'zoomOut' | 'zoomReset'
 export interface Hooks {
   status: (state:Phase, hint?:string, id?:string)=>void
   latency:(value:number)=>void
@@ -85,6 +85,7 @@ function keyAction(e:KeyboardEvent):TerminalAction | null {
   }
   if (e.altKey && e.shiftKey && key==='d') return 'split'
   if (e.altKey && e.shiftKey && key==='t') return 'duplicate'
+  if (e.altKey && e.shiftKey && key==='s') return 'commands'
   if (e.altKey && e.shiftKey && key==='w') return 'close'
   if (e.ctrlKey || e.metaKey) {
     if (key==='+'||key==='=') return 'zoomIn'

@@ -112,16 +112,11 @@
 .welcome-nodes .lucide { color: var(--blue); width: 16px; height: 16px }
 .welcome-nodes .mono { color: var(--subtle); font-size: 11px; margin-left: auto }
 .welcome-nodes .lucide:last-child { color: var(--subtle) }
-.term-settings,.shortcut-list,.snippet-list { display: flex; flex-direction: column; gap: 15px; font-size: 13px }
+.term-settings,.shortcut-list { display: flex; flex-direction: column; gap: 15px; font-size: 13px }
 .term-settings>div,.shortcut-list>div { display: flex; align-items: center; justify-content: space-between; gap: 10px }
 .term-settings small { display: block; color: var(--muted); font-size: 11px }
 .shortcut-list { gap: 10px; margin-bottom: 18px }
 .shortcut-list kbd { margin-inline: 2px }
-.snippet-list { gap: 4px }
-.snippet-list button { display: flex; align-items: center; text-align: left; gap: 10px; padding: 10px; border-radius: 6px; color: var(--body) }
-.snippet-list button:hover { background: var(--hover) }
-.snippet-list b { font-weight: 500 }
-.snippet-list code { margin-left: auto; color: var(--blue); font-size: 12px }
 @container pane (max-width: 510px) {
   .term-dim,.gpu-badge,.term-latency { display: none }
   .xterm-root { left: 8px; top: 8px }

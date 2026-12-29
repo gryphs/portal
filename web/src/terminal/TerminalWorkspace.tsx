@@ -309,7 +309,7 @@ function TerminalSettings({onClose,onKeys}:{onClose:()=>void;onKeys:()=>void}) {
 function ShortcutDialog({onClose}:{onClose:()=>void}) {
   return <Modal title="终端快捷键" onClose={onClose}>
     <div className="shortcut-list">
-      {[['新建连接','Alt T'],['切换标签','Alt 1–9'],['复制选区','Ctrl Shift C'],['粘贴','Ctrl Shift V'],['搜索缓冲区','Ctrl Shift F'],['当前节点新标签','Alt Shift T'],['当前节点右分屏','Alt Shift D'],['关闭终端','Alt Shift W'],['放大 / 缩小 / 重置','Ctrl + / - / 0'],['快速访问','Ctrl Shift K']].map(([label,keys])=><div key={label}>
+      {[['新建连接','Alt T'],['切换标签','Alt 1–9'],['复制选区','Ctrl Shift C'],['粘贴','Ctrl Shift V'],['搜索缓冲区','Ctrl Shift F'],['常用命令','Alt Shift S'],['当前节点新标签','Alt Shift T'],['当前节点右分屏','Alt Shift D'],['关闭终端','Alt Shift W'],['放大 / 缩小 / 重置','Ctrl + / - / 0'],['快速访问','Ctrl Shift K']].map(([label,keys])=><div key={label}>
         <span>{label}</span><div>{keys.split(' ').map((k,i)=>k==='/'?<span key={i}>/</span>:<kbd key={i}>{k}</kbd>)}</div>
       </div>)}
     </div>

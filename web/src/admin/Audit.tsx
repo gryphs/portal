@@ -15,6 +15,7 @@ const labels:Record<string,string>={
   'mfa.policy':'调整两步验证策略','mfa.recovery':'重新生成恢复码','mfa.enable':'开启两步验证','mfa.disable':'关闭两步验证','host.probe':'获取指纹','host.create':'添加节点','host.update':'更新节点','host.rotate':'更换凭据','host.delete':'移除节点',
   'service.update':'受管服务更新',
   'alert.open':'触发告警','alert.resolve':'结束告警','alert.acknowledge':'确认告警','alert.rules':'修改告警规则','alert.mute':'设置维护静默','alert.unmute':'取消维护静默',
+  'snippet.create':'新建个人命令','snippet.update':'编辑个人命令','snippet.delete':'删除个人命令',
   'workspace.save':'保存工作区','workspace.delete':'删除工作区',
   'terminal.open':'打开 SSH 终端','terminal.resume':'恢复 SSH 会话','terminal.close':'关闭 SSH 终端','terminal.disconnect':'单独断开终端','service.start':'启动服务','service.stop':'停止服务','service.restart':'重启服务','service.reload':'重载配置',
   'service.enable':'启用自启','service.disable':'禁用自启','logs.read':'读取日志','disk.usage':'目录分析','disk.large':'查找大文件',

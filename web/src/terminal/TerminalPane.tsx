@@ -3,7 +3,7 @@ import { useParentTabState, useParentTabsetState, type TabNode } from 'react-res
 import {
   ArrowDown, ArrowUp, CaseSensitive, Check, ChevronDown, ChevronUp, Clipboard, Columns2,
   Copy, Download, Ellipsis, Eraser, FileCode2, FolderOpen, LoaderCircle, LockKeyhole,
-  Pencil, PlusSquare, Power, RefreshCw, Search, SquareTerminal, X,
+  Pencil, PlusSquare, Power, RefreshCw, Search, X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { connection, cx } from '../format'
@@ -12,10 +12,8 @@ import { useWorkspace } from '../workspace'
 import { TerminalEngine, themes, type Phase, type Target, type TerminalAction } from './engine'
 import { useTerm } from './TerminalWorkspace'
 
-const snippets = [
-  ['系统与内核','uname -a'],['运行时间和负载','uptime'],['当前目录','pwd'],['列出所有文件','ls -lah'],
-  ['文件系统','df -hT'],['内存使用','free -h'],['进程监控','top'],['最近的错误','journalctl -p err -n 50 --no-pager'],
-]
+import { Commands } from './Commands'
+import { unsafePaste, validCommand } from './commandText'
 
 export function TerminalPane({tab}:{tab:TabNode<Target>}) {
   const {active,full,focused,prefs,change,select,status,close,rename}=useTerm()
@@ -64,6 +62,7 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
   }
   function handleAction(name:TerminalAction) {
     switch (name) {
+      case 'commands': if(open)setSnips(true);return
       case 'copy': void engine.current?.copy();break
       case 'paste': void engine.current?.paste();break
       case 'search': showSearch();return
@@ -79,7 +78,7 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
   function handlePaste(text:string) {
     if (!open) return
     if (text.length>128*1024) { toast.error('大段内容请使用文件上传');return }
-    if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text)) { toast.error('已拦截含不可见控制字符的粘贴');return }
+    if (unsafePaste(text)) { toast.error('已拦截含不可见控制字符的粘贴');return }
     if (/[\r\n\t]/.test(text) || text.length>600) { setMultiline(text);return }
     engine.current?.terminal.paste(text)
     focus()
@@ -234,19 +233,19 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
     </div>
     {!!multiline&&<Modal title="确认粘贴到终端" description={connection(target)} onClose={()=>setMultiline('')}>
       <Notice tone="warning">内容较长或含换行、制表符，粘贴后可能立即执行。请核对目标与完整内容。</Notice>
-      <textarea className="text-area mono paste-preview" value={multiline} aria-label="待粘贴内容" onChange={e=>setMultiline(e.target.value)}/>
+      <textarea className="text-area mono paste-preview" maxLength={128*1024} spellCheck={false} autoCorrect="off" value={multiline} aria-label="待粘贴内容" onChange={e=>setMultiline(e.target.value)}/>
       <Actions><Button onClick={()=>setMultiline('')}>取消</Button>
         <Button icon={Check} variant="primary" disabled={!open} onClick={()=>{
-          if (!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(multiline)) engine.current?.terminal.paste(multiline)
+          if (multiline.length<=128*1024&&!unsafePaste(multiline)) engine.current?.terminal.paste(multiline)
           else toast.error('已拦截不可见控制字符')
           setMultiline('')
         }}>确认粘贴</Button>
       </Actions>
     </Modal>}
-    {snips&&<Modal title="常用命令" description="选择后仅填入终端，按回车执行。" onClose={()=>setSnips(false)}>
-      <div className="snippet-list">
-        {snippets.map(([name,cmd])=><button type="button" key={cmd} onClick={()=>{engine.current?.terminal.paste(cmd);setSnips(false)}}><SquareTerminal/><b>{name}</b><code>{cmd}</code></button>)}
-      </div>
-    </Modal>}
+    {snips&&open&&<Commands target={target} close={()=>setSnips(false)} fill={text=>{
+      if(!engine.current||engine.current.terminal.options.disableStdin||!validCommand(text)){toast.error('当前无法填入，请核对命令和连接状态');return}
+      engine.current.terminal.paste(text)
+      setSnips(false)
+    }}/>}
   </section>
 }
