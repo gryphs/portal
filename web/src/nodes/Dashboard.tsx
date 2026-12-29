@@ -1,7 +1,7 @@
 import { useMemo, type CSSProperties, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
-  Activity, ArrowRight, ArrowUpRight, Boxes, Clock3, Cpu, Database, FileClock, FolderClosed, HardDrive,
+  Activity, ArrowRight, ArrowUpRight, BellRing, Boxes, Clock3, Cpu, Database, FileClock, FolderClosed, HardDrive,
   Layers3, MemoryStick, Network, Plus, RefreshCw, Server, ShieldCheck, SquareTerminal, type LucideIcon,
 } from 'lucide-react'
 import { api } from '../api'
@@ -145,13 +145,16 @@ function NodeDetail({node}:{node:Host}) {
           </div>
         </section>
       </div>
-      {can&&<div className="detail-shortcuts">
+      <div className="detail-shortcuts">
+        <Button icon={BellRing} onClick={()=>go('alerts',node,node.id)}>节点告警</Button>
+        {can&&<>
         <Button icon={FolderClosed} onClick={()=>go('files',node)}>文件管理</Button>
         <Button icon={Layers3} onClick={()=>go('disk',node)}>存储分析</Button>
         <Button icon={Boxes} onClick={()=>go('services',node)}>系统服务</Button>
         <Button icon={Network} onClick={()=>go('firewall',node)}>防火墙</Button>
         <Button icon={FileClock} onClick={()=>go('logs',node)}>系统日志</Button>
-      </div>}
+        </>}
+      </div>
       <div className="grid-two">
         <section className="card">
           <CardHeading title="系统信息"/>

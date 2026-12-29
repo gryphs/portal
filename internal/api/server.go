@@ -63,6 +63,7 @@ func New(parent context.Context, cfg Config) (*Server, error) {
 	s.sampler = sampler
 	s.accounts()
 	s.hosts()
+	s.alertRoutes()
 	s.modules()
 	s.terminalRoutes()
 	s.connectionRoutes()

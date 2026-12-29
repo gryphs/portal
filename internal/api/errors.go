@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"portal/internal/alerts"
 	"portal/internal/identity"
 	"portal/internal/inventory"
 	"portal/internal/linux"
@@ -32,6 +33,8 @@ func describe(err error) problem {
 	is := func(e error) bool { return errors.Is(err, e) }
 	var exit *remote.ExecError
 	switch {
+	case is(alerts.ErrInvalid):
+		return problem{400, "alert_input", "请检查告警阈值、连续次数和维护静默时长"}
 	case is(identity.ErrWorkspace):
 		return problem{400, "layout", "请检查工作区名称和布局，最多 8 个标签、同一节点最多 4 个"}
 	case is(identity.ErrLayoutCount):

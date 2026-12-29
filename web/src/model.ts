@@ -102,7 +102,7 @@ export interface AuditEvent {
   signature: string
   previous: string
 }
-export type Page = 'overview' | 'hosts' | 'detail' | 'terminal' | 'files' | 'disk'
+export type Page = 'overview' | 'hosts' | 'alerts' | 'detail' | 'terminal' | 'files' | 'disk'
   | 'services' | 'processes' | 'logs' | 'security' | 'firewall' | 'members' | 'audit' | 'settings'
 export const roleNames: Record<Role, string> = { admin: '管理员', operator: '运维员', viewer: '观察员' }
 export const healthNames: Record<Health, string> = {

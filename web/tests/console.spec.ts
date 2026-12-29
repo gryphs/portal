@@ -258,6 +258,37 @@ async function modules(page:Page) {
   await expect(page.getByText(/最近一次校验于/)).toBeVisible()
 }
 
+async function setupAlerts(page:Page) {
+  await nav(page,'告警中心')
+  const d=page.getByRole('dialog')
+  await button(page,'告警规则').click()
+  await d.getByRole('spinbutton',{name:/根分区/}).fill('70')
+  await d.getByRole('spinbutton',{name:/连续达到阈值/}).fill('1')
+  await button(d,'保存规则').click()
+  await expect(page.locator('.alert-foot')).toContainText('70%')
+}
+
+async function alerts(page:Page) {
+  await nav(page,'告警中心')
+  const d=page.getByRole('dialog'),node=state.nodes[5]
+  const row=page.locator('.alert-row').filter({hasText:node.name})
+  // Setup ran before the terminal and file scenarios. Wait for the next
+  // shared observation if those scenarios finished in under 20 seconds.
+  await expect(row).toContainText('根分区空间不足',{timeout:45_000})
+  await button(row,'详情').click()
+  await button(d,'维护静默').click()
+  await button(d,'确认静默').click()
+  await expect(row).toContainText('已静默')
+  await button(row,'确认').click()
+  await button(d,'确认接手').click()
+  await expect(row).toContainText('已确认')
+  await page.getByRole('button',{name:/维护静默.*1/}).click()
+  await button(row,'调整静默').click()
+  await d.getByRole('combobox',{name:'静默时长'}).selectOption('0')
+  await button(d,'结束静默').click()
+  await expect(page.getByText('没有维护中的节点')).toBeVisible()
+}
+
 async function factors(page:Page) {
   const other=await page.context().newPage()
   await other.goto('/')
@@ -343,6 +374,7 @@ test('standalone HTTPS • multi-host administration',async({page})=>{
     await login(page)
     await provision(page)
     await compact(page,'.hosts-table')
+    await setupAlerts(page)
   })
   // A new document isolates failures, while one in-memory login avoids
   // storing cookies or exercising the login throttle in unrelated checks.
@@ -351,6 +383,7 @@ test('standalone HTTPS • multi-host administration',async({page})=>{
     ['WSS, focus, split, drag, search, paste, navigation and close',terminal],
     ['SFTP file editing, compare, download, move and delete',files],
     ['systemd, journal, disk, access controls and audit',modules],
+    ['alert rule, handling, targeted maintenance and reactivation',alerts],
     ['MFA policy, one-use recovery, restricted enrollment and viewer scope',factors],
   ] as const) {
     await test.step(name,async()=>{

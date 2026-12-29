@@ -111,3 +111,12 @@
 .focus-terminal .topbar,.focus-terminal .sidebar { display: none }
 .focus-terminal .shell { flex: 1 }
 
+.nav-item.alerts-pending small { color: var(--amber); background: color-mix(in srgb,var(--amber) 12%,transparent) }
+.pending-alerts-button { color: var(--amber); position: relative }
+.pending-alerts-button::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--amber); position: absolute; top: 6px; right: 6px; box-shadow: 0 0 0 2px var(--bg) }
+@media (min-width: 860px) {
+  .console:not(.compact) .pending-alerts-button { display: none }
+}
+@media (max-width: 360px) {
+  .pending-alerts-button + .icon-btn { display: none }
+}

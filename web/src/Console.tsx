@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useQuery } from '@tanstack/react-query'
 import { Command } from 'cmdk'
 import {
-  Activity, ArrowRight, Boxes, ChevronDown, ChevronRight, CircleCheck, Command as CommandIcon,
+  Activity, ArrowRight, BellRing, Boxes, ChevronDown, ChevronRight, CircleCheck, Command as CommandIcon,
   FileClock, FolderClosed, HardDrive, History, LayoutDashboard, LogOut, Menu as MenuIcon,
   PanelLeftClose, PanelLeftOpen, Sun, Moon, Plus, Search, Server, Settings2, ShieldCheck, SquareTerminal, UsersRound,
   BrickWall, X, type LucideIcon,
@@ -14,23 +14,25 @@ import { address, cx, platformKey, remember, setting, title } from './format'
 import { canManage, roleNames, type Host, type Page, type Session } from './model'
 import { Button, Empty, ErrorState, IconButton, Item, Loading, Menu, MenuDivider, Modal, Status, Tip, useConfirm } from './ui'
 import { hostPages, nodeSearch, pageNames, Workspace, useWorkspace, type LocationInfo, type TermRequest } from './workspace'
+import { useAlertSummary } from './alerts/data'
 import { HostForm } from './nodes/HostForm'
 import { NodeList } from './nodes/NodeList'
 import './console.css'
 
+const Alerts=lazy(()=>import('./alerts/Alerts'))
 const Dashboard = lazy(() => import('./nodes/Dashboard'))
 const TerminalWorkspace = lazy(() => import('./terminal/TerminalWorkspace'))
 const Operations = lazy(() => import('./operations/Operations'))
 const Administration = lazy(() => import('./admin/Administration'))
 
 const icons: Record<Page,LucideIcon> = {
-  overview: LayoutDashboard, hosts: Server, detail: Activity, terminal: SquareTerminal,
+  overview: LayoutDashboard, hosts: Server, alerts:BellRing, detail: Activity, terminal: SquareTerminal,
   files: FolderClosed, disk: HardDrive, services: Boxes, processes: Activity,
   logs: FileClock, security: ShieldCheck, firewall: BrickWall, members: UsersRound,
   audit: History, settings: Settings2,
 }
 const navigation: [string, Page[]][] = [
-  ['工作空间', ['overview','hosts','terminal']],
+  ['工作空间', ['overview','hosts','terminal','alerts']],
   ['节点工具', ['files','disk','services','processes','logs','security','firewall']],
   ['平台管理', ['members','audit','settings']],
 ]
@@ -73,6 +75,8 @@ export function Console({ session: me, light, toggle, logout, signedOut, showRec
     queryFn: ({signal}) => api<Host[]>('hosts',{signal}),
     refetchInterval: data => data.state.data?.some(h=>h.state.status==='pending') ? 2200 : 20_000,
   })
+  const alarms=useAlertSummary()
+  const pendingAlerts=alarms.data?.pending??0
   const hosts = useMemo(() => fleet.data || [], [fleet.data])
   const selected = hosts.find(h => h.id === (screen.id || selectedID)) || (screen.id ? undefined : hosts[0])
   const page = screen.page
@@ -188,8 +192,8 @@ export function Console({ session: me, light, toggle, logout, signedOut, showRec
               {available.map(id=>{
                 const Icon = icons[id]
                 const current = id===page || (id==='hosts' && page==='detail')
-                const badge = id==='terminal' ? termCount : id==='hosts' ? hosts.length : 0
-                const item=<button type="button" key={id} className={cx('nav-item',current && 'nav-current')} onClick={()=>go(id)}
+                const badge = id==='terminal' ? termCount : id==='hosts' ? hosts.length : id==='alerts'?pendingAlerts:0
+                const item=<button type="button" key={id} className={cx('nav-item',current && 'nav-current',id==='alerts'&&badge>0&&'alerts-pending')} onClick={()=>go(id)}
                   aria-current={current?'page':undefined} aria-label={pageNames[id]}>
                   <Icon/><span>{pageNames[id]}</span>{badge>0 && <small>{badge}</small>}
                 </button>
@@ -230,6 +234,7 @@ export function Console({ session: me, light, toggle, logout, signedOut, showRec
               <Search/><span>搜索节点或操作</span><kbd>{isTerm&&platformKey==='Ctrl'?'Ctrl ⇧ K':platformKey+' K'}</kbd>
             </button>
             <i className="top-divider hide-mobile"/>
+            {(pendingAlerts>0||alarms.data?.degraded)&&<IconButton icon={BellRing} label={pendingAlerts?pendingAlerts+' 条告警待处理':'告警记录写入异常'} className="pending-alerts-button" onClick={()=>go('alerts')}/>}
             <ThemeToggle light={light} toggle={toggle}/>
             <IconButton label="账号与安全" icon={ShieldCheck} onClick={()=>go('settings')} className={cx('security-shortcut',me.profile.mfa&&'verified')}/>
           </div>
@@ -257,6 +262,7 @@ function PageContent() {
   if (!visible(page,me)) return <Empty icon={ShieldCheck} title="没有此页面的访问权限"><Button onClick={()=>go('overview')}>返回概览</Button></Empty>
   if (page==='overview') return <Dashboard/>
   if (page==='hosts') return <NodeList/>
+  if (page==='alerts')return <Alerts key={location.target||'all'}/>
   if (hostPages.includes(page)) {
     if (loading) return <Loading/>
     if (hostsError && !selected) return <ErrorState error={hostsError} retry={refresh}/>

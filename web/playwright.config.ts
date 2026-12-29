@@ -11,7 +11,7 @@ export default defineConfig({
   workers: 1,
   outputDir: state + '.test-results',
   reporter: 'list',
-  timeout: 100_000,
+  timeout: 150_000,
   expect: { timeout: 10_000 },
   retries: 0,
   forbidOnly: true,
