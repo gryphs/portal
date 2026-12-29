@@ -28,6 +28,7 @@ export interface Session extends Device {
   csrf: string
   expires: string
   proofExpires: string
+  serverTime: string
   version: string
 }
 export interface Usage {

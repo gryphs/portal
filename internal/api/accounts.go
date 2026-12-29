@@ -24,10 +24,11 @@ func cookie(w http.ResponseWriter, value string) {
 func (s *Server) sessionInfo(a identity.Session) any {
 	return struct {
 		identity.Session
+		ServerTime   time.Time `json:"serverTime"`
 		Expires      time.Time `json:"expires"`
 		ProofExpires time.Time `json:"proofExpires"`
 		Version      string    `json:"version"`
-	}{a, a.Deadline(), a.VerifiedAt.Add(identity.ProofTimeout), s.cfg.Version}
+	}{a, time.Now().UTC(), a.Deadline(), a.VerifiedAt.Add(identity.ProofTimeout), s.cfg.Version}
 }
 
 type proofInput struct {

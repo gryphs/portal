@@ -237,6 +237,9 @@ async function modules(page:Page) {
 }
 
 async function factors(page:Page) {
+  const other=await page.context().newPage()
+  await other.goto('/')
+  await expect(other.getByRole('navigation')).toBeVisible()
   await nav(page,'平台设置')
   await button(page,'启用两步验证').click()
   const d=page.getByRole('dialog')
@@ -248,6 +251,9 @@ async function factors(page:Page) {
   await button(d,'验证并启用').click()
   const recovery=page.locator('.recovery-codes code')
   await expect(recovery).toHaveCount(8)
+  await expect(other.getByRole('navigation')).toHaveCount(0)
+  await expect(other.getByRole('heading',{name:'登录 Portal'})).toBeVisible()
+  await other.close()
   const once=await recovery.first().innerText()
   await expect(button(page,'返回登录')).toBeDisabled()
   await page.getByRole('checkbox').check()

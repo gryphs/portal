@@ -32,13 +32,14 @@ const (
 )
 
 type testClient struct {
-	t      *testing.T
-	server *Server
-	http   *http.Client
-	cookie *http.Cookie
-	csrf   string
-	origin string
-	rev    string
+	t        *testing.T
+	server   *Server
+	http     *http.Client
+	cookie   *http.Cookie
+	identity string
+	csrf     string
+	origin   string
+	rev      string
 }
 
 func fixture(t *testing.T) *testClient {
@@ -106,6 +107,7 @@ func (c *testClient) call(method, path string, data any, status int) []byte {
 		req.Header.Set("Origin", c.origin)
 	}
 	req.Header.Set("X-Portal-CSRF", c.csrf)
+	req.Header.Set("X-Portal-Session", c.identity)
 	req.Header.Set("X-Portal-Revision", c.rev)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Forwarded-For", "192.0.2.99")
@@ -166,6 +168,10 @@ func TestAuthBoundary(t *testing.T) {
 	c.call("POST", "login", map[string]any{"name": "admin", "password": "bad"}, 401)
 	c.call("POST", "login", map[string]any{"name": "admin", "password": loginPassword, "role": "admin"}, 400)
 	s := c.login("admin", loginPassword)
+	c.identity = "stale-tab"
+	c.call("GET", "hosts", nil, 401)
+	c.call("POST", "session/touch", nil, 401)
+	c.identity = s.ID
 	c.csrf = ""
 	c.call("POST", "session/touch", nil, 403)
 	c.csrf = s.CSRF

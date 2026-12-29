@@ -23,8 +23,8 @@ function FactorChange({close,disable}:{close:()=>void;disable:boolean}){
     try{
       if(disable){
         await remove('mfa',proof)
-        toast.success('两步验证已关闭，请重新登录')
         signedOut()
+        toast.success('两步验证已关闭，请重新登录')
       }else{
         const {codes}=await post<{codes:string[]}>('mfa/recovery',proof)
         showRecovery(codes)
@@ -85,7 +85,7 @@ function Account(){
     {panel==='mfa'&&!me.profile.mfa&&<Enrollment close={close} showRecovery={showRecovery}/>}
     {(panel==='mfa'&&me.profile.mfa||panel==='recovery')&&<FactorChange close={close} disable={panel==='mfa'}/>}
     {panel==='password'&&<Modal title="修改登录密码" onClose={close}>
-      <PasswordForm onClose={close} onDone={()=>{toast.success('密码已修改，请重新登录');signedOut()}}/>
+      <PasswordForm onClose={close} onDone={()=>{signedOut();toast.success('密码已修改，请重新登录')}}/>
     </Modal>}
   </section>
 }

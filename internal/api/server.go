@@ -229,6 +229,12 @@ func (s *Server) authorize(q *request, p permission, proof bool) error {
 	if err != nil {
 		return err
 	}
+	// The non-secret page identity protects an old tab from reading the
+	// newly signed-in account's data when a shared cookie changes. It never
+	// replaces the cookie, CSRF check, or a terminal ticket.
+	if expected := q.r.Header.Get("X-Portal-Session"); expected != "" && expected != session.ID {
+		return identity.ErrExpired
+	}
 	q.session = session
 	if q.r.Method != http.MethodGet && !session.ValidCSRF(q.r.Header.Get("X-Portal-CSRF")) {
 		return errCSRF

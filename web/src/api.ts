@@ -18,8 +18,9 @@ export class APIError extends Error {
   }
 }
 let csrf = ''
+let sessionID = ''
 let promptForProof: (() => Promise<boolean>) | null = null
-export function configureSession(session: Session | null) { csrf = session?.csrf || '' }
+export function configureSession(session: Session | null) { csrf = session?.csrf || ''; sessionID = session?.id || '' }
 export function registerProofPrompt(fn: (() => Promise<boolean>) | null) { promptForProof = fn }
 export function message(error: unknown) {
   return error instanceof Error ? error.message : '操作未完成，请稍后再试'
@@ -47,6 +48,7 @@ export async function api<T = void>(path: string, opts: Options = {}): Promise<T
   const method = opts.method || 'GET'
   const headers: Record<string, string> = { Accept: 'application/json' }
   const sessionAtStart = csrf
+  if(sessionID)headers['X-Portal-Session']=sessionID
   if (method !== 'GET') {
     headers['X-Portal-CSRF'] = csrf
     headers['Content-Type'] = 'application/json'
@@ -63,9 +65,14 @@ export async function api<T = void>(path: string, opts: Options = {}): Promise<T
     if (opts.signal?.aborted) throw error
     throw new APIError('network', '无法连接 Portal，请检查网络和 HTTPS 证书')
   }
+  if(sessionAtStart!==csrf){
+    void res.body?.cancel().catch(()=>{})
+    throw new APIError('expired','当前页面的会话已切换')
+  }
   if (res.ok && opts.stream) return res as T
   if (res.status === 204) return undefined as T
   const body = await res.json().catch(() => undefined)
+  if(sessionAtStart!==csrf)throw new APIError('expired','当前页面的会话已切换')
   if (!res.ok) {
     const err = failure(body, res.status, opts.quiet || sessionAtStart !== csrf)
     // Only the pre-operation proof gate can cause a repeat. A transport
@@ -96,6 +103,7 @@ export async function upload(node: NodeInfo, path: string, file: File, progress:
       const abort = () => req.abort()
       signal.addEventListener('abort', abort, { once: true })
       req.open('POST', '/api/' + nodePath(node, 'files/upload') + '?path=' + encodeURIComponent(path))
+      req.setRequestHeader('X-Portal-Session', sessionID)
       req.setRequestHeader('X-Portal-CSRF', csrf)
       req.setRequestHeader('X-Portal-Revision', String(node.revision))
       req.setRequestHeader('Content-Type', 'application/octet-stream')
@@ -123,6 +131,7 @@ export function downloadFile(node:NodeInfo, path:string, version:string, signal:
     const abort=()=>req.abort()
     signal.addEventListener('abort',abort,{once:true})
     req.open('GET','/api/'+nodePath(node,'files/download')+'?'+new URLSearchParams({path,version}))
+    req.setRequestHeader('X-Portal-Session',sessionID)
     req.setRequestHeader('X-Portal-Revision',String(node.revision))
     req.responseType='blob'
     req.onprogress=e=>{if(e.lengthComputable&&e.total>0)progress(e.loaded/e.total)}

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useState, type ButtonHTMLAttributes, type Ref, type InputHTMLAttributes, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState, type ButtonHTMLAttributes, type Ref, type InputHTMLAttributes, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as Dropdown from '@radix-ui/react-dropdown-menu'
 import * as Tooltip from '@radix-ui/react-tooltip'
@@ -154,6 +154,9 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     setTyped('')
     setPending({ ...opts, resolve })
   }), [])
+  // Decline abandoned confirmations when another dialog replaces them or
+  // a session boundary tears down the entire console.
+  useEffect(()=>()=>{pending?.resolve(false)},[pending])
   function end(result: boolean) { pending?.resolve(result); setPending(null) }
   return <ConfirmContext.Provider value={ask}>{children}
     {pending && <Modal title={pending.title} onClose={() => end(false)} className="confirm">
