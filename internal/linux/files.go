@@ -152,7 +152,7 @@ func openRegular(c *sftp.Client, p string, maxBytes int64) (*sftp.File, FileInfo
 		return nil, FileInfo{}, fileErr(err)
 	}
 	opened, err := f.Stat()
-	if err != nil || !opened.Mode().IsRegular() || opened.Size() != fi.Size() {
+	if err != nil || !opened.Mode().IsRegular() || fileInfo(p, opened).Version != fileInfo(p, fi).Version {
 		f.Close()
 		return nil, FileInfo{}, ErrChanged
 	}
@@ -165,7 +165,23 @@ func Download(c *sftp.Client, p string, write func(FileInfo, io.Reader) error) e
 		return err
 	}
 	defer f.Close()
-	return write(info, io.LimitReader(f, info.Size))
+	return write(info, downloadStream{&io.LimitedReader{R: f, N: info.Size}})
+}
+
+// The standard io.Copy uses a 32 KiB buffer, which results in a single
+// SFTP request per network round trip. Read up to eight packets together
+// while still enforcing the size observed at open, even if the file grows.
+type downloadStream struct{ *io.LimitedReader }
+
+func (d downloadStream) WriteTo(w io.Writer) (int64, error) {
+	if d.N <= 0 {
+		return 0, nil
+	}
+	buf := make([]byte, min(int64(transferBlock), d.N))
+	defer clear(buf)
+	// An HTTP response may implement io.ReaderFrom with a smaller buffer.
+	// Hide that optimization, as well as the unbounded sftp.File.WriteTo.
+	return io.CopyBuffer(struct{ io.Writer }{w}, d.LimitedReader, buf)
 }
 
 func ReadText(c *sftp.Client, p string) (TextFile, error) {
