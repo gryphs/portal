@@ -184,7 +184,7 @@ func (s *Service) Devices(who Session, all bool) []Device {
 	out := make([]Device, 0)
 	now := s.now()
 	for _, a := range t.byID {
-		if t.valid(a, now) && (a.Profile.ID == who.Profile.ID || (all && who.Profile.Role == Admin && !who.Profile.MustChange)) {
+		if t.valid(a, now) && (a.Profile.ID == who.Profile.ID || (all && who.Profile.Role == Admin && !who.Profile.Restricted())) {
 			out = append(out, a.Device)
 		}
 	}
@@ -218,7 +218,7 @@ func (s *Service) revoke(who Session, id string) (string, error) {
 		return "", ErrExpired
 	}
 	if current.Profile.ID != other.Profile.ID {
-		if current.Profile.Role != Admin || current.Profile.MustChange {
+		if current.Profile.Role != Admin || current.Profile.Restricted() {
 			return "", ErrDenied
 		}
 		if !current.Fresh(now) {

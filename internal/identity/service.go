@@ -3,7 +3,6 @@ package identity
 import (
 	"bytes"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"image/png"
@@ -164,7 +163,12 @@ func (s *Service) authenticate(a account, code, ip, action string) (Profile, err
 		if action == "session.login" {
 			current.LastLogin = &now
 		}
+		policy, err := readPolicy(tx)
+		if err != nil {
+			return err
+		}
 		p = current.Profile
+		p.MFARequired = policy.required(current.Role)
 		if err := tx.Put(store.Users, p.ID, current); err != nil {
 			return err
 		}
@@ -237,7 +241,11 @@ func (s *Service) admin(tx *store.Tx, who Session) error {
 	if err != nil {
 		return err
 	}
-	if a.Role != Admin || a.MustChange {
+	policy, err := readPolicy(tx)
+	if err != nil {
+		return err
+	}
+	if a.Role != Admin || a.MustChange || (policy.required(a.Role) && !a.MFA) {
 		return ErrDenied
 	}
 	if !who.Fresh(s.now()) {
@@ -247,23 +255,35 @@ func (s *Service) admin(tx *store.Tx, who Session) error {
 }
 
 func (s *Service) Accounts(who Session) ([]Profile, error) {
-	if who.Profile.Role != Admin || who.Profile.MustChange || who.Context.Err() != nil {
+	if who.Profile.Role != Admin || who.Profile.Restricted() || who.Context.Err() != nil {
 		return nil, ErrDenied
 	}
-	accounts, err := store.List[account](s.db, store.Users)
+	var out []Profile
+	err := s.db.View(func(tx *store.Tx) error {
+		policy, err := readPolicy(tx)
+		if err != nil {
+			return err
+		}
+		accounts, err := store.All[account](tx, store.Users)
+		if err != nil {
+			return err
+		}
+		out = make([]Profile, len(accounts))
+		for i, a := range accounts {
+			out[i] = a.Profile
+			out[i].MFARequired = policy.required(a.Role)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	out := make([]Profile, len(accounts))
-	for i, a := range accounts {
-		out[i] = a.Profile
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
 
 func (s *Service) Create(who Session, ip, name, password string, access Access) (Profile, error) {
-	if who.Profile.Role != Admin || who.Profile.MustChange {
+	if who.Profile.Role != Admin || who.Profile.Restricted() {
 		return Profile{}, ErrDenied
 	}
 	if !s.acquire() {
@@ -409,6 +429,8 @@ func (s *Service) BeginMFA(who Session, ip, password string) (Enrollment, error)
 	if err := png.Encode(&buf, img); err != nil {
 		return Enrollment{}, err
 	}
+	s.commit.Lock()
+	defer s.commit.Unlock()
 	t := s.sessions
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -442,7 +464,7 @@ func (s *Service) FinishMFA(who Session, ip, code string) ([]string, error) {
 	if !ok {
 		return nil, ErrEnrollment
 	}
-	codes := make([]string, 8)
+	var codes []string
 	err := s.db.Update(func(tx *store.Tx) error {
 		a, err := latest(tx, who.Profile.ID, who.Profile.Revision)
 		if err != nil {
@@ -455,10 +477,7 @@ func (s *Service) FinishMFA(who Session, ip, code string) ([]string, error) {
 		a.Secret = secret
 		a.LastStep = step
 		a.Revision++
-		for i := range codes {
-			codes[i] = rand.Text()
-			a.Recovery = append(a.Recovery, sha256.Sum256([]byte(codes[i])))
-		}
+		codes = a.issueRecovery()
 		if err := tx.Put(store.Users, a.ID, a); err != nil {
 			return err
 		}
@@ -486,6 +505,13 @@ func (s *Service) DisableMFA(who Session, ip, password, code string) error {
 		cur, err := latest(tx, a.ID, a.Revision)
 		if err != nil {
 			return err
+		}
+		policy, err := readPolicy(tx)
+		if err != nil {
+			return err
+		}
+		if policy.required(cur.Role) {
+			return ErrMFAPolicy
 		}
 		if _, err := cur.consume(code, s.now()); err != nil {
 			return err

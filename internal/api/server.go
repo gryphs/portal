@@ -177,6 +177,7 @@ type permission int
 const (
 	public permission = iota
 	account
+	enrollment
 	signedIn
 	admin
 	hostView
@@ -235,6 +236,9 @@ func (s *Server) authorize(q *request, p permission, proof bool) error {
 	user := session.Profile
 	if user.MustChange && p != account {
 		return errChange
+	}
+	if user.NeedsMFA() && p != account && p != enrollment {
+		return identity.ErrMFAPolicy
 	}
 	switch p {
 	case admin:

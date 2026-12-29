@@ -36,6 +36,10 @@ func describe(err error) problem {
 		return problem{400, "layout", "请检查工作区名称和布局，最多 8 个标签、同一节点最多 4 个"}
 	case is(identity.ErrLayoutCount):
 		return problem{409, "layout_limit", "每个账号最多保存 12 个工作区"}
+	case is(identity.ErrMFAPolicy):
+		return problem{403, "mfa_policy", "平台策略要求此账号绑定两步验证"}
+	case is(identity.ErrAuthenticator):
+		return problem{401, "authenticator", "请输入验证器最新的 6 位动态口令。已使用的口令需等下一轮刷新"}
 	case is(identity.ErrAuth):
 		return problem{401, "login_failed", "账号、密码或动态口令不正确"}
 	case is(identity.ErrMFA):

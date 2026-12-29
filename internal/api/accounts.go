@@ -108,7 +108,7 @@ func (s *Server) accounts() {
 		cookie(q.w, "")
 		return nil, nil
 	})
-	s.route("POST /api/mfa/begin", signedIn, false, short, func(q *request) (any, error) {
+	s.route("POST /api/mfa/begin", enrollment, false, short, func(q *request) (any, error) {
 		in, err := decode[struct {
 			Password string `json:"password"`
 		}](q)
@@ -117,7 +117,7 @@ func (s *Server) accounts() {
 		}
 		return s.auth.BeginMFA(q.session, q.ip, in.Password)
 	})
-	s.route("POST /api/mfa/confirm", signedIn, false, short, func(q *request) (any, error) {
+	s.route("POST /api/mfa/confirm", enrollment, false, short, func(q *request) (any, error) {
 		in, err := decode[struct {
 			Code string `json:"code"`
 		}](q)
@@ -130,6 +130,34 @@ func (s *Server) accounts() {
 		}
 		cookie(q.w, "")
 		return map[string]any{"codes": codes}, nil
+	})
+	s.route("GET /api/mfa", signedIn, false, short, func(q *request) (any, error) {
+		return s.auth.Factors(q.session)
+	})
+	s.route("POST /api/mfa/recovery", signedIn, false, short, func(q *request) (any, error) {
+		v, err := decode[proofInput](q)
+		if err != nil {
+			return nil, err
+		}
+		codes, err := s.auth.ReplaceRecovery(q.session, q.ip, v.Password, v.Code)
+		if err != nil {
+			return nil, err
+		}
+		cookie(q.w, "")
+		return map[string]any{"codes": codes}, nil
+	})
+	s.route("GET /api/policy", admin, false, short, func(q *request) (any, error) {
+		return s.auth.Policy(q.session)
+	})
+	s.route("PUT /api/policy", admin, false, short, func(q *request) (any, error) {
+		v, err := decode[struct {
+			proofInput
+			identity.Policy
+		}](q)
+		if err != nil {
+			return nil, err
+		}
+		return s.auth.SetPolicy(q.session, q.ip, v.Password, v.Code, v.Policy)
 	})
 	s.route("DELETE /api/mfa", signedIn, false, short, func(q *request) (any, error) {
 		v, err := decode[proofInput](q)

@@ -113,7 +113,7 @@ func userLayouts(tx *store.Tx, who Session) (string, Access, []Workspace, error)
 	if err != nil {
 		return "", Access{}, nil, err
 	}
-	if a.Role == Viewer || a.MustChange {
+	if a.Role == Viewer || a.MustChange || who.Profile.Restricted() {
 		return "", Access{}, nil, ErrDenied
 	}
 	key := layoutsKey(a.ID)

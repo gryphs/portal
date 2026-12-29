@@ -87,14 +87,18 @@ func (a *Access) normalize(tx *store.Tx) error {
 // Profile is the only public representation of a platform account.
 type Profile struct {
 	Access
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	MFA        bool       `json:"mfa"`
-	MustChange bool       `json:"mustChange"`
-	Created    time.Time  `json:"created"`
-	LastLogin  *time.Time `json:"lastLogin,omitempty"`
-	Revision   uint64     `json:"revision"`
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	MFA         bool       `json:"mfa"`
+	MFARequired bool       `json:"mfaRequired,omitempty"` // Computed at login and for member listings.
+	MustChange  bool       `json:"mustChange"`
+	Created     time.Time  `json:"created"`
+	LastLogin   *time.Time `json:"lastLogin,omitempty"`
+	Revision    uint64     `json:"revision"`
 }
+
+func (p Profile) NeedsMFA() bool   { return p.MFARequired && !p.MFA }
+func (p Profile) Restricted() bool { return p.MustChange || p.NeedsMFA() }
 
 type account struct {
 	Profile
@@ -115,8 +119,9 @@ var validName = regexp.MustCompile(`^[a-z][a-z0-9._-]{1,39}$`)
 func normalizeName(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
 func validPassword(s string) bool {
-	return utf8.ValidString(s) && len(s) <= 512 && utf8.RuneCountInString(strings.TrimSpace(s)) >= 15 &&
-		!strings.ContainsAny(s, "\x00\n\r") && len(strings.Trim(s, string([]rune(s)[0]))) > 0
+	trimmed := strings.TrimSpace(s)
+	return utf8.ValidString(s) && len(s) <= 512 && utf8.RuneCountInString(trimmed) >= 15 &&
+		!strings.ContainsAny(s, "\x00\n\r") && len(strings.Trim(trimmed, string([]rune(trimmed)[0]))) > 0
 }
 
 func derive(password string, salt []byte) []byte {
