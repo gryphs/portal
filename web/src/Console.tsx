@@ -56,6 +56,7 @@ interface ConsoleProps {
 type Switcher = { choose?: (node:Host)=>void; activeOnly?: boolean; commands?: boolean }
 export function Console({ session: me, light, toggle, logout, signedOut, showRecovery }: ConsoleProps) {
   const [screen,setScreen] = useState(readLocation)
+  const [dashboardGroup,setDashboardGroup]=useState<string>()
   const [selectedID,setSelectedID] = useState(screen.id)
   const [collapsed,setCollapsed] = useState(() => setting('compact','0') === '1')
   const [mobile,setMobile] = useState(false)
@@ -81,14 +82,14 @@ export function Console({ session: me, light, toggle, logout, signedOut, showRec
     void queries.invalidateQueries({queryKey:['hosts']})
     void queries.invalidateQueries({queryKey:['host']})
   }, [])
-  const go = useCallback((next: Page, host?: Host, target?: string) => {
+  const go = useCallback((next: Page, host?: Host, target?: string, group?:string) => {
     if (!visible(next, me)) return
     const node = host || selected
     if (node) setSelectedID(node.id)
     const id = hostPages.includes(next) ? node?.id : undefined
     const hash = '#' + next + (id ? '/' + id : '')
     if (location.hash !== hash) history.pushState(null,'',hash)
-    setScreen({page:next,id,target})
+    setScreen({page:next,id,target,group})
     setMobile(false)
     setPicker(null)
     if (next==='terminal') setTermStarted(true)
@@ -167,7 +168,7 @@ export function Console({ session: me, light, toggle, logout, signedOut, showRec
     return () => window.removeEventListener('beforeunload',block)
   }, [termCount])
   return <Workspace.Provider value={{
-    me, hosts, selected, location:screen, refreshing:fleet.isFetching, loading:fleet.isPending,
+    me, hosts, selected, dashboardGroup,setDashboardGroup,location:screen, refreshing:fleet.isFetching, loading:fleet.isPending,
     hostsError:fleet.error, go, choose, connect, openMany, edit:(node,rotate)=>setForm({node,rotate}), removeHost, refresh,
     pick:(choose,activeOnly)=>setPicker({choose,activeOnly}), logout:attemptLogout, signedOut, showRecovery,
   }}>

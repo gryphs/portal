@@ -135,7 +135,7 @@ function Sessions(){
   </section>
 }
 type SystemInfo={
-  version:string;certificate:{fingerprint:string;expires:string;names:string[]};sshNetworks:string[]|null
+  historyWriteFailed:boolean;version:string;certificate:{fingerprint:string;expires:string;names:string[]};sshNetworks:string[]|null
   eventLimit:number;idleSeconds:number;sessionSeconds:number;sampleSeconds:number;maxConnections:number
 }
 function System(){
@@ -143,6 +143,7 @@ function System(){
   return <Result query={query}>{s=><>
     <section className="card">
       <CardHeading title={<span className="inline"><ServerCog/> 平台运行参数</span>}/>
+      {s.historyWriteFailed&&<Notice tone="warning">历史趋势写入失败，采集器将在下一周期重试。请检查平台磁盘空间和服务日志。</Notice>}
       <dl className="card-body data-lines">
         <div><dt>Portal 版本</dt><dd className="mono">{s.version}</dd></div>
         <div><dt>采集间隔</dt><dd>{s.sampleSeconds} 秒</dd></div>

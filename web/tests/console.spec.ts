@@ -55,6 +55,28 @@ async function provision(page:Page) {
   await expect(page.getByRole('heading',{name:'集群概览'})).toBeVisible()
 }
 
+async function trends(page:Page) {
+  const d=page.getByRole('dialog')
+  await page.getByRole('combobox',{name:'分组',exact:true}).selectOption({label:'生产环境'})
+  await expect(page.locator('.hosts-table tbody tr')).toHaveCount(2)
+  await page.getByRole('combobox',{name:'统计周期'}).selectOption('24h')
+  await button(page,'放大趋势图').click()
+  await expect(d.getByRole('heading',{name:'集群趋势 · 生产环境'})).toBeVisible()
+  await button(d,'磁盘').click()
+  await expect(d.locator('.trend-summary')).toContainText('最高点时间')
+  await d.getByRole('combobox',{name:'统计周期'}).selectOption('7d')
+  await expect(d.locator('.trend-summary')).toContainText('根分区')
+  const download=page.waitForEvent('download')
+  await button(d,'导出 CSV').click()
+  const csv=await download
+  expect(csv.suggestedFilename()).toBe('portal-metrics-7d.csv')
+  expect(readFileSync(await csv.path(),'utf8')).toContain('root_percent')
+  await button(d,'关闭').click()
+  await button(page,'查看分组').click()
+  await expect(page.locator('.hosts-table tbody tr')).toHaveCount(2)
+  await expect(page.getByRole('combobox',{name:'分组',exact:true})).toHaveValue('g:生产环境')
+}
+
 async function terminal(page:Page) {
   await button(page,'连接 '+edge.name).click()
   const pane = page.locator('.term-pane:visible')
@@ -325,6 +347,7 @@ test('standalone HTTPS • multi-host administration',async({page})=>{
   // A new document isolates failures, while one in-memory login avoids
   // storing cookies or exercising the login throttle in unrelated checks.
   for(const [name,run] of [
+    ['scoped rollups, chart inspection and CSV export',trends],
     ['WSS, focus, split, drag, search, paste, navigation and close',terminal],
     ['SFTP file editing, compare, download, move and delete',files],
     ['systemd, journal, disk, access controls and audit',modules],

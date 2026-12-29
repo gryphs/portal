@@ -1,6 +1,9 @@
 package api
 
 import (
+	"portal/internal/store"
+	"slices"
+	"strconv"
 	"time"
 
 	"portal/internal/inventory"
@@ -33,7 +36,24 @@ func (s *Server) hosts() {
 		if err != nil {
 			return nil, err
 		}
-		return s.sampler.Aggregate(hosts, time.Now()), nil
+		if params := q.r.URL.Query(); params.Has("group") {
+			group := params.Get("group")
+			if len(group) > 160 || len(params["group"]) != 1 {
+				return nil, errInput
+			}
+			hosts = slices.DeleteFunc(hosts, func(h inventory.Host) bool { return h.Group != group })
+		}
+		return s.metrics(q, hosts)
+	})
+	s.route("GET /api/hosts/{host}/metrics", hostView, false, short, func(q *request) (any, error) {
+		h, err := s.nodes.Host(q.hostID())
+		if err != nil {
+			return nil, err
+		}
+		if rev := q.r.Header.Get("X-Portal-Revision"); rev != "" && rev != strconv.FormatUint(h.Revision, 10) {
+			return nil, store.ErrConflict
+		}
+		return s.metrics(q, []inventory.Host{h})
 	})
 	s.route("GET /api/hosts", signedIn, false, short, func(q *request) (any, error) {
 		hosts, err := s.nodes.List(q.session.Profile.Access)
@@ -83,6 +103,22 @@ func (s *Server) hosts() {
 	s.route("POST /api/hosts/{host}/refresh", hostOperate, false, 20*time.Second, func(q *request) (any, error) {
 		return s.sampler.Refresh(q.ctx(), q.hostID())
 	})
+}
+
+func (s *Server) metrics(q *request, hosts []inventory.Host) (any, error) {
+	params := q.r.URL.Query()
+	if len(params["range"]) > 1 {
+		return nil, errInput
+	}
+	now := time.Now()
+	switch params.Get("range") {
+	case "", "1h":
+		return s.sampler.Aggregate(hosts, now), nil
+	case "24h", "7d":
+		return s.sampler.Rollup(hosts, now, params.Get("range") == "7d"), nil
+	default:
+		return nil, errInput
+	}
 }
 
 func (s *Server) saveHost(q *request) (any, error) {

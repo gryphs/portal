@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react'
+import { useMemo, type CSSProperties, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Activity, ArrowRight, ArrowUpRight, Boxes, Clock3, Cpu, Database, FileClock, FolderClosed, HardDrive,
@@ -9,7 +9,7 @@ import { bytes, clock, dateTime, duration, percent } from '../format'
 import { canManage, healthNames, type Health, type Host, type Snapshot } from '../model'
 import { Button, CardHeading, CopyButton, ErrorState, Heading, Loading, Meter, Tip } from '../ui'
 import { useWorkspace } from '../workspace'
-import { HostWarning, NodeActions, NodeInfoLine, NodeTable, useRefreshHost, Welcome } from './NodeList'
+import { GroupSelect, HostWarning, NodeActions, NodeInfoLine, NodeTable, useRefreshHost, Welcome } from './NodeList'
 import { useHostDetails } from './history'
 import { MountTable } from './MountTable'
 import { Trend, type ChartPoint } from './Trend'
@@ -25,7 +25,7 @@ function Metric({icon:Icon,label,children,value,note,color}:{icon:LucideIcon;lab
     </div>
   </article>
 }
-function StatusChart({nodes}:{nodes:Host[]}) {
+function StatusChart({nodes,group}:{nodes:Host[];group?:string}) {
   const {go}=useWorkspace()
   let offset=0
   const parts=(['online','offline','blocked','pending','disabled'] as Health[]).map(status=>{
@@ -39,7 +39,7 @@ function StatusChart({nodes}:{nodes:Host[]}) {
   const fraction=parts[0].ratio
   const needsAction=parts[1].count+parts[2].count
   return <section className="card health-overview">
-    <CardHeading title="节点可用性"><button className="link" onClick={()=>go('hosts')}>管理 <ArrowRight/></button></CardHeading>
+    <CardHeading title="节点可用性"><button className="link" onClick={()=>go('hosts',undefined,undefined,group)}>管理 <ArrowRight/></button></CardHeading>
     <div className="health-body">
       <div className="health-ring">
         <svg viewBox="0 0 124 124" aria-hidden="true">
@@ -50,19 +50,23 @@ function StatusChart({nodes}:{nodes:Host[]}) {
         <div><b>{percent(fraction)}</b><small>当前在线率</small></div>
       </div>
       <div className="health-legend">
-        {parts.map(p=><button key={p.status} disabled={!p.count} onClick={()=>go('hosts',undefined,p.status)}>
+        {parts.map(p=><button key={p.status} disabled={!p.count} onClick={()=>go('hosts',undefined,p.status,group)}>
           <span className="inline"><i className="dot" style={{color:tones[p.status]}}/>{healthNames[p.status]}</span><b>{p.count}</b>
         </button>)}
       </div>
     </div>
-    {needsAction?<button className="health-summary issues" onClick={()=>go('hosts',undefined,'issue')}><Activity/>{needsAction} 个节点需要检查 <ArrowUpRight/></button>:
+    {needsAction?<button className="health-summary issues" onClick={()=>go('hosts',undefined,'issue',group)}><Activity/>{needsAction} 个节点需要检查 <ArrowUpRight/></button>:
       <div className="health-summary"><ShieldCheck/>{fraction===100?'所有节点连接正常':parts[3].count?'正在等待节点采集':'当前没有离线或受阻的节点'}</div>}
   </section>
 }
 
 function Fleet() {
-  const {me,hosts,edit,refresh,hostsError,loading,refreshing}=useWorkspace()
-  const history=useQuery({queryKey:['host','fleet',hosts.some(h=>h.state.current)],queryFn:({signal})=>api<ChartPoint[]>('metrics',{signal}),enabled:hosts.length>0,refetchInterval:20_000})
+  const {me,hosts:all,edit,refresh,hostsError,loading,refreshing,dashboardGroup,setDashboardGroup}=useWorkspace()
+  const groups=useMemo(()=>Array.from(new Set(all.map(h=>h.group))).sort(),[all])
+  const group=dashboardGroup!==undefined&&groups.includes(dashboardGroup)?dashboardGroup:undefined
+  const hosts=useMemo(()=>group===undefined?all:all.filter(h=>h.group===group),[all,group])
+  const groupQuery=group===undefined?'':'?'+new URLSearchParams({group})
+  const history=useQuery({queryKey:['host','fleet',group,hosts.some(h=>h.state.current)],queryFn:({signal})=>api<ChartPoint[]>('metrics'+groupQuery,{signal}),enabled:hosts.length>0,refetchInterval:20_000})
   const online=hosts.flatMap(h=>h.state.status==='online'&&h.state.current?[h.state.current]:[])
   const total=(fn:(m:Snapshot)=>number)=>online.reduce((sum,m)=>sum+fn(m),0)
   const avg=(fn:(m:Snapshot)=>number)=>online.length?total(fn)/online.length:undefined
@@ -72,6 +76,7 @@ function Fleet() {
   const diskUsed=total(m=>m.root.used)
   return <>
     <Heading title="集群概览" note={last?<span className="inline"><i className="dot status-online"/>最近采集 {clock(last)} · 每 20 秒刷新</span>:'集中管理 Linux 节点、SSH 会话与系统资源'}>
+      {(groups.length>1||!!groups[0])&&<div className="dashboard-group"><GroupSelect groups={groups} value={group} onChange={setDashboardGroup}/></div>}
       {!!hosts.length&&<Button icon={RefreshCw} busy={refreshing} onClick={refresh}>刷新</Button>}
       {me.profile.role==='admin'&&!!hosts.length&&<Button variant="primary" icon={Plus} onClick={()=>edit()}>添加节点</Button>}
     </Heading>
@@ -86,10 +91,10 @@ function Fleet() {
           <Metric icon={HardDrive} label="根分区使用率" color="var(--aqua)" value={disk?diskUsed/disk*100:undefined} note={disk?bytes(diskUsed)+' / '+bytes(disk):'暂无采样'}/>
         </div>
         <div className="trend-grid">
-          <Trend fleet data={history.data} now={last?Date.parse(last):history.dataUpdatedAt} loading={history.isPending} error={history.error} retry={history.refetch}/>
-          <StatusChart nodes={hosts}/>
+          <Trend fleet group={group} data={history.data} now={last?Date.parse(last):history.dataUpdatedAt} loading={history.isPending} error={history.error} retry={history.refetch}/>
+          <StatusChart nodes={hosts} group={group}/>
         </div>
-        <NodeTable compact/>
+        <NodeTable compact initialGroup={group} key={group===undefined?'all':'g:'+group}/>
       </div>}
   </>
 }
@@ -123,7 +128,7 @@ function NodeDetail({node}:{node:Host}) {
         <Metric icon={Clock3} label="连续运行" color="var(--green)" note={current.processes+' 个进程'}><span className="stat-uptime">{duration(current.uptime)}</span></Metric>
       </div>}
       <div className="trend-grid">
-        <Trend data={details?.history} now={node.state.checked?Date.parse(node.state.checked):data.dataUpdatedAt} loading={data.isPending} error={data.error} retry={data.refetch}/>
+        <Trend host={node} data={details?.history} now={node.state.checked?Date.parse(node.state.checked):data.dataUpdatedAt} loading={data.isPending} error={data.error} retry={data.refetch}/>
         <section className="card">
           <CardHeading title="系统负载"><span className="small muted">{clock(current?.at)}</span></CardHeading>
           <div className="card-body">

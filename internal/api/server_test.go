@@ -239,16 +239,23 @@ func TestHostRouting(t *testing.T) {
 	c.login("admin", loginPassword)
 	h := c.addHost(node)
 	base := "hosts/" + h.ID
-	for _, p := range []string{"hosts", "metrics", base, base + "/services", base + "/logs?source=system&limit=10&priority=7", base + "/firewall", base + "/files?path=/"} {
+	for _, p := range []string{"hosts", "metrics", "metrics?range=24h", "metrics?range=7d", base, base + "/metrics?range=24h", base + "/services", base + "/logs?source=system&limit=10&priority=7", base + "/firewall", base + "/files?path=/"} {
 		data := c.call("GET", p, nil, 200)
 		if bytes.Contains(data, []byte(sshtest.Password)) {
 			t.Fatal("credential in API")
 		}
 	}
+	for _, bad := range []string{"metrics?range=all", "metrics?range=7d&range=24h", "metrics?group=prod&group=dev"} {
+		c.call("GET", bad, nil, 400)
+	}
+	if data := c.call("GET", "metrics?range=24h&group=other", nil, 200); !bytes.Equal(bytes.TrimSpace(data), []byte("[]")) {
+		t.Fatal("unexpected per-group metrics")
+	}
 	c.call("POST", base+"/disk", map[string]any{"path": "/", "kind": "usage"}, 200)
 	c.call("POST", base+"/services", map[string]any{"name": "ssh.service", "action": "stop"}, 403)
 	restart := map[string]any{"name": "nginx.service", "action": "restart"}
 	c.rev = "2"
+	c.call("GET", base+"/metrics?range=7d", nil, 409)
 	c.call("GET", base+"/processes", nil, 409)
 	c.call("POST", base+"/services", restart, 409)
 	c.rev = "1"
@@ -281,7 +288,7 @@ func TestViewerCannotOperate(t *testing.T) {
 	base := "hosts/" + h.ID
 	c.call("GET", "hosts", nil, 200)
 	c.call("GET", base, nil, 200)
-	for _, p := range []string{"members", "system", "audit", "hosts/unknown", base + "/files?path=/", base + "/security", base + "/services", base + "/logs", base + "/terminal"} {
+	for _, p := range []string{"members", "system", "audit", "hosts/unknown", "hosts/unknown/metrics?range=7d", base + "/files?path=/", base + "/security", base + "/services", base + "/logs", base + "/terminal"} {
 		c.call("GET", p, nil, 403)
 	}
 	for _, p := range []string{"hosts", "hosts/probe", base + "/firewall", base + "/terminal/ticket"} {

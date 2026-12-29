@@ -89,11 +89,16 @@ const sortValue=(h:Host,field:SortBy)=>{
   return h.state.current?.[field] ?? -1
 }
 
-export function NodeTable({compact=false,initialFilter=''}:{compact?:boolean;initialFilter?:string}) {
+export function GroupSelect({groups,value,onChange}:{groups:string[];value?:string;onChange:(group?:string)=>void}){
+  return <Select label="分组" value={value===undefined?'':'g:'+value} onChange={v=>onChange(v===''?undefined:v.slice(2))}
+    choices={[['','全部分组'],...groups.map((g):[string,string]=>['g:'+g,g||'未分组'])]}/>
+}
+
+export function NodeTable({compact=false,initialFilter='',initialGroup}:{compact?:boolean;initialFilter?:string;initialGroup?:string}) {
   const {hosts,me,go,connect}=useWorkspace()
   const {stars,toggle}=useStars()
   const [q,setQ]=useState('')
-  const [group,setGroup]=useState('')
+  const [group,setGroup]=useState<string|undefined>(initialGroup)
   const [health,setHealth]=useState(initialFilter)
   const [starred,setStarred]=useState(false)
   const [field,setField]=useState<SortBy>(compact?'status':'name')
@@ -101,10 +106,10 @@ export function NodeTable({compact=false,initialFilter=''}:{compact?:boolean;ini
   const [view,setView]=useState<'list'|'cards'>(!compact&&setting('hosts.layout','list')==='cards'?'cards':'list')
   const [page,setPage]=useState(0)
   const [checked,setChecked]=useState<string[]>([])
-  const groups=useMemo(()=>Array.from(new Set(hosts.map(h=>h.group).filter(Boolean))).sort(),[hosts])
+  const groups=useMemo(()=>Array.from(new Set(hosts.map(h=>h.group))).sort(),[hosts])
   const filtered=useMemo(()=>{
     const key=q.toLowerCase().trim()
-    return hosts.filter(h=>(!key||nodeSearch(h).includes(key))&&(!group || h.group===group)
+    return hosts.filter(h=>(!key||nodeSearch(h).includes(key))&&(group===undefined || h.group===group)
       &&(!health||h.state.status===health||health==='issue'&&['blocked','offline'].includes(h.state.status))
       &&(!starred||stars.includes(h.id)))
       .sort((a,b)=>{
@@ -145,12 +150,12 @@ export function NodeTable({compact=false,initialFilter=''}:{compact?:boolean;ini
     <HostIcon node={n}/><span><b className="truncate">{n.name}</b><small className="mono truncate">{address(n)}</small></span>
   </button>
   return <section className={cx('node-table', (compact||view==='list')&&'card')}>
-    {compact?<CardHeading title={<>节点状态 <span className="count">{hosts.length}</span></>}>
+    {compact?<CardHeading title={<>节点状态 <span className="count">{group===undefined?hosts.length:hosts.filter(n=>n.group===group).length}</span></>}>
       <SearchBox value={q} onChange={v=>changeFilter(setQ,v)} placeholder="搜索节点"/>
-      <button className="link" onClick={()=>go('hosts')}>全部节点 <ArrowRight/></button>
+      <button className="link" onClick={()=>go('hosts',undefined,undefined,group)}>{group===undefined?'全部节点':'查看分组'} <ArrowRight/></button>
     </CardHeading>:<div className="node-filters">
       <SearchBox value={q} onChange={v=>changeFilter(setQ,v)} placeholder="搜索名称、IP 或标签"/>
-      <Select label="分组" value={group} onChange={v=>changeFilter(setGroup,v)} choices={[['','全部分组'],...groups.map((g):[string,string]=>[g,g])]}/>
+      <GroupSelect groups={groups} value={group} onChange={value=>{setGroup(value);setPage(0);setChecked([])}}/>
       <Select label="状态" value={health} onChange={v=>changeFilter(setHealth,v)} choices={[['','全部状态'],['issue','需处理'],...statuses.map((s):[string,string]=>[s,healthNames[s]])]}/>
       <IconButton label="只看收藏" icon={Star} aria-pressed={starred} className={cx('star-filter',starred&&'starred')} onClick={()=>{setStarred(!starred);setPage(0);setChecked([])}}/>
       <div className="grow"/>
@@ -159,7 +164,7 @@ export function NodeTable({compact=false,initialFilter=''}:{compact?:boolean;ini
     </div>}
     {!compact&&!!checkedHosts.length&&<BatchOpen hosts={checkedHosts} clear={()=>setChecked([])}/>}
     {!filtered.length?<Empty icon={Server} title="没有匹配的节点" note="尝试其他关键词或清除筛选条件。">
-      <Button onClick={()=>{setQ('');setGroup('');setHealth('');setStarred(false)}}>清除筛选</Button>
+      <Button onClick={()=>{setQ('');setGroup(undefined);setHealth('');setStarred(false)}}>清除筛选</Button>
     </Empty>:view==='list'?<div className="table-wrap">
       <table className={cx('data-table hosts-table',compact&&'compact')}>
         <thead><tr>
@@ -232,7 +237,7 @@ export function NodeList() {
       <Button icon={RefreshCw} busy={refreshing} onClick={refresh}>刷新</Button>
       {me.profile.role==='admin'&&<Button icon={Plus} variant="primary" onClick={()=>edit()}>添加节点</Button>}
     </Heading>
-    {loading?<Loading/>:hostsError?<ErrorState error={hostsError} retry={refresh}/>:hosts.length?<NodeTable initialFilter={location.target}/>:<Welcome/>}
+    {loading?<Loading/>:hostsError?<ErrorState error={hostsError} retry={refresh}/>:hosts.length?<NodeTable key={JSON.stringify([location.target,location.group])} initialFilter={location.target} initialGroup={location.group}/>:<Welcome/>}
   </>
 }
 
