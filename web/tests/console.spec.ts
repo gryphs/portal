@@ -31,6 +31,11 @@ async function provision(page:Page) {
   await button(d,'获取指纹').click()
   await expect(d.getByText(edge.fingerprint,{exact:true})).toBeVisible()
   await expect(button(d,'下一步')).toBeDisabled()
+  const known=d.getByLabel('自动比对指纹（可选）')
+  await known.fill(api.fingerprint)
+  await expect(d.getByRole('checkbox')).toBeDisabled()
+  await known.fill('256 '+edge.fingerprint+' root@trusted (ED25519)')
+  await expect(d).toContainText('指纹完全一致')
   await d.getByRole('checkbox').check()
   await button(d,'下一步').click()
   await button(d,'密码').click()
@@ -38,10 +43,42 @@ async function provision(page:Page) {
   await button(d,'测试连接并保存').click()
   await expect(d).toBeHidden()
 
+  // Import the next identity through both paste and file selection. The
+  // raw private key must never be rendered or reused across wizard steps.
+  await button(page,'添加节点').click()
+  await d.getByLabel('节点名称').fill(api.name)
+  await d.getByLabel('分组').fill('生产环境')
+  await d.getByLabel('IP 地址或域名').fill('127.0.0.1')
+  await d.getByLabel('SSH 端口').fill(String(api.port))
+  await button(d,'获取指纹').click()
+  await expect(d.getByText(api.fingerprint,{exact:true})).toBeVisible()
+  await d.getByRole('checkbox').check()
+  await button(d,'下一步').click()
+  const submit=button(d,'测试连接并保存')
+  await expect(submit).toBeDisabled()
+  await d.getByLabel('粘贴 SSH 私钥').evaluate((input,value)=>{
+    const clipboardData=new DataTransfer()
+    clipboardData.setData('text/plain',value)
+    input.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}))
+  },api.privateKey)
+  await expect(d.getByText('已载入 OpenSSH 私钥')).toBeVisible()
+  await button(d,'上一步').click()
+  await button(d,'下一步').click()
+  await expect(submit).toBeDisabled()
+  const file=d.getByLabel('选择私钥',{exact:true})
+  await file.setInputFiles({name:'invalid.pub',mimeType:'text/plain',buffer:Buffer.from('ssh-ed25519 invalid')})
+  await expect(d.getByText(/请导入单个完整/)).toBeVisible()
+  await expect(submit).toBeDisabled()
+  await file.setInputFiles({name:'key',mimeType:'text/plain',buffer:Buffer.from(api.privateKey)})
+  await expect(submit).toBeEnabled()
+  expect(await d.evaluate(el=>el.innerHTML.includes('BEGIN OPENSSH')||[...el.querySelectorAll('input, textarea')].some(n=>(n as HTMLInputElement).value.includes('PRIVATE KEY')))).toBeFalsy()
+  await submit.click()
+  await expect(d).toBeHidden()
+
   const result = await page.evaluate(async ({nodes,ssh})=>{
     const {csrf}=await (await fetch('/api/session')).json()
     for (const [i,n] of nodes.entries()) {
-      if (!i) continue
+      if (i<2) continue
       const credential=i%2?{mode:'key',privateKey:n.privateKey}:{mode:'password',password:ssh}
       const r=await fetch('/api/hosts',{method:'POST',headers:{'X-Portal-CSRF':csrf,'Content-Type':'application/json'},
         body:JSON.stringify({name:n.name,address:'127.0.0.1',user:'root',port:n.port,group:['生产环境','生产环境','数据库','数据库','预发布','计算节点'][i],tags:[],fingerprint:n.fingerprint,credential})})
@@ -49,7 +86,9 @@ async function provision(page:Page) {
     }
     const raw=await (await fetch('/api/hosts')).text()
     if(raw.includes(ssh)||raw.includes('PRIVATE KEY'))return 'credential disclosure'
-    return JSON.parse(raw).length
+    const registered=JSON.parse(raw)
+    if(!registered.some((h:{loginKey?:{type:string}})=>h.loginKey?.type==='ssh-ed25519'))return 'missing login fingerprint'
+    return registered.length
   },{nodes:state.nodes,ssh:state.ssh})
   expect(result).toBe(state.nodes.length)
   await page.reload()

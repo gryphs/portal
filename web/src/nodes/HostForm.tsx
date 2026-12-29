@@ -1,11 +1,12 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
-import { ArrowLeft, ArrowRight, Check, ChevronDown, Fingerprint, KeyRound, LockKeyhole, Server, ShieldCheck, Upload } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, ChevronDown, Fingerprint, KeyRound, LockKeyhole, Server, ShieldCheck } from 'lucide-react'
 import { message, post, put } from '../api'
 import { Actions, Button, CopyButton, Field, Modal, Notice, SecretInput, Segments, TextInput, Toggle } from '../ui'
 import { connection, cx } from '../format'
 import { useWorkspace } from '../workspace'
 import type { Host, KeyInfo } from '../model'
+import { PrivateKeyInput } from './PrivateKeyInput'
 import './nodes.css'
 
 interface Props { node?: Host; rotate?: boolean; onClose: ()=>void }
@@ -27,9 +28,12 @@ export function HostForm({node,rotate,onClose}:Props) {
   const [step,setStep]=useState(0)
   const [probe,setProbe]=useState<KeyInfo | null>(null)
   const [verified,setVerified]=useState(false)
+  const [known,setKnown]=useState('')
   const [mode,setMode]=useState<'key'|'password'>(node?.mode || 'key')
   const [password,setPassword]=useState('')
-  const [privateKey,setPrivateKey]=useState('')
+  const privateKey=useRef('')
+  const [hasKey,setHasKey]=useState(false)
+  useEffect(()=>()=>{privateKey.current=''},[])
   const [passphrase,setPassphrase]=useState('')
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
@@ -37,12 +41,26 @@ export function HostForm({node,rotate,onClose}:Props) {
   const changed=!!node && (node.address!==endpoint.address || node.port!==endpoint.port || node.user!==endpoint.user)
   const needsAuth=!node || changed || replace
   const changedKey=node && probe && node.fingerprint!==probe.fingerprint
+  const pasted=known.trim().split(/\s+/)
+  const expected=pasted.length===1?pasted[0]:/^\d+$/.test(pasted[0])?pasted[1]:''
+  const pinMatch=!!probe&&expected===probe.fingerprint
+  const allowed=verified&&(pinMatch||(!known.trim()&&!changedKey))
   const keyFile=probe&&keyPaths[probe.type] ? 'ssh_host_'+keyPaths[probe.type]+'_key.pub' : 'ssh_host_*_key.pub'
   const groups=Array.from(new Set(hosts.map(n=>n.group).filter(Boolean)))
 
+  function setKey(value:string){
+    privateKey.current=value
+    setHasKey(!!value)
+    setPassphrase('')
+    setError('')
+  }
+  function clearCredentials(){
+    setKey('');setPassword('')
+  }
   function back(){
     setError('')
-    if (step===1) { setVerified(false);setProbe(null);setPrivateKey('');setPassword('');setPassphrase('') }
+    clearCredentials()
+    if (step===1) { setVerified(false);setKnown('');setProbe(null) }
     setStep(Math.max(0,step-1))
   }
   async function submit(e:FormEvent) {
@@ -57,9 +75,9 @@ export function HostForm({node,rotate,onClose}:Props) {
         setStep(1)
         return
       }
-      if (step===1 && verified) {setStep(2);return}
-      if (needsAuth&&(!verified||step!==2||!probe)) return
-      const credential=mode==='password'?{mode,password}:{mode,privateKey,passphrase}
+      if (step===1 && allowed) {setStep(2);return}
+      if (needsAuth&&(!allowed||step!==2||!probe||mode==='key'&&!privateKey.current)) return
+      const credential=mode==='password'?{mode,password}:{mode,privateKey:privateKey.current,passphrase}
       const data={...endpoint,name:name.trim(),group:group.trim(),tags:tags.split(/[,，]/).map(s=>s.trim()).filter(Boolean),
         note:note.trim(),disabled,fingerprint:probe?.fingerprint || node?.fingerprint,
         revision:node?.revision || 0, credential:needsAuth?credential:undefined}
@@ -75,7 +93,7 @@ export function HostForm({node,rotate,onClose}:Props) {
         <i>{i<step?<Check/>:i+1}</i>{label}</div>)}
     </div>}
     <form onSubmit={submit}>
-      <div className="form-stack">
+      <fieldset className="form-stack" disabled={busy}>
         {step===0 && <>
           <div className="form-columns">
             <Field label="节点名称"><TextInput icon={Server} autoFocus placeholder="例如 新加坡 · Web 01" value={name} onChange={e=>setName(e.target.value)} required maxLength={64}/></Field>
@@ -114,37 +132,28 @@ export function HostForm({node,rotate,onClose}:Props) {
             <p>从云控制台或已信任的终端登录目标服务器，运行下方命令，将输出与上方指纹逐字比对。</p>
             <div className="pin-value"><code>ssh-keygen -lf /etc/ssh/{keyFile} -E sha256</code><CopyButton text={`ssh-keygen -lf /etc/ssh/${keyFile} -E sha256`} label="复制核验命令"/></div>
           </div>
-          <label className="check-row"><input type="checkbox" checked={verified} onChange={e=>setVerified(e.target.checked)}/>我已通过可信渠道核实指纹一致</label>
+          <Field label={changedKey?'粘贴可信渠道提供的新指纹':'自动比对指纹（可选）'} hint={changedKey?'主机指纹发生变化，必须独立核实新指纹。原指纹为 '+node.fingerprint:'支持 SHA256 指纹或 ssh-keygen -lf 的单行输出。'}>
+            <TextInput autoComplete="off" autoCapitalize="off" spellCheck={false} value={known} maxLength={1024} onChange={e=>{setKnown(e.target.value);setVerified(false)}} placeholder="SHA256:…" className="mono"/>
+          </Field>
+          {!!known.trim()&&<Notice tone={pinMatch?'positive':'error'}>{pinMatch?'指纹完全一致，请确认来源可信。':'指纹不一致或格式错误，请暂停接入并核实。'}</Notice>}
+          <label className="check-row"><input type="checkbox" disabled={!pinMatch&&(!!known.trim()||!!changedKey)} checked={verified} onChange={e=>setVerified(e.target.checked)}/>我已通过可信渠道核实指纹一致</label>
         </>}
         {step===2 && <>
           <div className="verified-summary"><ShieldCheck/><span>{connection(endpoint)}</span><small>已核对指纹</small></div>
-          <Segments<'key'|'password'> label="认证方式" value={mode} onChange={setMode} options={[['key',<><KeyRound/>SSH 私钥</>],['password',<><LockKeyhole/>密码</>]]}/>
+          <Segments<'key'|'password'> label="认证方式" value={mode} onChange={value=>{if(value!==mode){clearCredentials();setMode(value)}}} options={[['key',<><KeyRound/>SSH 私钥</>],['password',<><LockKeyhole/>密码</>]]}/>
           {mode==='password'?<Field label="SSH 登录密码">
             <SecretInput autoFocus required autoComplete="new-password" value={password} placeholder="输入远程用户密码" onChange={e=>setPassword(e.target.value)}/>
           </Field>:<>
-            <Field label="SSH 私钥">
-              <textarea className="text-area mono private-key" required autoComplete="off" autoCapitalize="off" spellCheck={false} value={privateKey}
-                onChange={e=>setPrivateKey(e.target.value)} placeholder="粘贴 OpenSSH 或 PEM 格式私钥" maxLength={65536}/>
-            </Field>
-            <label className="key-import inline">
-              <Upload/>从本机选择私钥
-              <input type="file" aria-label="选择私钥" onChange={async e=>{
-                const file=e.target.files?.[0]
-                e.target.value=''
-                if (!file) return
-                if (file.size>65536) {setError('私钥文件不能超过 64 KiB');return}
-                try {setPrivateKey(await file.text());setError('')} catch {setError('无法读取文件')}
-              }}/>
-            </label>
+            <PrivateKeyInput change={setKey} locked={busy}/>
             <Field label="私钥口令（可选）"><SecretInput autoComplete="new-password" value={passphrase} placeholder="仅加密私钥需要" onChange={e=>setPassphrase(e.target.value)}/></Field>
           </>}
           <Notice>连接测试通过后，凭据将加密保存在平台主机上。已保存的凭据不支持回显。</Notice>
         </>}
         {error&&<Notice tone="error">{error}</Notice>}
-      </div>
+      </fieldset>
       <Actions>
         {step>0?<Button icon={ArrowLeft} disabled={busy} onClick={back}>上一步</Button>:<Button disabled={busy} onClick={onClose}>取消</Button>}
-        <Button type="submit" variant="primary" busy={busy} disabled={step===1&&!verified||step===0&&(!name.trim()||!user.trim()||!address.trim())}>
+        <Button type="submit" variant="primary" busy={busy} disabled={step===1&&!allowed||step===2&&mode==='key'&&!hasKey||step===0&&(!name.trim()||!user.trim()||!address.trim())}>
           {busy?(step===0&&needsAuth?'读取指纹…':'正在保存…'):!needsAuth?'保存修改':step===0?'获取指纹':step===1?'下一步':'测试连接并保存'}
           {!busy&&needsAuth&&step!==2&&<ArrowRight/>}
         </Button>

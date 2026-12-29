@@ -80,10 +80,22 @@ func TestProbeAndPin(t *testing.T) {
 	if count := s.AuthRequests.Load(); count != 0 {
 		t.Fatal("credentials sent before key verification", count)
 	}
+	var public string
 	for _, cred := range []Credential{password, {Mode: "key", PrivateKey: s.PrivateKey}, {Mode: "key", PrivateKey: s.EncryptedKey, Passphrase: sshtest.Password}} {
 		conn, err := d.Dial(ctx, ep, s.Fingerprint, cred)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if cred.Mode == "key" {
+			if conn.LoginKey == nil || conn.LoginKey.Type != "ssh-ed25519" || !fingerprintPattern.MatchString(conn.LoginKey.Fingerprint) || conn.LoginKey.Fingerprint == s.Fingerprint {
+				t.Fatal("missing or wrong login key")
+			}
+			if public != "" && conn.LoginKey.Fingerprint != public {
+				t.Fatal("different identity for encrypted encoding")
+			}
+			public = conn.LoginKey.Fingerprint
+		} else if conn.LoginKey != nil {
+			t.Fatal("password returned key metadata")
 		}
 		conn.Close()
 	}

@@ -28,6 +28,8 @@ type KeyInfo struct {
 }
 
 type Connection struct {
+	// LoginKey describes the authenticated SSH user key, distinct from the host key.
+	LoginKey *KeyInfo
 	Revision uint64
 	*ssh.Client
 	Socket net.Conn
@@ -59,7 +61,7 @@ func strongKey(key ssh.PublicKey) bool {
 	return false
 }
 
-func (c Credential) auth() (ssh.AuthMethod, func() bool, func(), error) {
+func (c Credential) auth(public *KeyInfo) (ssh.AuthMethod, func() bool, func(), error) {
 	used := false
 	wasUsed := func() bool { return used }
 	switch c.Mode {
@@ -93,6 +95,7 @@ func (c Credential) auth() (ssh.AuthMethod, func() bool, func(), error) {
 		if !strongKey(signer.PublicKey()) {
 			return nil, nil, nil, ErrWeakKey
 		}
+		*public = KeyInfo{Type: signer.PublicKey().Type(), Fingerprint: ssh.FingerprintSHA256(signer.PublicKey())}
 		return ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
 			used = true
 			return []ssh.Signer{signer}, nil
@@ -138,7 +141,8 @@ func (d Dialer) Dial(ctx context.Context, ep Endpoint, pin string, c Credential)
 	if !fingerprintPattern.MatchString(pin) {
 		return nil, ErrKey
 	}
-	auth, used, clearAuth, err := c.auth()
+	var public KeyInfo
+	auth, used, clearAuth, err := c.auth(&public)
 	if err != nil {
 		return nil, err
 	}
@@ -160,6 +164,9 @@ func (d Dialer) Dial(ctx context.Context, ep Endpoint, pin string, c Credential)
 	if !used() {
 		conn.Close()
 		return nil, ErrAuth
+	}
+	if c.Mode == "key" {
+		conn.LoginKey = &public
 	}
 	return conn, nil
 }

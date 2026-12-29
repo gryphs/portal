@@ -1,7 +1,6 @@
 package api
 
 import (
-	"portal/internal/store"
 	"slices"
 	"strconv"
 	"time"
@@ -9,6 +8,7 @@ import (
 	"portal/internal/inventory"
 	"portal/internal/monitor"
 	"portal/internal/remote"
+	"portal/internal/store"
 )
 
 type revisionInput struct {
@@ -95,9 +95,7 @@ func (s *Server) hosts() {
 		if err != nil {
 			return nil, err
 		}
-		if !q.session.Profile.CanOperate(h.ID) {
-			h.Note = ""
-		}
+		h = h.ForAccess(q.session.Profile.Access)
 		return map[string]any{"host": h, "state": s.sampler.State(h.ID), "history": s.sampler.History(h.ID)}, nil
 	})
 	s.route("POST /api/hosts/{host}/refresh", hostOperate, false, 20*time.Second, func(q *request) (any, error) {

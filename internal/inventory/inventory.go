@@ -42,12 +42,13 @@ type Host struct {
 	ID string `json:"id"`
 	Details
 	remote.Endpoint
-	Fingerprint       string    `json:"fingerprint"`
-	Mode              string    `json:"mode"`
-	Created           time.Time `json:"created"`
-	Updated           time.Time `json:"updated"`
-	CredentialChanged time.Time `json:"credentialChanged"`
-	Revision          uint64    `json:"revision"`
+	Fingerprint       string          `json:"fingerprint"`
+	Mode              string          `json:"mode"`
+	LoginKey          *remote.KeyInfo `json:"loginKey,omitempty"`
+	Created           time.Time       `json:"created"`
+	Updated           time.Time       `json:"updated"`
+	CredentialChanged time.Time       `json:"credentialChanged"`
+	Revision          uint64          `json:"revision"`
 }
 
 type Input struct {
@@ -107,14 +108,23 @@ func (s *Service) List(scope identity.Access) ([]Host, error) {
 	out := make([]Host, 0, len(all))
 	for _, host := range all {
 		if scope.CanSee(host.ID) {
-			if scope.Role == identity.Viewer {
-				host.Note = ""
-			}
-			out = append(out, host)
+			out = append(out, host.ForAccess(scope))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// ForAccess projects inventory metadata after authorization. User key
+// fingerprints can correlate remote login identities across environments.
+func (h Host) ForAccess(scope identity.Access) Host {
+	if scope.Role != identity.Admin {
+		h.LoginKey = nil
+	}
+	if !scope.CanOperate(h.ID) {
+		h.Note = ""
+	}
+	return h
 }
 
 func (s *Service) Host(id string) (Host, error) {
@@ -174,19 +184,19 @@ func (d *Details) normalize() error {
 	return nil
 }
 
-func (s *Service) check(ctx context.Context, h Host, cred remote.Credential) error {
+func (s *Service) check(ctx context.Context, h Host, cred remote.Credential) (*remote.KeyInfo, error) {
 	select {
 	case s.gate <- struct{}{}:
 		defer func() { <-s.gate }()
 	default:
-		return remote.ErrBusy
+		return nil, remote.ErrBusy
 	}
 	conn, err := s.dialer.Dial(ctx, h.Endpoint, h.Fingerprint, cred)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	conn.Close()
-	return nil
+	return conn.LoginKey, nil
 }
 
 // Save never tests a stored password against a changed endpoint. Failed
@@ -225,6 +235,7 @@ func (s *Service) Save(ctx context.Context, id string, in Input, actor store.Act
 			return Host{}, ErrRebind
 		}
 		h.Mode = old.Mode
+		h.LoginKey = old.LoginKey
 		h.Created = old.Created
 		h.Revision = old.Revision + 1
 		h.CredentialChanged = old.CredentialChanged
@@ -234,13 +245,15 @@ func (s *Service) Save(ctx context.Context, id string, in Input, actor store.Act
 		}
 	}
 	if in.Credential != nil {
-		if err := s.check(ctx, h, *in.Credential); err != nil {
+		key, err := s.check(ctx, h, *in.Credential)
+		if err != nil {
 			if auditErr := s.db.Audit(actor, action, ep.Network(), "failed"); auditErr != nil {
 				return Host{}, auditErr
 			}
 			return Host{}, err
 		}
 		h.Mode = in.Credential.Mode
+		h.LoginKey = key
 		h.CredentialChanged = now
 	}
 	err = s.db.Update(func(tx *store.Tx) error {

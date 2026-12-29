@@ -135,3 +135,42 @@ func TestInventoryLifecycle(t *testing.T) {
 		t.Fatal("secrets in audit")
 	}
 }
+
+func TestLoginKeyMetadata(t *testing.T) {
+	s, server, in := inventoryFixture(t)
+	ctx := t.Context()
+	actor := store.Actor{Name: "ops"}
+	password := in.Credential
+	in.Credential = &remote.Credential{Mode: "key", PrivateKey: server.PrivateKey}
+	h, err := s.Save(ctx, "", in, actor)
+	if err != nil || h.LoginKey == nil || h.LoginKey.Fingerprint == h.Fingerprint || h.LoginKey.Type != "ssh-ed25519" {
+		t.Fatal("login public key", err)
+	}
+	for _, role := range []identity.Role{identity.Admin, identity.Operator, identity.Viewer} {
+		scope := identity.Access{Role: role, Hosts: []string{h.ID}}
+		list, err := s.List(scope)
+		if err != nil || len(list) != 1 {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal([]Host{list[0], h.ForAccess(scope)})
+		if strings.Contains(string(raw), "PRIVATE KEY") || strings.Contains(string(raw), sshtest.Password) {
+			t.Fatal("unexpected secret")
+		}
+		if strings.Contains(string(raw), h.LoginKey.Fingerprint) != (role == identity.Admin) {
+			t.Fatal("wrong visibility", role)
+		}
+	}
+	in.Revision = h.Revision
+	in.Credential = nil
+	in.Group = "new"
+	saved, err := s.Save(ctx, h.ID, in, actor)
+	if err != nil || saved.LoginKey == nil || *saved.LoginKey != *h.LoginKey {
+		t.Fatal("public key lost during edit", err)
+	}
+	in.Revision = saved.Revision
+	in.Credential = password
+	updated, err := s.Save(ctx, h.ID, in, actor)
+	if err != nil || updated.LoginKey != nil {
+		t.Fatal("fingerprint kept after password rotation", err)
+	}
+}

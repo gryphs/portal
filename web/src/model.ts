@@ -88,6 +88,7 @@ export interface NodeInfo extends Endpoint {
   created: string
   updated: string
   credentialChanged: string
+  loginKey?:KeyInfo
   revision: number
   disabled: boolean
 }
