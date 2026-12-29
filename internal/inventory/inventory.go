@@ -16,6 +16,7 @@ import (
 	"portal/internal/identity"
 	"portal/internal/remote"
 	"portal/internal/store"
+	"portal/internal/telemetry"
 )
 
 var (
@@ -273,6 +274,11 @@ func (s *Service) Save(ctx context.Context, id string, in Input, actor store.Act
 				return err
 			}
 		}
+		if id != "" {
+			if err := telemetry.Purge(tx, id); err != nil {
+				return err
+			}
+		}
 		if err := tx.Put(store.Hosts, h.ID, h); err != nil {
 			return err
 		}
@@ -301,6 +307,9 @@ func (s *Service) Delete(ctx context.Context, id string, revision uint64, actor 
 			return err
 		}
 		if err := tx.Delete(store.Hosts, id); err != nil {
+			return err
+		}
+		if err := telemetry.Purge(tx, id); err != nil {
 			return err
 		}
 		if err := identity.ForgetHost(tx, id); err != nil {

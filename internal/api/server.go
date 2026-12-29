@@ -53,7 +53,7 @@ func New(parent context.Context, cfg Config) (*Server, error) {
 	ctx, cancel := context.WithCancel(parent)
 	s := &Server{cfg: cfg, auth: identity.New(cfg.DB), nodes: inventory.New(cfg.DB, cfg.SSH), ctx: ctx, cancel: cancel,
 		mux: http.NewServeMux(), slots: make(chan struct{}, 128), locks: make(map[string]bool)}
-	sampler, err := monitor.Start(ctx, s.nodes)
+	sampler, err := monitor.StartPersistent(ctx, s.nodes, cfg.DB)
 	if err != nil {
 		cancel()
 		s.nodes.Close()

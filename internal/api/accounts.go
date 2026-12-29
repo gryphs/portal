@@ -215,7 +215,7 @@ func (s *Server) accounts() {
 			"version": s.cfg.Version, "certificate": s.cfg.TLS.Info(), "sshNetworks": s.cfg.SSH.Networks,
 			"eventLimit": store.RetainedEvents, "idleSeconds": identity.IdleTimeout.Seconds(),
 			"sessionSeconds": identity.AbsoluteTimeout.Seconds(), "sampleSeconds": monitor.Interval.Seconds(),
-			"maxConnections": remote.MaxActive,
+			"maxConnections": remote.MaxActive, "historyWriteFailed": s.sampler.PersistenceFailed(),
 		}, nil
 	})
 }

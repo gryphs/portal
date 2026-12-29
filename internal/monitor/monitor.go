@@ -14,6 +14,7 @@ import (
 	"portal/internal/linux"
 	"portal/internal/remote"
 	"portal/internal/store"
+	"portal/internal/telemetry"
 )
 
 const (
@@ -37,6 +38,7 @@ type entry struct {
 	revision uint64
 	state    State
 	history  []linux.Point
+	series   telemetry.Series
 	failures int
 	next     time.Time
 	done     chan struct{}
@@ -48,28 +50,20 @@ type gateway interface {
 }
 
 type Monitor struct {
-	nodes   gateway
-	ctx     context.Context
-	cancel  context.CancelFunc
-	mu      sync.Mutex
-	entries map[string]*entry
-	wg      sync.WaitGroup
-	wake    chan struct{}
-	active  int
+	nodes         gateway
+	ctx           context.Context
+	cancel        context.CancelFunc
+	mu            sync.Mutex
+	entries       map[string]*entry
+	wg            sync.WaitGroup
+	wake          chan struct{}
+	active        int
+	db            *store.DB
+	persistFailed bool
 }
 
 func Start(parent context.Context, nodes gateway) (*Monitor, error) {
-	list, err := nodes.List(identity.Access{Role: identity.Admin})
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithCancel(parent)
-	m := &Monitor{ctx: ctx, cancel: cancel, nodes: nodes, entries: make(map[string]*entry), wake: make(chan struct{}, 1)}
-	for _, h := range list {
-		m.Upsert(h)
-	}
-	m.wg.Go(m.run)
-	return m, nil
+	return StartPersistent(parent, nodes, nil)
 }
 
 func (m *Monitor) Close() {
@@ -77,6 +71,7 @@ func (m *Monitor) Close() {
 	m.cancel()
 	m.mu.Unlock()
 	m.wg.Wait()
+	m.checkpoint(time.Now().UTC())
 }
 
 func (m *Monitor) notify() {
@@ -206,6 +201,7 @@ func (m *Monitor) finish(e *entry, snap linux.Snapshot, err error, duration time
 	e.state.Status = "online"
 	e.state.Reason = ""
 	e.state.Current = &snap
+	e.series.Add(snap.Point)
 	if len(e.history) >= HistoryLimit {
 		copy(e.history, e.history[1:])
 		e.history = e.history[:HistoryLimit-1]
