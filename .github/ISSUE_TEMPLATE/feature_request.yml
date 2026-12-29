@@ -1,0 +1,28 @@
+name: 功能建议
+description: 描述一个希望改进的运维场景或交互
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        用虚构的节点、用户和文件名说明场景。请勿上传真实凭据、网络拓扑或未脱敏的终端记录。
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 哪一步最费时间或容易出错
+      description: 描述使用者、当前操作和具体困难。
+      placeholder: 值班时需要在多个节点之间核对同一服务的状态……
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 希望怎样完成这项工作
+      description: 给出一个能判断改进是否有效的例子。
+    validations:
+      required: true
+  - type: textarea
+    id: boundaries
+    attributes:
+      label: 权限与异常情况
+      description: 如果涉及多个节点或写操作，说明目标选择、确认、撤销或部分失败时的期望。

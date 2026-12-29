@@ -1,0 +1,53 @@
+name: 故障反馈
+description: 报告可复现的安装、连接、操作或界面问题
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        涉及越权、凭据暴露或其他安全问题，请改用[安全问题报告方式](https://github.com/gryphs/portal/blob/main/SECURITY.md)。
+        请使用测试节点和示例地址。不要粘贴密码、密钥、恢复码、Cookie、数据库、完整日志或未经脱敏的截图。
+  - type: input
+    id: version
+    attributes:
+      label: Portal 版本
+      description: 运行 portal version 或填写源码提交号。
+      placeholder: Portal 1.0.0 linux/amd64
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 受影响的功能
+      options:
+        - 安装、升级与备份
+        - 登录、证书与连接诊断
+        - 节点、监控与告警
+        - SSH 工作台
+        - SFTP 与存储分析
+        - 服务、进程、日志与网络
+        - 成员权限与审计
+        - 文档或其他
+  - type: textarea
+    id: environment
+    attributes:
+      label: 运行环境
+      description: 按需说明平台和节点的 Linux 发行版、前台或 systemd、浏览器版本与屏幕宽度。
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 如何复现
+      description: 写出初始状态、操作顺序和出现频率。不要在生产主机上重复有风险的操作。
+      placeholder: |
+        1. 以运维员身份登录测试实例
+        2. 打开两个测试节点的终端
+        3. 切换到文件管理，再返回工作台
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期与实际结果
+      description: 说明影响范围，附上必要的脱敏提示或错误代码。
+    validations:
+      required: true

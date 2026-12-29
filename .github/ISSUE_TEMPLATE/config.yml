@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 报告安全问题
+    url: https://github.com/gryphs/portal/blob/main/SECURITY.md
+    about: 涉及凭据、越权或数据泄露时，请先阅读私下报告说明，避免在 Issue 中披露细节。
+  - name: 安装与连接诊断
+    url: https://github.com/gryphs/portal/blob/main/docs/DEPLOYMENT.md
+    about: 查询 systemd、证书信任、HTTPS 和 WebSocket 的排查步骤。
