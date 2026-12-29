@@ -39,7 +39,7 @@ func TestCLIOptions(t *testing.T) {
 			t.Fatal(args, b.String(), err)
 		}
 	}
-	for _, args := range [][]string{{"serve", "--san=bad:name"}, {"install", "--bind=127.0.0.1:8000"}, {"--password=should-not-be-echoed"}, {"cert", "--system", "--key-file=/tmp/x"}, {"init", "--key-file=.portal/portal.crt"}, {"init", "--data-dir=.", "--key-file=portal.db"}, {"uninstall", "--purge"}, {"cert", "--san=host.example"}, {"run", "--ssh-cidr=bad"}, {"status", "anything"}, {"bad"}} {
+	for _, args := range [][]string{{"serve", "--san=bad:name"}, {"install", "--bind=127.0.0.1:8000"}, {"--password=should-not-be-echoed"}, {"cert", "--system", "--key-file=/tmp/x"}, {"init", "--key-file=.portal/portal.crt"}, {"init", "--data-dir=.", "--key-file=portal.db"}, {"uninstall", "--purge"}, {"rotate-key"}, {"rotate-key", "--old-key-out=previous", "--resume"}, {"cert", "--san=host.example"}, {"run", "--ssh-cidr=bad"}, {"status", "anything"}, {"bad"}} {
 		b.Reset()
 		if _, err := c.parse(args); err == nil || strings.Contains(b.String()+err.Error(), "should-not-be-echoed") {
 			t.Fatal(args, err)
@@ -116,10 +116,14 @@ func TestCLIRecovery(t *testing.T) {
 	run("verify")
 	snapshot := filepath.Join(dir, "snapshot")
 	run("backup", "--out="+snapshot)
+	prev := filepath.Join(dir, "previous")
+	run("rotate-key", "--old-key-out="+prev)
+	run("verify")
 	c, out = testCLI(t, "different password, still quite long")
 	run("reset-password", "--password-stdin", "--reset-mfa")
 	run("verify")
 	s[0] = "--data-dir=" + filepath.Join(dir, "recovered")
+	s[1] = "--key-file=" + prev
 	run("restore", "--from="+snapshot)
 	run("verify")
 }

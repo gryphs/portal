@@ -9,7 +9,7 @@ import { Flag, Result } from '../operations/shared'
 import { Button, CopyButton, Empty, Heading, IconButton, Modal, Notice, SearchBox, Select } from '../ui'
 
 const labels:Record<string,string>={
-  'platform.start':'平台启动','platform.stop':'平台停止','session.login':'登录','session.verify':'再次验证','session.logout':'退出登录','session.revoke':'注销会话',
+  'platform.start':'平台启动','platform.backup':'加密备份','platform.restore':'恢复备份','platform.rotate-key':'轮换主密钥','platform.stop':'平台停止','session.login':'登录','session.verify':'再次验证','session.logout':'退出登录','session.revoke':'注销会话',
   'auth.password':'密码验证','auth.otp':'动态口令验证','auth.recovery':'使用恢复码','access.denied':'访问受限','audit.verify':'校验审计链',
   'user.create':'创建成员','user.access':'修改权限','user.delete':'删除成员','user.disable':'停用成员','user.password':'修改密码','user.password.local':'本机重设密码','user.recover.local':'本机恢复账号',
   'mfa.enable':'开启两步验证','mfa.disable':'关闭两步验证','host.probe':'获取指纹','host.create':'添加节点','host.update':'更新节点','host.rotate':'更换凭据','host.delete':'移除节点',

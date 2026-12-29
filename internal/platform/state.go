@@ -26,6 +26,9 @@ func (p Paths) Database() string    { return filepath.Join(p.Dir, "portal.db") }
 func (p Paths) Certificate() string { return filepath.Join(p.Dir, "portal.crt") }
 
 func (p Paths) Initialized() (bool, error) {
+	if err := p.checkRotation(); err != nil {
+		return false, err
+	}
 	fi, err := os.Lstat(p.Database())
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -76,6 +79,14 @@ func (p Paths) Init(admin, password string, extra []string) (transport.Certifica
 }
 
 func (p Paths) Open() (*store.DB, error) {
+	lock, err := lockDir(p.Dir, false)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
+	if err := p.checkRotation(); err != nil {
+		return nil, err
+	}
 	key, err := vault.ReadKey(p.Key)
 	if err != nil {
 		return nil, fmt.Errorf("read master key %s: %w", p.Key, err)
@@ -167,6 +178,9 @@ func Backup(db *store.DB, path string) error {
 // Restore authenticates a backup before publishing a new database. It never
 // replaces a live installation or consumes the source backup.
 func (p Paths) Restore(from string, extra []string) (transport.Certificate, error) {
+	if err := p.checkRotation(); err != nil {
+		return transport.Certificate{}, err
+	}
 	if from == "" {
 		return transport.Certificate{}, errors.New("missing backup source")
 	}

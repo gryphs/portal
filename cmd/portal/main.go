@@ -72,6 +72,10 @@ func explain(err error) error {
 		hint = "无法验证数据库，请检查主密钥与备份是否匹配"
 	case errors.Is(err, vault.ErrPermissions):
 		hint = "请检查私有目录和文件权限，目录使用 0700，文件使用 0600"
+	case errors.Is(err, platform.ErrRotationPending):
+		hint = "主密钥轮换尚未完成，请先停止服务并使用 rotate-key --resume 继续"
+	case errors.Is(err, platform.ErrRotationMismatch):
+		hint = "轮换文件与已记录的状态不一致，请保留所有文件并检查备份"
 	case errors.Is(err, service.ErrPending):
 		hint = "上一次升级尚未完成，请运行 portal rollback 恢复"
 	case errors.Is(err, service.ErrNoPrevious):
@@ -196,6 +200,12 @@ func (c cli) run(args []string) error {
 			fmt.Fprintln(c.out, service.Name, cfg.action, "OK")
 		}
 		return err
+	case "rotate-key":
+		if err := paths.Rotate(cfg.out, cfg.resume); err != nil {
+			return err
+		}
+		fmt.Fprintln(c.out, "主密钥和数据加密密钥已轮换，校验通过。请分别备份新主密钥和新快照，并为历史快照妥善保留旧密钥。")
+		return nil
 	case "restore":
 		cert, err := paths.Restore(cfg.from, cfg.extra)
 		if err != nil {

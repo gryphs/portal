@@ -45,6 +45,7 @@ Linux 系统服务
   backup             导出加密快照，主密钥需另行保管
   restore            使用原主密钥恢复到新目录
   verify             验证数据和审计链
+  rotate-key         轮换主密钥并重加密数据，需指定 --old-key-out 或 --resume
   reset-password     直接在平台主机重设账号密码
   cert --renew       重新签发证书，使用 --san 指定要保留的附加地址
 
@@ -52,13 +53,13 @@ Linux 系统服务
 每个命令可加 --help 查看选项。没有默认密码。`
 
 type options struct {
-	action, admin, out, from                   string
-	passwordIn, adminSet, resetMFA, renew, pem bool
-	paths                                      platform.Paths
-	policy                                     remote.Policy
-	extra                                      []string
-	unit                                       service.Config
-	changes                                    service.Changes
+	action, admin, out, from                           string
+	passwordIn, adminSet, resetMFA, renew, pem, resume bool
+	paths                                              platform.Paths
+	policy                                             remote.Policy
+	extra                                              []string
+	unit                                               service.Config
+	changes                                            service.Changes
 }
 
 func (c cli) parse(args []string) (cfg options, err error) {
@@ -84,7 +85,7 @@ func (c cli) parse(args []string) (cfg options, err error) {
 			}
 		}
 	}
-	if !slices.Contains([]string{"run", "init", "serve", "cert", "version", "install", "upgrade", "configure", "rollback", "status", "start", "stop", "restart", "uninstall", "unit", "backup", "restore", "verify", "reset-password"}, action) {
+	if !slices.Contains([]string{"run", "init", "serve", "cert", "version", "install", "upgrade", "configure", "rollback", "status", "start", "stop", "restart", "uninstall", "unit", "backup", "restore", "verify", "rotate-key", "reset-password"}, action) {
 		return cfg, errors.New("未知命令，请使用 portal --help")
 	}
 	fs := flag.NewFlagSet(action, flag.ContinueOnError)
@@ -92,7 +93,7 @@ func (c cli) parse(args []string) (cfg options, err error) {
 	fs.Usage = func() {}
 	var dir, key, san string
 	var system bool
-	maintenance := slices.Contains([]string{"cert", "backup", "restore", "verify", "reset-password"}, action)
+	maintenance := slices.Contains([]string{"cert", "backup", "restore", "verify", "rotate-key", "reset-password"}, action)
 	if maintenance || action == "run" || action == "serve" || action == "init" {
 		fs.StringVar(&dir, "data-dir", "", "实例数据目录，独立运行默认为 .portal")
 		fs.StringVar(&key, "key-file", "", "主密钥路径，默认为数据目录下的 master.key")
@@ -112,6 +113,9 @@ func (c cli) parse(args []string) (cfg options, err error) {
 		fs.StringVar(&cfg.unit.Networks, "ssh-cidr", "", "只允许 SSH 访问指定网段，多个 CIDR 用逗号分隔")
 	}
 	switch action {
+	case "rotate-key":
+		fs.StringVar(&cfg.out, "old-key-out", "", "旧主密钥的备份路径，指定数据目录外私有目录中的新文件")
+		fs.BoolVar(&cfg.resume, "resume", false, "继续未完成的轮换")
 	case "backup":
 		fs.StringVar(&cfg.out, "out", "", "新的加密快照文件路径")
 	case "restore":
@@ -140,6 +144,9 @@ func (c cli) parse(args []string) (cfg options, err error) {
 			cfg.changes.Networks = &cfg.unit.Networks
 		}
 	})
+	if action == "rotate-key" && cfg.resume != (cfg.out == "") {
+		return cfg, errors.New("请指定 --old-key-out 备份旧密钥，或使用 --resume 继续未完成的轮换")
+	}
 	if action == "configure" && cfg.changes.Bind == nil && cfg.changes.Networks == nil {
 		return cfg, errors.New("请用 --bind 或 --ssh-cidr 指定修改项，未指定的设置会保留")
 	}
