@@ -3,7 +3,6 @@ package api
 import (
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"portal/internal/identity"
@@ -204,6 +203,7 @@ func (s *Server) accounts() {
 		return nil, s.auth.Edit(q.session, q.ip, q.r.PathValue("id"), in.Revision, nil)
 	})
 	s.route("GET /api/audit", admin, false, short, s.audit)
+	s.route("POST /api/audit/export", admin, true, 2*time.Minute, s.exportAudit)
 	s.route("POST /api/audit/verify", admin, true, 2*time.Minute, s.verifyAudit)
 	s.route("GET /api/system", admin, false, short, func(q *request) (any, error) {
 		return map[string]any{
@@ -234,22 +234,13 @@ func (s *Server) audit(q *request) (any, error) {
 		}
 		limit = n
 	}
-	text := strings.ToLower(strings.TrimSpace(params.Get("q")))
-	result := params.Get("result")
-	if len(text) > 200 || len(result) > 24 {
-		return nil, errInput
-	}
-	var match func(store.Event) bool
-	if text != "" || result != "" {
-		match = func(e store.Event) bool {
-			if result != "" && e.Result != result {
-				return false
-			}
-			return strings.Contains(strings.ToLower(e.Name+" "+e.IP+" "+e.Action+" "+e.Target), text)
-		}
+	filter := auditFilter{Text: params.Get("q"), Result: params.Get("result"), From: params.Get("from"), Until: params.Get("until")}
+	match, err := filter.match()
+	if err != nil {
+		return nil, err
 	}
 	var events []store.Event
-	err := s.exclusive("audit:"+q.session.ID, func() error {
+	err = s.exclusive("audit:"+q.session.ID, func() error {
 		var err error
 		events, err = s.cfg.DB.EventsContext(q.ctx(), before, limit+1, match)
 		return err

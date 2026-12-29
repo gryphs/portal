@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"crypto/hmac"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -93,7 +92,7 @@ func (tx *Tx) verifyAudit(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if c.Start > c.Seq || c.Seq-c.Start > RetainedEvents || (c.Start == 0) != (c.Anchor == "") {
+	if !c.valid() {
 		return ErrChain
 	}
 	seq, previous := c.Start, c.Anchor
@@ -106,8 +105,7 @@ func (tx *Tx) verifyAudit(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if string(k) != sequence(seq) || e.Seq != seq || e.Previous != previous ||
-			!hmac.Equal([]byte(e.Signature), []byte(tx.sign(e))) {
+		if string(k) != sequence(seq) || !tx.authentic(e, seq, previous) {
 			return ErrChain
 		}
 		previous = e.Signature

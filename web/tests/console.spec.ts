@@ -356,6 +356,32 @@ async function modules(page:Page) {
   await pick.setInputFiles({name:'point.json',mimeType:'application/json',buffer:altered})
   await expect(page.locator('.audit-integrity')).toContainText('签名不匹配')
   await expect(button(page,'保存检查点')).toHaveCount(0)
+  await page.getByLabel('审计时间',{exact:true}).selectOption('24')
+  await page.getByPlaceholder('账号、IP、目标或事件代码').fill('file.')
+  await button(page,'查询').click()
+  await expect(page.locator('.audit-table')).toContainText('file.upload')
+  await button(page,'导出日志').click()
+  await page.route('**/api/audit/export',async route=>{
+    const response=await route.fetch()
+    const lines=(await response.text()).trimEnd().split('\n')
+    await route.fulfill({response,body:lines.slice(0,-1).join('\n')+'\n'})
+  },{times:1})
+  let downloads=0
+  const onDownload=()=>downloads++
+  page.on('download',onDownload)
+  await button(d,'开始导出').click()
+  await expect(d).toContainText('未收到完整导出结果')
+  expect(downloads).toBe(0)
+  const auditFile=page.waitForEvent('download')
+  await button(d,'开始导出').click()
+  const records=readFileSync(await (await auditFile).path())
+  const rows=records.toString().trimEnd().split('\n').map(line=>JSON.parse(line))
+  expect(rows.length).toBeGreaterThan(1)
+  expect(rows.every((r,i)=>r.action.startsWith('file.')&&(!i||r.seq>rows[i-1].seq))).toBeTruthy()
+  await expect(d).toContainText(createHash('sha256').update(records).digest('hex'))
+  expect(downloads).toBe(1)
+  page.off('download',onDownload)
+  await button(d,'完成').click()
 }
 
 async function setupAlerts(page:Page) {
