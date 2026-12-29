@@ -1,0 +1,127 @@
+package linux
+
+import (
+	"bytes"
+	"encoding/json"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type LogQuery struct {
+	Source   string
+	Unit     string
+	Limit    int
+	Priority int
+	Window   string
+}
+
+type LogLine struct {
+	At       *time.Time `json:"at,omitempty"`
+	Priority int        `json:"priority"`
+	Source   string     `json:"source"`
+	PID      string     `json:"pid"`
+	Message  string     `json:"message"`
+}
+
+const journalScript = `# portal:journal
+command -v journalctl >/dev/null 2>&1 || exit 127
+[ -d /run/log/journal ] || [ -d /var/log/journal ] || exit 127
+if [ "$4" = kernel ]; then
+  set -- -n "$1" -p "$2" --since "$3" -k
+elif [ -n "$5" ]; then
+  set -- -n "$1" -p "$2" --since "$3" -u "$5"
+else
+  set -- -n "$1" -p "$2" --since "$3"
+fi
+journalctl -q --no-pager --output=json --output-fields=MESSAGE,PRIORITY,SYSLOG_IDENTIFIER,_SYSTEMD_UNIT,_PID "$@" || exit 77
+`
+
+const fileLogScript = `# portal:system-log
+case "$1" in
+  system) set -- "$2" /var/log/syslog /var/log/messages ;;
+  auth) set -- "$2" /var/log/auth.log /var/log/secure ;;
+  *) exit 127 ;;
+esac
+limit=$1
+shift
+for file do
+  [ -f "$file" ] || continue
+  [ -r "$file" ] || exit 77
+  exec tail -n "$limit" -- "$file"
+done
+exit 66
+`
+
+func Logs(r Runner, q LogQuery) ([]LogLine, error) {
+	if q.Limit < 1 || q.Limit > 1000 || q.Priority < 0 || q.Priority > 7 {
+		return nil, ErrInput
+	}
+	if q.Unit != "" && (!validUnit.MatchString(q.Unit) || q.Source != "journal") {
+		return nil, ErrInput
+	}
+	limit := strconv.Itoa(q.Limit)
+	out := make([]LogLine, 0)
+	if q.Source == "system" || q.Source == "auth" {
+		data, err := r.Run(command(fileLogScript, q.Source, limit), nil, 4<<20)
+		if err != nil {
+			return nil, moduleError(err)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if line != "" {
+				out = append(out, LogLine{Message: line, Priority: -1, Source: q.Source})
+			}
+		}
+		return out, nil
+	}
+	if q.Source != "journal" && q.Source != "kernel" {
+		return nil, ErrInput
+	}
+	since, ok := map[string]string{"15m": "15 minutes ago", "1h": "1 hour ago", "6h": "6 hours ago", "24h": "24 hours ago", "7d": "7 days ago"}[q.Window]
+	if !ok {
+		return nil, ErrInput
+	}
+	data, err := r.Run(command(journalScript, limit, strconv.Itoa(q.Priority), since, q.Source, q.Unit), nil, 4<<20)
+	if err != nil {
+		return nil, moduleError(err)
+	}
+	for _, line := range bytes.Split(data, []byte{'\n'}) {
+		if len(line) == 0 {
+			continue
+		}
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(line, &obj); err != nil {
+			return nil, ErrFormat
+		}
+		p := int(number(logValue(obj["PRIORITY"])))
+		stamp := number(logValue(obj["__REALTIME_TIMESTAMP"]))
+		item := LogLine{Source: logValue(obj["SYSLOG_IDENTIFIER"]), Priority: p, PID: logValue(obj["_PID"]), Message: logValue(obj["MESSAGE"])}
+		if stamp > 0 && stamp < 1<<57 {
+			t := time.UnixMicro(int64(stamp)).UTC()
+			item.At = &t
+		}
+		if item.Source == "" {
+			item.Source = logValue(obj["_SYSTEMD_UNIT"])
+		}
+		if item.Message == "" {
+			item.Message = "（空消息或超长字段）"
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+func logValue(data json.RawMessage) string {
+	if len(data) == 0 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(data, &s) == nil {
+		return s
+	}
+	var b []byte
+	if json.Unmarshal(data, &b) == nil {
+		return strings.ToValidUTF8(string(b), "�")
+	}
+	return ""
+}

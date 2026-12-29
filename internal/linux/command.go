@@ -8,6 +8,8 @@ import (
 	"io"
 	"strconv"
 	"strings"
+
+	"portal/internal/remote"
 )
 
 var (
@@ -47,4 +49,32 @@ func number(s string) uint64 {
 		return 0
 	}
 	return n
+}
+
+var (
+	ErrPermission = errors.New("remote permissions are insufficient")
+	ErrMissing    = errors.New("remote item does not exist")
+	ErrTimeout    = errors.New("remote operation timed out")
+)
+
+// Fixed scripts reserve distinct exit codes for conditions the UI can act on.
+func moduleError(err error) error {
+	var exit *remote.ExecError
+	if !errors.As(err, &exit) {
+		return err
+	}
+	switch exit.Status {
+	case 66:
+		return ErrMissing
+	case 73:
+		return ErrChanged
+	case 77:
+		return ErrPermission
+	case 124, 137:
+		return ErrTimeout
+	case 127:
+		return ErrUnsupported
+	default:
+		return err
+	}
 }
