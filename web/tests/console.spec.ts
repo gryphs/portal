@@ -348,6 +348,59 @@ async function files(page:Page) {
   await button(d,'关闭').last().click()
 }
 
+// Hold just one real upload at the browser boundary while other page
+// components unmount. No fake success or untrusted TLS fetch is used.
+async function background(page:Page){
+  const d=page.getByRole('dialog')
+  const uploads:string[]=[]
+  let resume!:()=>void
+  const pause=new Promise<void>(resolve=>{resume=resolve})
+  await page.route('**/files/upload?*',async route=>{
+    uploads.push(new URL(route.request().url()).searchParams.get('path')!)
+    await pause
+    await route.continue()
+  })
+  const enqueue=async (name:string)=>{
+    await page.locator('input[type="file"]').setInputFiles({name,mimeType:'text/plain',buffer:Buffer.from(name)})
+    await button(d,'上传 1 个文件').click()
+  }
+  await nav(page,'文件管理')
+  const src=page.locator('.target-name')
+  await expect(src).toBeVisible()
+  const host=await src.innerText()
+  try{
+    await enqueue('background.txt')
+    await expect.poll(()=>uploads).toEqual(['/background.txt'])
+    await button(d,'后台继续').click()
+    await enqueue('discard.txt')
+    await expect(d).toContainText('前方还有 1 个任务')
+    await button(d,'取消传输').click()
+    await expect(d).toContainText('已取消')
+    await button(d,'关闭').last().click()
+    await button(page,'账号菜单').click()
+    await page.getByRole('menuitem',{name:'退出登录'}).click()
+    await expect(d).toContainText('中止 1 个传输任务')
+    await button(d,'取消').click()
+    await nav(page,'SSH 工作台')
+    await button(page,'专注模式').click()
+    await button(page,'传输中心').click()
+    const active=d.locator('.transfer-row').filter({hasText:'background.txt'})
+    await expect(active).toContainText(host)
+    await active.click()
+    await expect(d).toContainText(/节点回读校验|正在上传/)
+  }finally{resume()}
+  await expect(d).toContainText('已上传')
+  await button(d,'打开目标目录').click()
+  await expect(src).toHaveText(host)
+  await expect(page.locator('.files-table')).toContainText('background.txt')
+  await expect(page.locator('.files-table')).not.toContainText('discard.txt')
+  await button(page,'传输中心').click()
+  await expect(d.locator('.transfer-row')).toHaveCount(2)
+  await button(d,'清除记录').click()
+  await expect(button(page,'传输中心')).toHaveCount(0)
+  expect(uploads).toEqual(['/background.txt'])
+}
+
 async function modules(page:Page) {
   const d=page.getByRole('dialog')
   await nav(page,'系统服务')
@@ -561,6 +614,7 @@ test('standalone HTTPS • multi-host administration',async({page})=>{
     ['scoped rollups, chart inspection and CSV export',trends],
     ['WSS, focus, split, drag, search, paste, navigation and close',terminal],
     ['SFTP file editing, compare, download, move and delete',files],
+    ['background SFTP, queue cancellation, logout protection and terminal focus',background],
     ['systemd, journal, disk, access controls and audit',modules],
     ['alert rule, handling, targeted maintenance and reactivation',alerts],
     ['MFA policy, one-use recovery, restricted enrollment and viewer scope',factors],

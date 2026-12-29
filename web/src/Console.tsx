@@ -15,6 +15,8 @@ import { canManage, roleNames, type Host, type Page, type Session } from './mode
 import { Button, Empty, ErrorState, IconButton, Item, Loading, Menu, MenuDivider, Modal, Status, Tip, useConfirm } from './ui'
 import { hostPages, nodeSearch, pageNames, Workspace, useWorkspace, type LocationInfo, type TermRequest } from './workspace'
 import { useAlertSummary } from './alerts/data'
+import { Transfers } from './operations/files/queue'
+import { TransferButton, TransferHub } from './operations/files/TransferHub'
 import { HostForm } from './nodes/HostForm'
 import { NodeList } from './nodes/NodeList'
 import '@fontsource-variable/noto-sans-sc/index.css'
@@ -68,6 +70,7 @@ export function Console({ session: me, light, toggle, logout, signedOut, showRec
   const [termRequests,setTermRequests] = useState<TermRequest[]>([])
   const [termCount,setTermCount] = useState(0)
   const [termStarted,setTermStarted] = useState(screen.page === 'terminal')
+  const [transfers]=useState(()=>new Transfers(me.id))
   const [full,setFull] = useState(false)
   const scroll = useRef<HTMLDivElement>(null)
   const confirm = useConfirm()
@@ -79,6 +82,13 @@ export function Console({ session: me, light, toggle, logout, signedOut, showRec
   const alarms=useAlertSummary()
   const pendingAlerts=alarms.data?.pending??0
   const hosts = useMemo(() => fleet.data || [], [fleet.data])
+  useEffect(()=>{
+    if(fleet.isSuccess)transfers.reconcile(hosts.filter(h=>canManage(me.profile,h.id)))
+  },[transfers,fleet.isSuccess,hosts,me.profile])
+  useEffect(()=>{
+    window.addEventListener('pagehide',transfers.reset)
+    return ()=>{window.removeEventListener('pagehide',transfers.reset);transfers.reset()}
+  },[transfers])
   const selected = hosts.find(h => h.id === (screen.id || selectedID)) || (screen.id ? undefined : hosts[0])
   const page = screen.page
   const isTerm = page==='terminal' && visible(page,me)
@@ -121,9 +131,12 @@ export function Console({ session: me, light, toggle, logout, signedOut, showRec
     go('terminal',allowed[0])
   },[go,me.profile])
   const attemptLogout = useCallback(async () => {
-    if (termCount && !await confirm({title:'退出登录？',description:`工作台中的 ${termCount} 个终端标签将关闭，未保存的工作可能丢失。`,confirm:'退出登录',danger:true})) return
+    const pending=transfers.count()
+    const detail=[termCount?'关闭 '+termCount+' 个终端标签':'',pending?'中止 '+pending+' 个传输任务':''].filter(Boolean).join('，')
+    if(detail&&!await confirm({title:'退出登录？',description:'将'+detail+'，未保存的工作可能丢失。',confirm:'退出登录',danger:true}))return
+    transfers.reset()
     await logout()
-  }, [confirm,logout,termCount])
+  }, [confirm,logout,termCount,transfers])
   const removeHost = async (node:Host) => {
     if (!await confirm({ title:'移除节点',description:<>移除 <strong>{node.name}</strong> 会关闭它的所有连接，并删除 Portal 保存的凭据。服务器上的文件和系统配置保持不变。</>, match:node.name,confirm:'移除节点',danger:true })) return
     try {
@@ -167,13 +180,14 @@ export function Console({ session: me, light, toggle, logout, signedOut, showRec
     return () => document.removeEventListener('keydown',key)
   }, [mobile, full, picker, isTerm])
   useEffect(() => {
-    if (termCount===0) return
-    const block = (e:BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true }
+    const block = (e:BeforeUnloadEvent) => {
+      if(termCount||transfers.count()){e.preventDefault();e.returnValue=true}
+    }
     window.addEventListener('beforeunload',block)
     return () => window.removeEventListener('beforeunload',block)
-  }, [termCount])
+  }, [termCount,transfers])
   return <Workspace.Provider value={{
-    me, hosts, selected, dashboardGroup,setDashboardGroup,location:screen, refreshing:fleet.isFetching, loading:fleet.isPending,
+    me, hosts, transfers, selected, dashboardGroup,setDashboardGroup,location:screen, refreshing:fleet.isFetching, loading:fleet.isPending,
     hostsError:fleet.error, go, choose, connect, openMany, edit:(node,rotate)=>setForm({node,rotate}), removeHost, refresh,
     pick:(choose,activeOnly)=>setPicker({choose,activeOnly}), logout:attemptLogout, signedOut, showRecovery,
   }}>
@@ -236,6 +250,7 @@ export function Console({ session: me, light, toggle, logout, signedOut, showRec
             </button>
             <i className="top-divider hide-mobile"/>
             {(pendingAlerts>0||alarms.data?.degraded)&&<IconButton icon={BellRing} label={pendingAlerts?pendingAlerts+' 条告警待处理':'告警记录写入异常'} className="pending-alerts-button" onClick={()=>go('alerts')}/>}
+            <TransferButton/>
             <ThemeToggle light={light} toggle={toggle}/>
             <IconButton label="账号与安全" icon={ShieldCheck} onClick={()=>go('settings')} className={cx('security-shortcut',me.profile.mfa&&'verified')}/>
           </div>
@@ -252,6 +267,7 @@ export function Console({ session: me, light, toggle, logout, signedOut, showRec
         </div>}
       </section>
       {picker && <SwitcherDialog options={picker} onClose={()=>setPicker(null)}/>}
+      <TransferHub/>
       {form && <HostForm node={form.node} rotate={form.rotate} onClose={()=>setForm(null)}/>}
     </div>
   </Workspace.Provider>

@@ -1,9 +1,11 @@
 import { createContext, useContext } from 'react'
+import type { Transfers } from './operations/files/queue'
 import type { Host, Page, Session } from './model'
 
 export type LocationInfo = { page: Page; id?: string; target?: string; group?:string }
 export type TermRequest = { node: Host; side?: 'right' | 'bottom'; id: string }
 export interface WorkspaceState {
+  transfers: Transfers
   me: Session
   hosts: Host[]
   selected?: Host

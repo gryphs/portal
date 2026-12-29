@@ -122,11 +122,6 @@
 .relay-dirs { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); max-height: 156px; overflow: auto; gap: 2px }
 .relay-dirs button { display: flex; padding: 7px 8px; align-items: center; gap: 8px; border-radius: 6px }
 .relay-dirs button:hover { background: var(--hover); color: var(--blue) }
-.relay-progress,.relay-receipt { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; font-size: 13px }
-.relay-progress progress { width: 100%; height: 6px; accent-color: var(--blue) }
-.relay-progress .row { flex-wrap: wrap }
-.relay-receipt .pin-value { margin: 0 }
-.relay-receipt code { word-break: break-all }
 
 .transfer-item .grow { min-width: 0 }
 .file-progress { margin-top: 6px; flex-wrap: wrap }
@@ -145,4 +140,24 @@
 @media (max-width: 500px) {
   .editor-foot { gap: 7px; margin: 5px 0 }
   .editor-foot .grow { display: none }
+}
+.transfer-modal .modal-heading p,.transfer-source { overflow-wrap: anywhere }
+.transfer-source { margin: -9px 0 16px }
+.transfer-history { overflow-y: auto; max-height: 56dvh; display: grid; grid-template-columns: minmax(0,1fr); gap: 6px }
+.transfer-history > .row:not(:first-child) { margin-top: 12px }
+.transfer-row { background: var(--hover); border-radius: 9px; display: flex; padding: 14px; align-items: center; gap: 14px; text-align: left; min-width: 0 }
+.transfer-row:hover { background: var(--accent-bg) }
+.transfer-symbol { display: grid; place-items: center; border-radius: 9px; width: 35px; height: 35px; background: var(--surface) }
+.transfer-symbol,.transfer-row .blue { color: var(--blue) }
+.transfer-path,.transfer-summary { display: grid; gap: 4px; font-size: 13px; min-width: 0 }
+.transfer-path { flex: 1; grid-template-columns: minmax(0,1fr) }
+.transfer-summary { text-align: right }
+.transfer-note { line-height: 1.7; font-size: 13px; color: var(--muted) }
+.transfer-item .danger { overflow-wrap: anywhere }
+@media (max-width: 540px) {
+  .transfer-symbol { display: none }
+  .transfer-row { gap: 8px; padding: 12px }
+  .transfer-modal .modal-actions { gap: 6px }
+  .transfer-modal .modal-actions .btn { flex: 1; padding-inline: 5px }
+  .transfer-modal .modal-actions .grow,.transfer-modal .modal-actions .lucide { display: none }
 }

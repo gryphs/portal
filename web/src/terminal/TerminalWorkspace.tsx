@@ -14,6 +14,7 @@ import { TerminalPane } from './TerminalPane'
 import { QuickTerm, type QuickMode } from './QuickTerm'
 import type { Terminal } from '@xterm/xterm'
 import { Layouts } from './Layouts'
+import { TransferButton } from '../operations/files/TransferHub'
 import { LiveTerminals } from '../admin/LiveTerminals'
 import './terminal.css'
 
@@ -251,6 +252,7 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
             {freshNode&&<IconButton icon={FolderOpen} label={filesOpen?'收起 SFTP 侧栏':'打开 SFTP 侧栏'} aria-pressed={filesOpen} className={cx('files-toggle',filesOpen&&'active')} onClick={filesOpen?closeFiles:toggleFiles}/>}
             <i className="top-divider"/>
           </>}
+          {full&&<TransferButton/>}
           <IconButton icon={LayoutPanelLeft} label="SSH 工作区" onClick={()=>setLayouts(true)}/>
           <IconButton icon={Keyboard} label="终端快捷键" className="hide-mobile" onClick={()=>setKeys(true)}/>
           <IconButton icon={Settings2} label="终端外观" onClick={()=>setConfig(true)}/>

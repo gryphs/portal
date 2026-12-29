@@ -26,6 +26,7 @@ export function configureSession(session: Session | null) {
   sessionID = session?.id || ''
   clockOffset = session ? Date.parse(session.serverTime) - Date.now() : 0
 }
+export const isCurrentSession=(id:string)=>!!id&&sessionID===id
 export function serverNow(){ return Date.now() + clockOffset }
 export function registerProofPrompt(fn: (() => Promise<boolean>) | null) { promptForProof = fn }
 export function message(error: unknown) {
