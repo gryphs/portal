@@ -71,7 +71,7 @@ export function Modal({ open = true, title, description, children, onClose, wide
         onPointerDownOutside={e => { if (locked) e.preventDefault() }}>
         <div className="modal-heading">
           <div className="min-zero"><Dialog.Title>{title}</Dialog.Title>{description && <Dialog.Description>{description}</Dialog.Description>}</div>
-          {!locked && <Dialog.Close asChild><Button variant="ghost" size="sm" className="icon-btn" icon={X} aria-label="关闭"/></Dialog.Close>}
+          {!locked && className!=="switcher" && <Dialog.Close asChild><Button variant="ghost" size="sm" className="icon-btn" icon={X} aria-label="关闭"/></Dialog.Close>}
         </div>
         {children}
       </Dialog.Content>

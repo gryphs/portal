@@ -1,0 +1,113 @@
+.console { display: grid; width: 100%; height: 100dvh; grid-template-columns: var(--sidebar-width) minmax(0,1fr); overflow: hidden; transition: grid-template-columns .2s var(--ease) }
+.sidebar { background: var(--sidebar); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden }
+.side-brand { display: flex; align-items: center; justify-content: space-between; height: var(--top-height); padding: 0 23px; flex-shrink: 0 }
+.side-brand .home-btn { display: inline-flex }
+.side-nav { flex: 1; padding: 9px 13px 15px; overflow-y: auto; overflow-x: hidden; scrollbar-width: none }
+.side-section + .side-section { margin-top: 21px }
+.side-title { font-size: 11px; font-weight: 500; color: var(--subtle); padding: 0 12px; white-space: nowrap; letter-spacing: .04em; margin-bottom: 9px }
+.nav-item { display: flex; align-items: center; gap: 12px; padding: 0 13px; height: 39px; width: 100%; white-space: nowrap; border-radius: 8px; color: var(--muted); font-size: 13px; font-weight: 480; margin-top: 3px }
+.nav-item .lucide { width: 17px; height: 17px; stroke-width: 1.8 }
+.nav-item small { margin-left: auto; font-size: 11px; padding: 1px 5px; background: var(--hover); border-radius: 5px; min-width: 19px; font-weight: 550; font-variant-numeric: tabular-nums }
+.nav-item:hover { color: var(--fg); background: var(--hover) }
+.nav-current, .nav-current:hover { color: var(--blue); background: var(--accent-bg); font-weight: 600 }
+.nav-current .lucide { stroke-width: 2 }
+.nav-current small { background: var(--accent-bg) }
+.profile-trigger { display: flex; align-items: center; text-align: left; margin: 8px 12px 14px; padding: 10px 11px; gap: 10px; min-width: 0; border-radius: 10px; position: relative; flex-shrink: 0 }
+.profile-trigger::before { content: ''; position: absolute; top: -9px; left: 3px; right: 3px; border-top: 1px solid var(--line) }
+.profile-trigger:hover,.profile-trigger[data-state=open] { background: var(--hover) }
+.profile-trigger .lucide { width: 14px; height: 14px; color: var(--muted) }
+.avatar { display: grid; place-items: center; width: 33px; height: 33px; background: linear-gradient(140deg,#718cfe,#5440ca); color: #fff; font-weight: 650; border-radius: 50%; flex-shrink: 0 }
+.profile-label { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 13px; color: var(--fg) }
+.profile-label > span { font-size: 11px; color: var(--muted) }
+.profile-menu { min-width: 182px }
+.shell { min-width: 0; min-height: 0; display: flex; flex-direction: column }
+.topbar { height: var(--top-height); flex-shrink: 0; border-bottom: 1px solid var(--line); padding: 0 var(--pad) 0 calc(var(--pad) - 8px); display: flex; align-items: center; justify-content: space-between; gap: 16px; background: color-mix(in srgb,var(--sidebar) 70%,var(--bg)); font-size: 13px }
+.top-left,.top-right { display: flex; align-items: center; min-width: 0; gap: 12px; white-space: nowrap }
+.top-left { flex: 1; color: var(--muted) }
+.top-right { gap: 5px; flex-shrink: 0 }
+.top-divider { height: 17px; width: 1px; background: var(--line); margin-right: 3px }
+.top-right .top-divider { margin-left: 12px }
+.top-left .crumb-arrow { width: 14px; height: 14px; color: var(--subtle); opacity: .8 }
+.current-crumb { font-weight: 550; color: var(--body) }
+.switch-node { display: inline-flex; gap: 8px; align-items: center; color: var(--body); min-width: 0; font-size: 13px; padding: 6px; margin: -6px; border-radius: 6px }
+.switch-node:hover { color: var(--fg); background: var(--hover) }
+.switch-node .lucide { width: 14px; height: 14px; color: var(--muted) }
+.security-shortcut.verified .lucide { color: var(--green) }
+.global-search { display: inline-flex; align-items: center; border-radius: 7px; padding: 0 8px 0 10px; height: 33px; gap: 9px; border: 1px solid var(--line); color: var(--subtle); min-width: 216px; font-size: 12px; background: var(--bg) }
+.global-search kbd { margin-left: auto; font-size: 10px; color: var(--muted) }
+.global-search .lucide { width: 15px; height: 15px }
+.global-search:hover { border-color: var(--strong-line); color: var(--body) }
+.content-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable }
+.page { width: 100%; max-width: 1760px; margin: 0 auto; padding: 28px var(--pad) 44px; min-height: 100%; animation: appear .18s }
+.term-area { min-width: 0; min-height: 0; flex: 1; position: relative }
+.switcher { padding: 0; width: min(558px,calc(100vw - 32px)); top: min(350px,48vh); overflow: hidden }
+.switcher .modal-heading { position: absolute; left: -10000px; height: 0; overflow: hidden }
+.command-input,.command-foot { display: flex; align-items: center; gap: 12px; padding: 0 17px; color: var(--muted) }
+.command-input { height: 60px; border-bottom: 1px solid var(--line) }
+.command-input input { flex: 1; color: var(--fg); font-size: 15px }
+.command-input .lucide { width: 20px; height: 20px }
+.command-foot { gap: 7px; font-size: 11px; height: 42px; border-top: 1px solid var(--line) }
+.command-foot svg.lucide { width: 13px; height: 13px }
+[cmdk-list] { overflow-y: auto; max-height: min(410px,57vh); overscroll-behavior: contain; scroll-padding-block: 14px; padding: 8px }
+[cmdk-group-heading] { color: var(--subtle); font-size: 11px; font-weight: 500; padding: 9px 11px }
+[cmdk-item] { display: flex; align-items: center; gap: 11px; font-size: 13px; height: 40px; padding: 0 12px; border-radius: 7px; cursor: pointer; min-width: 0 }
+[cmdk-item] .mono { color: var(--muted); font-size: 12px }
+[cmdk-item] .lucide { width: 16px; height: 16px; color: var(--muted) }
+[cmdk-item][data-selected=true] { background: var(--accent-bg); color: var(--fg) }
+[cmdk-item][data-selected=true] .lucide { color: var(--blue) }
+[cmdk-empty] { text-align: center; color: var(--muted); padding: 32px 0; font-size: 13px }
+.mobile-only { display: none }
+@media (min-width: 801px) {
+  .console.compact { --sidebar-width: 70px }
+  .compact .side-title,.compact .nav-item > span,.compact .nav-item small,.compact .profile-label,.compact .profile-trigger .lucide { display: none }
+  .compact .brand { font-size: 0; gap: 0 }
+  .compact .side-brand { padding: 0; justify-content: center }
+  .compact .nav-item { width: 42px; padding: 0; justify-content: center; margin-inline: auto }
+  .compact .side-nav { padding-inline: 8px }
+  .compact .side-section + .side-section { border-top: 1px solid var(--line); margin-top: 15px; padding-top: 12px }
+  .compact .profile-trigger { padding: 8px 3px; justify-content: center }
+}
+@media (max-height: 830px) {
+  .side-section + .side-section { margin-top: 16px }
+  .nav-item { height: 36px; margin-top: 2px }
+  .side-title { margin-bottom: 6px }
+  .profile-trigger { margin-bottom: 8px }
+}
+@media (max-height: 740px) {
+  .nav-item { height: 33px }
+  .side-section + .side-section { margin-top: 11px }
+  .side-nav { padding-top: 4px }
+}
+@media (max-width: 1100px) and (min-width: 801px) {
+  .console { --sidebar-width: 188px; --pad: 22px }
+  .global-search { min-width: 184px }
+  .top-left { gap: 8px }
+  .nav-item { gap: 10px }
+}
+@media (max-width: 800px) {
+  .console { display: flex }
+  .shell { flex: 1 }
+  .sidebar { position: fixed; z-index: 81; left: 0; top: 0; width: 244px; height: 100dvh; transform: translateX(-100%); visibility: hidden; transition: transform .18s var(--ease), visibility .18s }
+  .mobile-only { display: inline-flex }
+  .nav-open .sidebar { transform: none; visibility: visible }
+  .mobile-backdrop { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 80; background: var(--overlay); animation: fade .15s }
+  .topbar,.top-left { gap: 8px }
+  .top-right { gap: 1px }
+  .topbar { padding-right: 8px }
+  .global-search { min-width: 35px; border: none; background: transparent; padding: 0; justify-content: center; color: var(--muted) }
+  .global-search .lucide { height: 18px; width: 18px }
+  .global-search span,.global-search kbd,.breadcrumb-group,.breadcrumb-group + .crumb-arrow { display: none }
+  .page { padding-top: 20px; padding-bottom: 32px }
+  .content-scroll { scrollbar-gutter: auto }
+  .switcher { top: 48dvh; padding: 0 }
+  .switcher [cmdk-item] .mono { display: none }
+}
+@media (max-width: 460px) {
+  .security-shortcut { display: none }
+  .top-left { font-size: 12px }
+  .switch-node { gap: 6px }
+}
+.console.focus-terminal { display: flex }
+.focus-terminal .topbar,.focus-terminal .sidebar { display: none }
+.focus-terminal .shell { flex: 1 }
+

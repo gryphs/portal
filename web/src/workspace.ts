@@ -1,0 +1,39 @@
+import { createContext, useContext } from 'react'
+import type { Host, Page, Session } from './model'
+
+export type LocationInfo = { page: Page; id?: string; target?: string }
+export type TermRequest = { node: Host; side?: 'right' | 'bottom'; id: string }
+export interface WorkspaceState {
+  me: Session
+  hosts: Host[]
+  selected?: Host
+  location: LocationInfo
+  loading: boolean
+  hostsError: unknown
+  refreshing: boolean
+  refresh: () => void
+  go: (page: Page, host?: Host, target?: string) => void
+  choose: (host: Host) => void
+  connect: (node: Host, side?: TermRequest['side']) => void
+  edit: (node?: Host, rotate?: boolean) => void
+  removeHost: (node: Host) => void
+  pick: (callback?: (node:Host)=>void, activeOnly?: boolean) => void
+  logout: () => void
+  signedOut: () => void
+}
+export const Workspace = createContext<WorkspaceState | null>(null)
+export const useWorkspace = () => {
+  const value = useContext(Workspace)
+  if (!value) throw new Error('Workspace unavailable')
+  return value
+}
+export const hostPages: Page[] = ['detail','files','disk','services','processes','logs','security','firewall']
+export const pageNames: Record<Page,string> = {
+  overview: '集群概览', hosts: '节点管理', detail: '节点概览', terminal: 'SSH 工作台',
+  files: '文件管理', disk: '存储分析', services: '系统服务', processes: '进程监控',
+  logs: '系统日志', security: '安全中心', firewall: '防火墙', members: '成员权限',
+  audit: '审计日志', settings: '平台设置',
+}
+export function nodeSearch(h:Host) {
+  return [h.name, h.address, h.user, h.group, ...h.tags].join(' ').toLowerCase()
+}
