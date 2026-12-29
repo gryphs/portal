@@ -1,0 +1,63 @@
+.ops-warning { margin-bottom: var(--gap) }
+.ops-caption { margin: 14px 0 0; font-size: 12px; color: var(--muted); line-height: 1.75; display: flex; align-items: flex-start; gap: 7px }
+.ops-caption .lucide { height: 14px; width: 14px; margin-top: 3px }
+.target-line { display: flex; align-items: center; gap: 10px; white-space: nowrap; flex-wrap: wrap }
+.target-line .mono { font-size: 12px; max-width: 100% }
+.target-name { color: var(--body); font-weight: 500; max-width: min(250px,55vw) }
+.target-name:hover { color: var(--blue) }
+.target-command { margin: 13px 0; padding: 11px 13px; font-size: 13px; background: var(--input); color: var(--blue); border-radius: 8px; overflow-wrap: anywhere }
+.tools-row, .log-controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding: 16px 21px }
+.tools-row .search-box { width: min(100%,268px) }
+.tools-row .select-wrap { max-width: 220px; background: transparent; border-color: var(--line); min-height: 35px }
+.tools-row .select-wrap:focus-within { border-color: var(--blue) }
+.tools-row .btn { height: 35px }
+.flag { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; line-height: 1.4; padding: 4px 8px; font-weight: 500; color: var(--muted); background: color-mix(in srgb,currentColor 10%,transparent); border-radius: 6px; white-space: nowrap }
+.flag .dot { width: 6px; height: 6px }
+.flag-success { color: var(--green) }
+.flag-warning { color: var(--amber) }
+.flag-error { color: var(--red) }
+.flag-info { color: var(--blue) }
+.protected-icon { display: inline-flex; color: var(--subtle) }
+.protected-icon .lucide { width: 13px; height: 13px }
+.unit-table td:first-child .truncate { max-width: clamp(240px,30vw,520px) }
+.unit-table td:first-child .mono { font-weight: 500; color: var(--fg); font-size: 13px }
+.unit-table small.truncate { display: block; font-size: 11px; margin-top: 3px }
+.unit-table .flag { margin-right: 5px }
+.process-table td { padding-block: 10px }
+.process-table .mono { display: block; max-width: 194px }
+.log-controls { padding-block: 11px; border-block: 1px solid var(--hairline); background: var(--hover) }
+.log-controls .search-box { width: 235px; background: var(--surface); max-width: 100% }
+.log-controls .icon-btn[aria-pressed=true] { color: var(--blue); background: var(--accent-bg) }
+.log-scroll { max-height: max(360px,calc(100dvh - 397px)); overflow: auto; padding: 8px 0; border-radius: 0 0 var(--radius) var(--radius); background: var(--input); scrollbar-gutter: stable; overscroll-behavior: contain }
+.log-row { display: flex; align-items: flex-start; width: 100%; gap: 13px; text-align: left; padding: 5px 20px; font-size: 12px; line-height: 1.75; border-left: 2px solid transparent; user-select: text; overflow-wrap: anywhere; content-visibility: auto; contain-intrinsic-size: auto 21px }
+.log-row:hover { background: var(--hover); border-color: var(--blue) }
+.log-row time,.log-level { white-space: nowrap; color: var(--subtle) }
+.log-level.p0,.log-level.p1,.log-level.p2,.log-level.p3 { color: var(--red) }
+.log-level.p4 { color: var(--amber) }
+.log-level.p5 { color: var(--purple) }
+.log-row b { color: var(--aqua); font-weight: 450; width: 14%; flex-shrink: 0; unicode-bidi: isolate }
+.log-msg { display: block; white-space: pre-wrap; min-width: 0; flex: 1; unicode-bidi: isolate }
+.log-row mark { background: color-mix(in srgb,var(--amber) 35%,transparent); color: var(--fg); border-radius: 2px }
+.log-scroll.nowrap .log-row { width: max-content; min-width: 100%; white-space: pre; content-visibility: visible }
+.log-scroll.nowrap .log-row b { width: auto }
+.log-scroll.nowrap .log-msg { white-space: pre }
+.filter-token { display: inline-flex; gap: 6px; align-items: center; background: var(--accent-bg); color: var(--blue); font-size: 12px; border-radius: 8px; padding: 7px 10px; max-width: 100% }
+.filter-token .lucide { height: 14px; width: 14px }
+.raw-block { color: var(--body); background: var(--input); border-radius: 10px; padding: 15px; font-size: 12px; max-height: 56vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.85 }
+.card > .raw-block { margin: 0 21px 21px }
+@media (max-width: 800px) {
+  .tools-row,.log-controls { padding: 14px 15px; gap: 9px }
+  .log-row { gap: 7px; padding-inline: 12px; flex-wrap: wrap; font-size: 11px }
+  .log-row b { width: auto; max-width: 60% }
+  .log-msg { flex-basis: 100% }
+  .card > .raw-block { margin: 0 15px 15px }
+}
+@media (max-width: 540px) {
+  .tools-row .search-box { width: 100% }
+  .tools-row .select-wrap { flex: 1; min-width: 114px; max-width: 100% }
+  .tools-row .grow { display: none }
+  .tools-row .select-wrap select { font-size: 13px }
+  .log-scroll { max-height: 60dvh }
+  .log-controls .search-box { width: calc(100% - 88px) }
+}
+
