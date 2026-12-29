@@ -35,6 +35,10 @@ func describe(err error) problem {
 	switch {
 	case is(alerts.ErrInvalid):
 		return problem{400, "alert_input", "请检查告警阈值、连续次数和维护静默时长"}
+	case is(identity.ErrSnippet):
+		return problem{400, "snippet", "仅可保存单行命令，请检查长度并移除控制字符和隐藏符号"}
+	case is(identity.ErrSnippetLimit):
+		return problem{409, "snippet_limit", "每个账号最多保存 64 条个人命令"}
 	case is(identity.ErrWorkspace):
 		return problem{400, "layout", "请检查工作区名称和布局，最多 8 个标签、同一节点最多 4 个"}
 	case is(identity.ErrLayoutCount):

@@ -66,6 +66,7 @@ func New(parent context.Context, cfg Config) (*Server, error) {
 	s.alertRoutes()
 	s.modules()
 	s.terminalRoutes()
+	s.snippetRoutes()
 	s.connectionRoutes()
 	s.wg.Go(s.sweep)
 	return s, nil

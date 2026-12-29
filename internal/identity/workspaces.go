@@ -105,16 +105,24 @@ func (l Layout) validate(tx *store.Tx, access Access) error {
 	return nil
 }
 
-func userLayouts(tx *store.Tx, who Session) (string, Access, []Workspace, error) {
+func terminalAccount(tx *store.Tx, who Session) (account, error) {
 	if who.Context.Err() != nil {
-		return "", Access{}, nil, ErrExpired
+		return account{}, ErrExpired
 	}
 	a, err := latest(tx, who.Profile.ID, who.Profile.Revision)
 	if err != nil {
-		return "", Access{}, nil, err
+		return account{}, err
 	}
 	if a.Role == Viewer || a.MustChange || who.Profile.Restricted() {
-		return "", Access{}, nil, ErrDenied
+		return account{}, ErrDenied
+	}
+	return a, nil
+}
+
+func userLayouts(tx *store.Tx, who Session) (string, Access, []Workspace, error) {
+	a, err := terminalAccount(tx, who)
+	if err != nil {
+		return "", Access{}, nil, err
 	}
 	key := layoutsKey(a.ID)
 	list := []Workspace{}
