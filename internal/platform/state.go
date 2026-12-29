@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"portal/internal/identity"
 	"portal/internal/store"
@@ -161,4 +162,50 @@ func Backup(db *store.DB, path string) error {
 		return err
 	}
 	return vault.SyncDir(filepath.Dir(path))
+}
+
+// Restore authenticates a backup before publishing a new database. It never
+// replaces a live installation or consumes the source backup.
+func (p Paths) Restore(from string, extra []string) (transport.Certificate, error) {
+	if from == "" {
+		return transport.Certificate{}, errors.New("missing backup source")
+	}
+	if _, err := transport.ParseNames(strings.Join(extra, ",")); err != nil {
+		return transport.Certificate{}, err
+	}
+	for _, name := range []string{p.Database(), p.Certificate()} {
+		if _, err := os.Lstat(name); err == nil {
+			return transport.Certificate{}, fmt.Errorf("%s: %w", name, store.ErrConflict)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return transport.Certificate{}, err
+		}
+	}
+	key, err := vault.ReadKey(p.Key)
+	if err != nil {
+		return transport.Certificate{}, err
+	}
+	defer clear(key)
+	src, err := store.OpenReadOnly(from, key)
+	if err != nil {
+		return transport.Certificate{}, fmt.Errorf("open snapshot: %w", err)
+	}
+	defer src.Close()
+	if err := vault.PrivateDir(p.Dir); err != nil {
+		return transport.Certificate{}, err
+	}
+	if err := Backup(src, p.Database()); err != nil {
+		return transport.Certificate{}, err
+	}
+	db, err := store.Open(p.Database(), key)
+	if err != nil {
+		return transport.Certificate{}, err
+	}
+	defer db.Close()
+	if err := db.Verify(); err != nil {
+		return transport.Certificate{}, err
+	}
+	if err := db.Audit(store.Actor{Name: "local"}, "platform.restore", "", "ok"); err != nil {
+		return transport.Certificate{}, err
+	}
+	return p.EnsureCertificate(db, extra, false)
 }

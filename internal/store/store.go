@@ -72,7 +72,7 @@ func Init(path string, key []byte, seed func(*Tx) error) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	db, err := openFile(f.Name(), true)
+	db, err := openFile(f.Name(), true, false)
 	if err != nil {
 		return err
 	}
@@ -110,9 +110,9 @@ func Init(path string, key []byte, seed func(*Tx) error) error {
 	return vault.SyncDir(dir)
 }
 
-func openFile(path string, allowEmpty bool) (*bolt.DB, error) {
+func openFile(path string, allowEmpty, readOnly bool) (*bolt.DB, error) {
 	return bolt.Open(path, 0600, &bolt.Options{
-		Timeout: time.Second,
+		Timeout: time.Second, ReadOnly: readOnly,
 		OpenFile: func(path string, flag int, mode os.FileMode) (*os.File, error) {
 			f, err := os.OpenFile(path, flag&^os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, mode)
 			if err != nil {
@@ -132,11 +132,20 @@ func openFile(path string, allowEmpty bool) (*bolt.DB, error) {
 }
 
 func Open(path string, key []byte) (*DB, error) {
+	return open(path, key, false)
+}
+
+// OpenReadOnly never modifies a backup while verifying or restoring it.
+func OpenReadOnly(path string, key []byte) (*DB, error) {
+	return open(path, key, true)
+}
+
+func open(path string, key []byte, readOnly bool) (*DB, error) {
 	master, err := vault.Derive(key, "master")
 	if err != nil {
 		return nil, err
 	}
-	db, err := openFile(path, false)
+	db, err := openFile(path, false, readOnly)
 	if err != nil {
 		return nil, err
 	}
