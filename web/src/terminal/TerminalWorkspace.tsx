@@ -1,0 +1,266 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Workspace as Dock, useWorkspaceRef, TabsetMaximizeButton, type TabNode, type WorkspaceNode } from 'react-resizable-panels'
+import {
+  Check, ChevronDown, Columns2, CornerDownLeft, FolderOpen, Keyboard, Maximize, Minimize,
+  PanelLeft, Plus, Rows2, Server, Settings2, SquareTerminal, X,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { canManage } from '../model'
+import { useWorkspace, nodeSearch, type TermRequest } from '../workspace'
+import { Button, Field, IconButton, Item, Menu, Modal, SearchBox, Segments, Select, TextInput, Toggle, Actions, useConfirm } from '../ui'
+import { address, connection, cx, remember, setting } from '../format'
+import { preferences, savePreferences, type TerminalPrefs, type Phase, type Target } from './engine'
+import { TerminalPane } from './TerminalPane'
+import './terminal.css'
+
+interface Props {
+  request: TermRequest | null
+  onRequestDone: ()=>void
+  active: boolean
+  full: boolean
+  setFull: (v:boolean)=>void
+  onCount: (v:number)=>void
+}
+type Tab = TabNode<Target>
+interface TerminalContext {
+  active:boolean
+  focused:string
+  prefs:TerminalPrefs
+  change:(changes:Partial<TerminalPrefs>)=>void
+  select:(id:string)=>void
+  status:(id:string,phase:Phase)=>void
+  close:(tab:Tab)=>void
+  rename:(tab:Tab)=>void
+}
+const PaneContext = createContext<TerminalContext | null>(null)
+export const useTerm = () => useContext(PaneContext)!
+function flatten(node:WorkspaceNode<Target>):Tab[] {
+  return node.type === 'tabset' ? node.tabs : node.children.flatMap(flatten)
+}
+const initial = {version:1 as const,root:{type:'tabset' as const,id:'root',tabs:[]}}
+const renderPane = (tab:Tab) => <TerminalPane tab={tab}/>
+const names: Record<Phase,string> = { connecting:'正在连接',open:'已连接',closed:'已断开',error:'连接失败' }
+
+export default function TerminalWorkspace({request,onRequestDone,active,full,setFull,onCount}:Props) {
+  const {hosts,connect,pick,go,choose}=useWorkspace()
+  const ref = useWorkspaceRef<Target>()
+  const [tabs,setTabs] = useState<Tab[]>([])
+  const [focused,setFocused]=useState('')
+  const [phases,setPhases] = useState<Record<string,Phase>>({})
+  const [rail,setRail]=useState(()=>setting('term.rail',window.innerWidth>1180?'yes':'no')==='yes')
+  const [prefs,setPrefs]=useState(preferences)
+  const [config,setConfig]=useState(false)
+  const [keys,setKeys]=useState(false)
+  const [renaming,setRenaming]=useState<Tab | null>(null)
+  const [newName,setNewName]=useState('')
+  const requestId = useRef('')
+  const confirm=useConfirm()
+  const current=tabs.find(t=>t.id===focused) || tabs[0]
+  const node=hosts.find(h=>h.id===current?.data.id)
+  const openCount=tabs.filter(t=>phases[t.id]==='open').length
+  const add=()=>pick(h=>connect(h),true)
+  const split=(side:'right'|'bottom')=>pick(h=>connect(h,side),true)
+  const change=useCallback((input:Partial<TerminalPrefs>)=>{
+    setPrefs(p=>{
+      const next={...p,...input}
+      if (input.fontSize) next.fontSize=Math.max(10,Math.min(24,input.fontSize))
+      savePreferences(next)
+      return next
+    })
+  },[])
+  useEffect(()=>{
+    if (!active||!request||!ref.current||request.id===requestId.current) return
+    const dock=ref.current
+    requestId.current=request.id
+    if (tabs.length>=16) { toast.error('最多同时打开 16 个终端标签');onRequestDone();return }
+    const {id,name,address,port,user,revision,fingerprint}=request.node
+    const tab:Tab={id:request.id,title:name,data:{id,name,address,port,user,revision,fingerprint}}
+    const group=dock.getActiveTabsetId()
+    if (request.side && dock.getModel().maximizedTabsetId) dock.restoreTabset()
+    const ok=dock.addTab(tab, group && tabs.length && request.side
+      ? {target:{tabsetId:group,region:request.side},select:true}
+      : {tabsetId:group,select:true})
+    if (ok) setFocused(tab.id)
+    else toast.error('当前布局没有足够的分屏空间，请尝试新标签')
+    onRequestDone()
+  },[request,active,ref,onRequestDone,tabs.length])
+  const select=useCallback((id:string)=>{setFocused(id)},[])
+  useEffect(()=>{
+    if (active && node) choose(node)
+  },[active,current?.id,node?.id])
+  const status=useCallback((id:string,phase:Phase)=>setPhases(old=>old[id]===phase?old:{...old,[id]:phase}),[])
+  const close=useCallback(async (tab:Tab)=>{
+    if (phases[tab.id]==='open' && !await confirm({title:'关闭 SSH 会话？',description:<>即将断开 <b>{tab.title}</b> 与 <code>{connection(tab.data)}</code> 的连接。未保存的工作可能丢失。</>,danger:true,confirm:'关闭会话'})) return
+    ref.current?.closeTab(tab.id)
+  },[confirm,phases,ref])
+  const rename=useCallback((tab:Tab)=>{setNewName(tab.title || tab.data.name);setRenaming(tab)},[])
+  const context=useMemo(()=>({active,focused,prefs,change,select,status,close,rename}),[active,focused,prefs,change,select,status,close,rename])
+
+  function activate(id:string) { ref.current?.selectTab(id); setFocused(id) }
+  useEffect(()=>{
+    if (!active) return
+    function key(e:KeyboardEvent) {
+      if (document.querySelector('[role=dialog]') || e.isComposing) return
+      if (e.altKey && /^[1-9]$/.test(e.key) && tabs[Number(e.key)-1]) {
+        e.preventDefault()
+        activate(tabs[Number(e.key)-1].id)
+      }
+      if (e.altKey && !e.shiftKey && e.key.toLowerCase()==='t') {
+        e.preventDefault()
+        add()
+      }
+    }
+    window.addEventListener('keydown',key)
+    return ()=>window.removeEventListener('keydown',key)
+  },[active,tabs,pick])
+  useEffect(()=>{
+    onCount(tabs.length)
+    setPhases(p=>Object.fromEntries(tabs.filter(t=>p[t.id]).map(t=>[t.id,p[t.id]])))
+  },[tabs,onCount])
+
+  return <PaneContext.Provider value={context}>
+    <div className={cx('workbench',rail && !full && 'show-rail')}>
+      <div className="workbar">
+        <div className="inline">
+          {!full && <IconButton icon={PanelLeft} label={rail?'收起节点列表':'显示节点列表'} className={cx('term-rail-toggle',rail&&'active')}
+            onClick={()=>{remember('term.rail',rail?'no':'yes');setRail(!rail)}}/>}
+          <Button icon={Plus} size="sm" variant="primary" onClick={add}>新建连接</Button>
+          {tabs.length>0 && <Menu align="start" trigger={<Button size="sm" variant="ghost" icon={SquareTerminal} className="session-chooser">{openCount}/{tabs.length}<ChevronDown/></Button>}>
+            {tabs.map((tab,i)=><Item key={tab.id} icon={current?.id===tab.id?Check:SquareTerminal} onClick={()=>activate(tab.id)}>
+              <span className="truncate">{tab.title}</span>{i<9&&<kbd>Alt {i+1}</kbd>}
+            </Item>)}
+          </Menu>}
+        </div>
+        <div className="inline workbar-right">
+          {!!tabs.length && <>
+            <IconButton icon={Columns2} label="向右分屏" onClick={()=>split('right')} className="split-wide"/>
+            <IconButton icon={Rows2} label="向下分屏" onClick={()=>split('bottom')}/>
+            {node&&<IconButton icon={FolderOpen} label="打开此节点的文件" className="hide-mobile" onClick={()=>go('files',node)}/>}
+            <i className="top-divider"/>
+          </>}
+          <IconButton icon={Keyboard} label="终端快捷键" className="hide-mobile" onClick={()=>setKeys(true)}/>
+          <IconButton icon={Settings2} label="终端外观" onClick={()=>setConfig(true)}/>
+          <IconButton icon={full?Minimize:Maximize} label={full?'退出专注模式':'专注模式'} onClick={()=>setFull(!full)}/>
+        </div>
+      </div>
+      <div className="term-split">
+        {rail && !full && <NodeRail activeID={node?.id} onClose={()=>setRail(false)}/>}
+        <div className="dock-frame">
+          <Dock<Target> id="portal-terminals" className="term-dock" workspaceRef={ref} defaultModel={initial}
+            hiddenTabBehavior="keep-mounted" disableDragBetweenApps tabRemovalSelectionBehavior="recent"
+            tabsetMinWidth="230px" tabsetMinHeight="145px"
+            classNames={{
+              header:'dock-head',tabList:'dock-tabs',tab:'dock-tab',tabset:(_,s)=>cx('dock-group',s.isActive&&'active'),
+              tabContent:'dock-content',toolbar:'dock-toolbar',tabPanels:'dock-panels',dragPreview:'dock-preview',dropIndicator:'dock-drop',
+            }}
+            onBeforeModelChange={({reason,removedTabs})=>{
+              if (reason==='close' && removedTabs.length) { void close(removedTabs[0]);return false }
+            }}
+            onModelChanged={model=>{
+              const list=flatten(model.root)
+              setTabs(list)
+              setFocused(id=>list.some(tab=>tab.id===id)?id:list[0]?.id || '')
+            }}
+            renderTab={(tab,props)=><div {...props} title={connection(tab.data)} onDoubleClick={()=>rename(tab)}>
+              <span className={cx('dot','phase-'+(phases[tab.id]||'connecting'))} title={names[phases[tab.id]||'connecting']}/>
+              <span className="tab-title truncate">{tab.title}</span>
+              <button type="button" className="tab-close" aria-label={'关闭 '+tab.title} onClick={()=>close(tab)}><X/></button>
+            </div>}
+            renderTabsetToolbar={()=>tabs.length>0?<>
+              <button type="button" aria-label="添加终端标签" title="添加终端标签" onClick={add}><Plus/></button>
+              <TabsetMaximizeButton title={s=>s.isMaximized?'恢复分屏':'最大化窗格'}>{s=>s.isMaximized?<Minimize/>:<Maximize/>}</TabsetMaximizeButton>
+            </>:null}
+            renderTabContent={renderPane}
+            renderSeparator={orientation=><div className={cx('dock-divider',orientation)}/>}
+            renderEmptyTabset={()=><Welcome onKeys={()=>setKeys(true)}/>}
+          />
+        </div>
+      </div>
+      {config&&<TerminalSettings onClose={()=>setConfig(false)} onKeys={()=>{setConfig(false);setKeys(true)}}/>}
+      {keys&&<ShortcutDialog onClose={()=>setKeys(false)}/>}
+      {renaming&&<Modal title="重命名终端标签" description={connection(renaming.data)} onClose={()=>setRenaming(null)}>
+        <form onSubmit={e=>{e.preventDefault();if(newName.trim()){ref.current?.updateTab(renaming.id,{title:newName.trim()});setRenaming(null)}}}>
+          <Field label="显示名称"><TextInput autoFocus required value={newName} maxLength={40} onFocus={e=>e.target.select()} onChange={e=>setNewName(e.target.value)}/></Field>
+          <Actions><Button onClick={()=>setRenaming(null)}>取消</Button><Button type="submit" variant="primary" disabled={!newName.trim()}>保存</Button></Actions>
+        </form>
+      </Modal>}
+    </div>
+  </PaneContext.Provider>
+}
+
+function NodeRail({activeID,onClose}:{activeID?:string;onClose:()=>void}) {
+  const {hosts,me,connect,edit}=useWorkspace()
+  const [q,setQ]=useState('')
+  const [fold,setFold]=useState<string[]>([])
+  const list=hosts.filter(h=>canManage(me.profile,h.id)&&nodeSearch(h).includes(q.toLowerCase()))
+  const groups=Array.from(new Set(list.map(h=>h.group)))
+  return <aside className="node-rail">
+    <div className="rail-caption"><span>节点连接</span>{me.profile.role==='admin' && <IconButton size="sm" label="添加节点" icon={Plus} onClick={()=>edit()}/>}
+      <IconButton className="rail-close" icon={X} size="sm" label="关闭列表" onClick={onClose}/></div>
+    <SearchBox value={q} onChange={setQ} placeholder="搜索节点"/>
+    <div className="rail-groups">{groups.map(group=>
+      <div className="rail-group" key={group}>
+        <button type="button" className="rail-label" aria-expanded={!fold.includes(group)} onClick={()=>setFold(old=>old.includes(group)?old.filter(v=>v!==group):[...old,group])}>
+          <ChevronDown/><span className="truncate">{group||'未分组'}</span><small>{list.filter(h=>h.group===group).length}</small>
+        </button>
+        {!fold.includes(group)&&list.filter(h=>h.group===group).map(h=><button type="button" key={h.id}
+          className={cx('rail-host',activeID===h.id&&'current')} disabled={h.disabled} title={'连接 '+connection(h)}
+          onClick={()=>{connect(h);if (innerWidth<=950) onClose()}}>
+          <Server/><span className="min-zero"><b className="truncate">{h.name}</b><small className="truncate">{address(h)}</small></span><i className={'dot status-'+h.state.status}/>
+        </button>)}
+      </div>
+    )}{!list.length&&<p className="muted small">{q?'没有匹配节点':'暂无可连接的节点'}</p>}</div>
+  </aside>
+}
+
+function Welcome({onKeys}:{onKeys:()=>void}) {
+  const {hosts,pick,connect,edit,me}=useWorkspace()
+  const available=hosts.filter(h=>!h.disabled&&canManage(me.profile,h.id))
+  return <div className="terminal-welcome">
+    <div className="terminal-welcome-art">
+      <div className="mock-window">
+        <div><i/><i/><i/></div>
+        <p><span>❯</span> ssh <i/></p>
+      </div>
+    </div>
+    <h2>SSH 工作台</h2>
+    <p>{available.length?'从多个节点打开终端，拖动标签可自由分屏。':'选择可用的 Linux 节点，在浏览器里打开交互式终端。'}</p>
+    <div className="welcome-nodes">
+      {available.slice(0,3).map(h=><button key={h.id} type="button" onClick={()=>connect(h)}>
+        <Server/><b className="truncate">{h.name}</b><span className="mono truncate">{address(h)}</span><CornerDownLeft/>
+      </button>)}
+    </div>
+    <div className="actions">
+      {available.length?<Button icon={Plus} variant="primary" onClick={()=>pick(h=>connect(h),true)}>新建连接</Button>:
+        me.profile.role==='admin' && <Button variant="primary" icon={Plus} onClick={()=>edit()}>添加节点</Button>}
+      <Button icon={Keyboard} variant="ghost" onClick={onKeys}>快捷键</Button>
+    </div>
+  </div>
+}
+
+function TerminalSettings({onClose,onKeys}:{onClose:()=>void;onKeys:()=>void}) {
+  const {prefs,change}=useTerm()
+  return <Modal title="终端外观" description="设置将应用到此浏览器中的所有终端。" onClose={onClose}>
+    <div className="term-settings">
+      <div><span>配色</span><Segments<TerminalPrefs['palette']> label="终端配色" value={prefs.palette} options={[['midnight','深海'],['graphite','石墨'],['paper','纸白']]} onChange={palette=>change({palette})}/></div>
+      <div><span>字号</span><Select label="字号" value={String(prefs.fontSize)} choices={Array.from({length:15},(_,i)=>[String(i+10),(i+10)+' px'])} onChange={v=>change({fontSize:Number(v)})}/></div>
+      <div><span>光标样式</span><Segments<TerminalPrefs['cursor']> label="光标样式" value={prefs.cursor} options={[['block','方块'],['bar','竖线'],['underline','下划线']]} onChange={cursor=>change({cursor})}/></div>
+      <div><span>光标闪烁</span><Toggle label="光标闪烁" checked={prefs.blink} onChange={blink=>change({blink})}/></div>
+      <div><span>回滚缓冲区</span><Select label="回滚缓冲区" value={String(prefs.scrollback)} choices={[1000,5000,10000,20000].map(n=>[String(n),n.toLocaleString()+' 行'])} onChange={v=>change({scrollback:Number(v)})}/></div>
+      <div><span>WebGL 硬件加速<small>不可用时自动使用标准渲染</small></span><Toggle label="WebGL 硬件加速" checked={prefs.webgl} onChange={webgl=>change({webgl})}/></div>
+    </div>
+    <Actions><Button icon={Keyboard} variant="ghost" onClick={onKeys}>快捷键</Button><Button variant="primary" onClick={onClose}>完成</Button></Actions>
+  </Modal>
+}
+
+function ShortcutDialog({onClose}:{onClose:()=>void}) {
+  return <Modal title="终端快捷键" onClose={onClose}>
+    <div className="shortcut-list">
+      {[['新建连接','Alt T'],['切换标签','Alt 1–9'],['复制选区','Ctrl Shift C'],['粘贴','Ctrl Shift V'],['搜索缓冲区','Ctrl Shift F'],['当前节点新标签','Alt Shift T'],['当前节点右分屏','Alt Shift D'],['关闭终端','Alt Shift W'],['放大 / 缩小 / 重置','Ctrl + / - / 0'],['快速访问','Ctrl Shift K']].map(([label,keys])=><div key={label}>
+        <span>{label}</span><div>{keys.split(' ').map((k,i)=>k==='/'?<span key={i}>/</span>:<kbd key={i}>{k}</kbd>)}</div>
+      </div>)}
+    </div>
+    <p className="muted small">双击标签重命名。拖到面板边缘可分屏，拖回标签栏可合并。Ctrl+C 仍发送终端中断信号。</p>
+    <Actions><Button onClick={onClose}>关闭</Button></Actions>
+  </Modal>
+}

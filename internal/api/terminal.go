@@ -34,6 +34,7 @@ type ticket struct {
 	host     string
 	revision uint64
 	size     dimensions
+	flow     bool
 	expires  time.Time
 }
 
@@ -94,6 +95,7 @@ func (s *Server) terminalRoutes() {
 		in, err := decode[struct {
 			dimensions
 			Revision uint64 `json:"revision"`
+			Flow     bool   `json:"flow"`
 		}](q)
 		if err != nil || !in.valid() {
 			return nil, errInput
@@ -108,7 +110,7 @@ func (s *Server) terminalRoutes() {
 		if h.Revision != in.Revision {
 			return nil, store.ErrConflict
 		}
-		token, err := s.tickets.issue(ticket{session: q.session.ID, host: h.ID, revision: h.Revision, size: in.dimensions})
+		token, err := s.tickets.issue(ticket{session: q.session.ID, host: h.ID, revision: h.Revision, size: in.dimensions, flow: in.Flow})
 		if err != nil {
 			return nil, err
 		}
@@ -179,6 +181,9 @@ func (s *Server) terminal(q *request) (any, error) {
 			return remote.ErrConnect
 		}
 		output := &terminalOutput{ctx: live, ws: ws, cancel: cancel}
+		if v.flow {
+			output.window = &outputWindow{}
+		}
 		shell.Stdout = output
 		shell.Stderr = output
 		if err := shell.RequestPty("xterm-256color", v.size.Rows, v.size.Cols, ssh.TerminalModes{
@@ -201,7 +206,7 @@ func (s *Server) terminal(q *request) (any, error) {
 		}
 		go func() {
 			defer cancel()
-			s.readTerminal(live, ws, shell, stdin, q.session.ID)
+			s.readTerminal(live, ws, shell, stdin, q.session.ID, output.window)
 		}()
 		go keepTerminal(live, ws, cancel)
 		err = shell.Wait()
@@ -243,12 +248,18 @@ func sendControl(ctx context.Context, ws *websocket.Conn, value any) error {
 }
 
 type terminalOutput struct {
+	window *outputWindow
 	ctx    context.Context
 	ws     *websocket.Conn
 	cancel context.CancelFunc
 }
 
 func (out *terminalOutput) Write(b []byte) (int, error) {
+	if out.window != nil {
+		if err := out.window.reserve(out.ctx, len(b)); err != nil {
+			return 0, err
+		}
+	}
 	ctx, cancel := context.WithTimeout(out.ctx, 10*time.Second)
 	defer cancel()
 	if err := out.ws.Write(ctx, websocket.MessageBinary, b); err != nil {
@@ -277,9 +288,9 @@ func keepTerminal(ctx context.Context, ws *websocket.Conn, cancel context.Cancel
 	}
 }
 
-// Binary frames contain PTY bytes. Text frames are bounded resize messages,
+// Binary frames contain PTY bytes. Text frames are resize or flow control,
 // never shell commands. Only real input extends the idle timeout.
-func (s *Server) readTerminal(ctx context.Context, ws *websocket.Conn, shell *ssh.Session, stdin io.Writer, session string) {
+func (s *Server) readTerminal(ctx context.Context, ws *websocket.Conn, shell *ssh.Session, stdin io.Writer, session string, window *outputWindow) {
 	start := time.Now()
 	var touched time.Time
 	frames, n := 0, 0
@@ -316,9 +327,19 @@ func (s *Server) readTerminal(ctx context.Context, ws *websocket.Conn, shell *ss
 		case websocket.MessageText:
 			var v struct {
 				dimensions
-				Type string `json:"type"`
+				Type  string `json:"type"`
+				Bytes int    `json:"bytes"`
 			}
-			if len(b) > 256 || json.Unmarshal(b, &v) != nil || v.Type != "resize" || !v.valid() {
+			if len(b) > 256 || json.Unmarshal(b, &v) != nil {
+				return
+			}
+			if v.Type == "ack" && window != nil {
+				if !window.acknowledge(v.Bytes) {
+					return
+				}
+				continue
+			}
+			if v.Type != "resize" || !v.valid() {
 				return
 			}
 			if err := shell.WindowChange(v.Rows, v.Cols); err != nil {

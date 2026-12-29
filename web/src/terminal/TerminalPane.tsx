@@ -1,0 +1,228 @@
+import { useEffect, useRef, useState } from 'react'
+import { useParentTabState, useParentTabsetState, type TabNode } from 'react-resizable-panels'
+import {
+  ArrowDown, ArrowUp, CaseSensitive, Check, ChevronDown, ChevronUp, Clipboard, Columns2,
+  Copy, Download, Ellipsis, Eraser, FileCode2, FolderOpen, LoaderCircle, LockKeyhole,
+  Pencil, PlusSquare, Power, RefreshCw, Search, SquareTerminal, X,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { connection, cx } from '../format'
+import { Actions, Button, IconButton, Item, Menu, MenuDivider, Modal, Notice, useConfirm } from '../ui'
+import { useWorkspace } from '../workspace'
+import { TerminalEngine, themes, type Phase, type Target, type TerminalAction } from './engine'
+import { useTerm } from './TerminalWorkspace'
+
+const snippets = [
+  ['系统与内核','uname -a'],['运行时间和负载','uptime'],['当前目录','pwd'],['列出所有文件','ls -lah'],
+  ['文件系统','df -hT'],['内存使用','free -h'],['进程监控','top'],['最近的错误','journalctl -p err -n 50 --no-pager'],
+]
+
+export function TerminalPane({tab}:{tab:TabNode<Target>}) {
+  const {active,focused,prefs,change,select,status,close,rename}=useTerm()
+  const {hosts,connect,go}=useWorkspace()
+  const confirm=useConfirm()
+  const node=hosts.find(h=>h.id===tab.data.id)
+  const target=tab.data
+  const parent=useParentTabState()
+  const setState=useParentTabsetState()
+  const shown=active&&!!parent?.isVisible
+  const front=shown&&(!!setState?.isActive || focused===tab.id)
+  const el=useRef<HTMLDivElement>(null)
+  const engine=useRef<TerminalEngine | null>(null)
+  const [phase,setPhase]=useState<Phase>('connecting')
+  const [hint,setHint]=useState('')
+  const [gpu,setGPU]=useState(false)
+  const [bell,setBell]=useState(false)
+  const [size,setSize]=useState({cols:80,rows:24})
+  const [hasScrolled,setHasScrolled]=useState(false)
+  const [searchOpen,setSearchOpen]=useState(false)
+  const [query,setQuery]=useState('')
+  const [sensitive,setSensitive]=useState(false)
+  const [results,setResults]=useState([0,0])
+  const [multiline,setMultiline]=useState('')
+  const [menu,setMenu]=useState<{x:number;y:number} | null>(null)
+  const [snips,setSnips]=useState(false)
+  const [control,setControl]=useState(false)
+  const search=useRef<HTMLInputElement>(null)
+  const open=phase==='open'
+  const disconnected=phase==='closed'||phase==='error'
+  const stale=!node||node.revision!==target.revision
+  const code=themes[prefs.palette]
+  const focus=()=>requestAnimationFrame(()=>{
+    if (el.current?.offsetWidth && !document.querySelector('[role=dialog]')) engine.current?.focus()
+  })
+  const showSearch=()=>{
+    setSearchOpen(true)
+    requestAnimationFrame(()=>{search.current?.focus();search.current?.select()})
+  }
+  const hideSearch=()=>{
+    setSearchOpen(false)
+    engine.current?.search.clearDecorations()
+    focus()
+  }
+  function handleAction(name:TerminalAction) {
+    switch (name) {
+      case 'copy': void engine.current?.copy();break
+      case 'paste': void engine.current?.paste();break
+      case 'search': showSearch();return
+      case 'duplicate': if(node)connect(node);return
+      case 'split': if(node)connect(node,'right');return
+      case 'close': void close(tab);return
+      case 'zoomIn': change({fontSize:prefs.fontSize+1});break
+      case 'zoomOut': change({fontSize:prefs.fontSize-1});break
+      case 'zoomReset': change({fontSize:14});break
+    }
+    focus()
+  }
+  function handlePaste(text:string) {
+    if (!open) return
+    if (text.length>128*1024) { toast.error('大段内容请使用文件上传');return }
+    if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text)) { toast.error('已拦截含不可见控制字符的粘贴');return }
+    if (/[\r\n\t]/.test(text) || text.length>600) { setMultiline(text);return }
+    engine.current?.terminal.paste(text)
+    focus()
+  }
+  const callbacks=useRef({handleAction,handlePaste})
+  callbacks.current={handleAction,handlePaste}
+
+  useEffect(()=>{
+    if (!el.current) return
+    let bellTimer=0
+    const term=new TerminalEngine(el.current,target,prefs,{
+      status:(value,detail)=>{
+        setPhase(value)
+        setHint(detail || '')
+        status(tab.id,value)
+        if (value==='open') focus()
+      },
+      size:setSize,
+      bell:()=>{setBell(true);clearTimeout(bellTimer);bellTimer=window.setTimeout(()=>setBell(false),300)},
+      action:name=>callbacks.current.handleAction(name),
+      paste:text=>callbacks.current.handlePaste(text),
+      results:(index,count)=>setResults([index,count]),
+      renderer:setGPU,
+      scroll:bottom=>setHasScrolled(!bottom),
+    })
+    engine.current=term
+    return ()=>{clearTimeout(bellTimer);term.dispose();engine.current=null}
+    // An existing PTY always retains its verified connection target.
+  },[tab.id])
+
+  useEffect(()=>{engine.current?.apply(prefs)},[prefs])
+  useEffect(()=>{
+    if (shown) engine.current?.resize()
+    if (front && !searchOpen && !multiline && !snips) focus()
+  },[shown,front,searchOpen,multiline,snips])
+  useEffect(()=>{
+    if (shown && setState?.isActive) select(tab.id)
+  },[shown,setState?.isActive,tab.id,select])
+  useEffect(()=>{
+    if (searchOpen) engine.current?.find(query,true,sensitive,true)
+  },[searchOpen,query,sensitive])
+  useEffect(()=>{
+    if (!menu) return
+    function dismiss(e:Event) {
+      if (!(e.target as Element)?.closest('.term-popup')) setMenu(null)
+    }
+    function key(e:KeyboardEvent) {if(e.key==='Escape')setMenu(null)}
+    document.addEventListener('pointerdown',dismiss)
+    document.addEventListener('keydown',key)
+    return ()=>{document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',key)}
+  },[menu])
+
+  async function stop() {
+    if (await confirm({title:'断开连接？',description:`即将断开 ${connection(target)}，保留此标签中的回滚记录。`,confirm:'断开连接',danger:true})) engine.current?.disconnect()
+  }
+  async function save(){
+    if (await confirm({title:'导出终端文本',description:'缓冲区可能包含口令或敏感信息。请仅在受信设备上保存，不要分享未脱敏的内容。',confirm:'下载文本'})) engine.current?.saveText()
+  }
+  const searchNext=(forward:boolean)=>engine.current?.find(query,forward,sensitive)
+  function key(data:string) {
+    const term=engine.current?.terminal
+    if (!term) return
+    term.input(data,true)
+    term.focus()
+  }
+  return <section className={cx('term-pane',front&&'front',bell&&'ring-bell')} style={{background:code.background}}
+    aria-label={'终端 '+target.name} onPointerDown={()=>select(tab.id)}>
+    <div className="term-view" onContextMenu={e=>{
+      if (e.shiftKey) return
+      e.preventDefault()
+      setMenu({x:Math.min(e.clientX,window.innerWidth-183),y:Math.min(e.clientY,window.innerHeight-180)})
+    }}>
+      <div className="xterm-root" ref={el} onKeyDownCapture={e=>{
+        if (!control||e.key.length!==1)return
+        const ascii=e.key.toUpperCase().charCodeAt(0)
+        if (ascii>=64&&ascii<=95){e.preventDefault();e.stopPropagation();key(String.fromCharCode(ascii-64));setControl(false)}
+      }}/>
+      {searchOpen&&<div className="term-find" role="search">
+        <Search/><input aria-label="搜索终端" ref={search} value={query} onChange={e=>setQuery(e.target.value)}
+          onKeyDown={e=>{if(e.key==='Enter')searchNext(!e.shiftKey);if(e.key==='Escape'){e.stopPropagation();hideSearch()}}} placeholder="搜索终端输出"/>
+        <span>{query ? results[0]+'/'+results[1] : ''}</span>
+        <IconButton size="sm" label="区分大小写" icon={CaseSensitive} className={sensitive?'active':''} onClick={()=>setSensitive(!sensitive)}/>
+        <IconButton size="sm" label="上一个匹配" icon={ChevronUp} onClick={()=>searchNext(false)}/>
+        <IconButton size="sm" label="下一个匹配" icon={ChevronDown} onClick={()=>searchNext(true)}/>
+        <IconButton size="sm" label="关闭搜索" icon={X} onClick={hideSearch}/>
+      </div>}
+      {phase==='connecting' && <div className="term-coming" role="status"><LoaderCircle className="spin"/>正在连接 {target.name}…</div>}
+      {disconnected && <div className="term-closed">
+        <span>{hint || '连接已关闭'}</span>
+        {!stale ? <Button size="sm" icon={RefreshCw} onClick={()=>engine.current?.connect()}>重新连接</Button> :
+          node && !node.disabled && <Button size="sm" icon={PlusSquare} onClick={()=>connect(node)}>使用新配置连接</Button>}
+        <Button size="sm" variant="ghost" onClick={()=>close(tab)}>关闭</Button>
+      </div>}
+      {hasScrolled&&open&&<Button className="to-bottom" icon={ArrowDown} size="sm" onClick={()=>{engine.current?.terminal.scrollToBottom();focus()}}>回到底部</Button>}
+      {menu&&<div className="dropdown term-popup" style={{left:menu.x,top:menu.y}} role="menu">
+        {([['copy','复制选区',Copy],['paste','粘贴',Clipboard],['search','查找',Search],['duplicate','复制会话',PlusSquare]] as const).map(([id,label,Icon])=>
+          <button key={id} role="menuitem" className="dropdown-item" onClick={()=>{setMenu(null);handleAction(id)}}><Icon/>{label}</button>)}
+      </div>}
+    </div>
+    {open&&<div className="term-keybar">
+      <button onClick={()=>key('\x1b')}>Esc</button><button onClick={()=>key('\t')}>Tab</button>
+      <button className={control?'active':''} onClick={()=>{setControl(!control);focus()}}>Ctrl</button>
+      <button onClick={()=>key('\x03')}>^C</button>
+      <button aria-label="向左" onClick={()=>key('\x1b[D')}>←</button><button aria-label="向下" onClick={()=>key('\x1b[B')}><ArrowDown/></button>
+      <button aria-label="向上" onClick={()=>key('\x1b[A')}><ArrowUp/></button><button aria-label="向右" onClick={()=>key('\x1b[C')}>→</button>
+    </div>}
+    <div className="term-foot">
+      <span className="connection-label" title={connection(target)}>
+        <LockKeyhole className={'phase-'+phase}/><b className="truncate">{connection(target)}</b>
+      </span>
+      <span className="term-dim">{size.cols} × {size.rows}</span>
+      {gpu&&<span className="gpu-badge">WebGL</span>}
+      <div className="grow"/>
+      <IconButton size="sm" label="搜索终端输出" icon={Search} onClick={showSearch}/>
+      <IconButton size="sm" label="常用命令" icon={FileCode2} disabled={!open} onClick={()=>setSnips(true)}/>
+      <Menu trigger={<Button variant="ghost" className="icon-btn" size="sm" aria-label="终端菜单" icon={Ellipsis}/>}>
+        <Item icon={Copy} onClick={()=>handleAction('copy')}>复制选区</Item>
+        <Item icon={Clipboard} disabled={!open} onClick={()=>handleAction('paste')}>粘贴</Item>
+        <Item icon={Eraser} onClick={()=>{engine.current?.terminal.clear();focus()}}>清空回滚记录</Item>
+        <Item icon={Download} onClick={save}>导出文本</Item>
+        <MenuDivider/>
+        <Item icon={Pencil} onClick={()=>rename(tab)}>重命名标签</Item>
+        <Item icon={PlusSquare} disabled={stale} onClick={()=>handleAction('duplicate')}>新建同节点会话</Item>
+        <Item icon={Columns2} disabled={stale} onClick={()=>handleAction('split')}>向右分屏</Item>
+        {node && <Item icon={FolderOpen} onClick={()=>go('files',node)}>文件管理</Item>}
+        <MenuDivider/>
+        {open&&<Item icon={Power} danger onClick={stop}>断开连接</Item>}
+        <Item icon={X} danger onClick={()=>close(tab)}>关闭标签</Item>
+      </Menu>
+    </div>
+    {!!multiline&&<Modal title="确认粘贴到终端" description={connection(target)} onClose={()=>setMultiline('')}>
+      <Notice tone="warning">内容较长或含换行、制表符，粘贴后可能立即执行。请核对目标与完整内容。</Notice>
+      <textarea className="text-area mono paste-preview" value={multiline} aria-label="待粘贴内容" onChange={e=>setMultiline(e.target.value)}/>
+      <Actions><Button onClick={()=>setMultiline('')}>取消</Button>
+        <Button icon={Check} variant="primary" disabled={!open} onClick={()=>{
+          if (!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(multiline)) engine.current?.terminal.paste(multiline)
+          else toast.error('已拦截不可见控制字符')
+          setMultiline('')
+        }}>确认粘贴</Button>
+      </Actions>
+    </Modal>}
+    {snips&&<Modal title="常用命令" description="选择后仅填入终端，按回车执行。" onClose={()=>setSnips(false)}>
+      <div className="snippet-list">
+        {snippets.map(([name,cmd])=><button type="button" key={cmd} onClick={()=>{engine.current?.terminal.paste(cmd);setSnips(false)}}><SquareTerminal/><b>{name}</b><code>{cmd}</code></button>)}
+      </div>
+    </Modal>}
+  </section>
+}
