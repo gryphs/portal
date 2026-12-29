@@ -38,7 +38,7 @@ func (s *Server) execute(q *request, op operation, run work) (any, error) {
 	if h.Disabled {
 		return nil, inventory.ErrDisabled
 	}
-	if op.mutation && q.r.Header.Get("X-Portal-Revision") != strconv.FormatUint(h.Revision, 10) {
+	if rev := q.r.Header.Get("X-Portal-Revision"); (op.mutation || rev != "") && rev != strconv.FormatUint(h.Revision, 10) {
 		return nil, store.ErrConflict
 	}
 	var value any
@@ -188,7 +188,11 @@ func (s *Server) modules() {
 	s.route("GET "+base+"files/text", hostOperate, false, 30*time.Second, func(q *request) (any, error) {
 		p := q.r.URL.Query().Get("path")
 		return s.files(q, p, operation{action: "file.read"}, func(_ context.Context, c *sftp.Client) (any, error) {
-			return linux.ReadText(c, p)
+			file, err := linux.ReadText(c, p)
+			if version := q.r.URL.Query().Get("version"); err == nil && version != "" && file.Version != version {
+				return nil, linux.ErrChanged
+			}
+			return file, err
 		})
 	})
 	s.route("POST "+base+"files", hostOperate, true, 40*time.Second, func(q *request) (any, error) {
@@ -244,6 +248,9 @@ func (s *Server) download(q *request) (any, error) {
 	p := q.r.URL.Query().Get("path")
 	return s.files(q, p, operation{action: "file.download", dedicated: true}, func(_ context.Context, c *sftp.Client) (any, error) {
 		return nil, linux.Download(c, p, func(info linux.FileInfo, r io.Reader) error {
+			if version := q.r.URL.Query().Get("version"); version != "" && info.Version != version {
+				return linux.ErrChanged
+			}
 			q.w.Header().Set("Content-Type", "application/octet-stream")
 			q.w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; sandbox")
 			q.w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": info.Name}))

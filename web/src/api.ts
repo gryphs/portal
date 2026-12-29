@@ -112,3 +112,32 @@ export async function upload(node: NodeInfo, path: string, file: File, progress:
     throw err
   }
 }
+
+export function downloadFile(node:NodeInfo, path:string, version:string, signal:AbortSignal, progress:(fraction:number)=>void):Promise<Blob>{
+  const original=csrf
+  return new Promise((resolve,reject)=>{
+    if(signal.aborted){reject(new Error('下载已取消'));return}
+    const req=new XMLHttpRequest()
+    const abort=()=>req.abort()
+    signal.addEventListener('abort',abort,{once:true})
+    req.open('GET','/api/'+nodePath(node,'files/download')+'?'+new URLSearchParams({path,version}))
+    req.setRequestHeader('X-Portal-Revision',String(node.revision))
+    req.responseType='blob'
+    req.onprogress=e=>{if(e.lengthComputable&&e.total>0)progress(e.loaded/e.total)}
+    req.onload=async()=>{
+      const blob=req.response as Blob
+      if(req.status===200&&blob.type==='application/octet-stream'&&blob.size===Number(req.getResponseHeader('Content-Length'))){
+        if(original!==csrf||signal.aborted){reject(new Error('下载已取消'));return}
+        resolve(blob)
+        return
+      }
+      let data:unknown
+      try{data=JSON.parse(await blob.slice(0,8192).text())}catch{ /* Truncated data must never be published. */ }
+      reject(failure(data,req.status,original!==csrf))
+    }
+    req.onerror=()=>reject(new APIError('network','下载中断，请刷新后重试'))
+    req.onabort=()=>reject(new Error('下载已取消'))
+    req.onloadend=()=>signal.removeEventListener('abort',abort)
+    req.send()
+  })
+}

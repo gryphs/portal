@@ -238,10 +238,13 @@ func TestHostRouting(t *testing.T) {
 	c.call("POST", base+"/services", map[string]any{"name": "ssh.service", "action": "stop"}, 403)
 	restart := map[string]any{"name": "nginx.service", "action": "restart"}
 	c.rev = "2"
+	c.call("GET", base+"/processes", nil, 409)
 	c.call("POST", base+"/services", restart, 409)
 	c.rev = "1"
 	c.call("POST", base+"/services", restart, 204)
 	c.call("POST", base+"/files", map[string]any{"action": "create", "path": "/tmpfile", "content": "no audit file body"}, 204)
+	c.call("GET", base+"/files/download?path=/tmpfile&version=stale", nil, 409)
+	c.call("GET", base+"/files/text?path=/tmpfile&version=stale", nil, 409)
 	if b := c.call("GET", base+"/files/download?path=/tmpfile", nil, 200); string(b) != "no audit file body" {
 		t.Fatal("download failed")
 	}
