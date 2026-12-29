@@ -12,6 +12,7 @@ import (
 )
 
 var (
+	ErrSFTP       = errors.New("SFTP subsystem unavailable")
 	ErrTarget     = errors.New("invalid SSH endpoint")
 	ErrForbidden  = errors.New("SSH destination is outside the permitted networks")
 	ErrCredential = errors.New("invalid SSH credential")

@@ -1,0 +1,390 @@
+package linux
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/pkg/sftp"
+)
+
+const (
+	MaxEdit       = 1 << 20
+	MaxTransfer   = 512 << 20
+	ProtocolLimit = 12 << 20
+	MaxList       = 10000
+)
+
+var (
+	ErrBinary        = errors.New("file is not UTF-8 text")
+	ErrTooLarge      = errors.New("file or directory exceeds limit")
+	ErrExists        = errors.New("remote item already exists")
+	ErrFileOperation = errors.New("remote file operation failed")
+	validMode        = regexp.MustCompile(`^[0-7]{3}$`)
+)
+
+type FileInfo struct {
+	Name        string    `json:"name"`
+	Path        string    `json:"path"`
+	Kind        string    `json:"kind"`
+	Size        int64     `json:"size"`
+	Modified    time.Time `json:"modified"`
+	Mode        string    `json:"mode"`
+	Permissions string    `json:"permissions"`
+	UID         uint32    `json:"uid"`
+	GID         uint32    `json:"gid"`
+	Version     string    `json:"version"`
+}
+
+type Directory struct {
+	Path    string     `json:"path"`
+	Items   []FileInfo `json:"items"`
+	Skipped int        `json:"skipped"`
+}
+
+type TextFile struct {
+	FileInfo
+	Content string `json:"content"`
+	Digest  string `json:"digest"`
+}
+
+func fileInfo(p string, fi os.FileInfo) FileInfo {
+	out := FileInfo{Name: path.Base(p), Path: p, Size: fi.Size(), Modified: fi.ModTime().UTC(), Mode: fmt.Sprintf("%03o", fi.Mode().Perm()), Permissions: fi.Mode().String()}
+	switch {
+	case fi.IsDir():
+		out.Kind = "dir"
+	case fi.Mode().IsRegular():
+		out.Kind = "file"
+	case fi.Mode()&os.ModeSymlink != 0:
+		out.Kind = "link"
+	default:
+		out.Kind = "special"
+	}
+	if raw, ok := fi.Sys().(*sftp.FileStat); ok {
+		out.UID = raw.UID
+		out.GID = raw.GID
+	}
+	out.Version = digest([]byte(fmt.Sprintf("%s\x00%d\x00%d\x00%d\x00%d\x00%d", p, fi.Size(), fi.ModTime().UnixNano(), fi.Mode(), out.UID, out.GID)))
+	return out
+}
+
+func digest(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func fileErr(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, os.ErrNotExist):
+		return ErrMissing
+	case errors.Is(err, os.ErrPermission):
+		return ErrPermission
+	case errors.Is(err, os.ErrExist):
+		return ErrExists
+	default:
+		return ErrFileOperation
+	}
+}
+
+func DirectoryList(ctx context.Context, c *sftp.Client, p string) (Directory, error) {
+	if !ValidPath(p) {
+		return Directory{}, ErrInput
+	}
+	files, err := c.ReadDirContext(ctx, p)
+	if err != nil {
+		return Directory{}, fileErr(err)
+	}
+	if len(files) > MaxList {
+		return Directory{}, ErrTooLarge
+	}
+	out := Directory{Path: p, Items: make([]FileInfo, 0, len(files))}
+	for _, fi := range files {
+		name := fi.Name()
+		full := path.Join(p, name)
+		if name == "" || name == "." || name == ".." || strings.Contains(name, "/") || !ValidPath(full) {
+			out.Skipped++
+			continue
+		}
+		out.Items = append(out.Items, fileInfo(full, fi))
+	}
+	sort.Slice(out.Items, func(i, j int) bool {
+		a, b := out.Items[i], out.Items[j]
+		if (a.Kind == "dir") != (b.Kind == "dir") {
+			return a.Kind == "dir"
+		}
+		return a.Name < b.Name
+	})
+	return out, nil
+}
+
+func openRegular(c *sftp.Client, p string, maxBytes int64) (*sftp.File, FileInfo, error) {
+	if !scanAllowed(p) {
+		return nil, FileInfo{}, ErrInput
+	}
+	fi, err := c.Lstat(p)
+	if err != nil {
+		return nil, FileInfo{}, fileErr(err)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, FileInfo{}, ErrProtected
+	}
+	if fi.Size() < 0 || fi.Size() > maxBytes {
+		return nil, FileInfo{}, ErrTooLarge
+	}
+	f, err := c.Open(p)
+	if err != nil {
+		return nil, FileInfo{}, fileErr(err)
+	}
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() || opened.Size() != fi.Size() {
+		f.Close()
+		return nil, FileInfo{}, ErrChanged
+	}
+	return f, fileInfo(p, opened), nil
+}
+
+func Download(c *sftp.Client, p string, write func(FileInfo, io.Reader) error) error {
+	f, info, err := openRegular(c, p, MaxTransfer)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return write(info, io.LimitReader(f, info.Size))
+}
+
+func ReadText(c *sftp.Client, p string) (TextFile, error) {
+	f, info, err := openRegular(c, p, MaxEdit)
+	if err != nil {
+		return TextFile{}, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, MaxEdit+1))
+	if err != nil {
+		return TextFile{}, fileErr(err)
+	}
+	if int64(len(b)) != info.Size {
+		return TextFile{}, ErrChanged
+	}
+	if bytes.IndexByte(b, 0) >= 0 || !utf8.Valid(b) {
+		return TextFile{}, ErrBinary
+	}
+	return TextFile{FileInfo: info, Content: string(b), Digest: digest(b)}, nil
+}
+
+func mutable(p string) bool {
+	return p != "/" && scanAllowed(p) && !slices.Contains([]string{
+		"/bin", "/boot", "/etc", "/home", "/lib", "/lib32", "/lib64", "/media", "/mnt", "/opt", "/root", "/run", "/sbin", "/srv", "/tmp", "/usr", "/var",
+	}, p)
+}
+
+type FileChange struct {
+	Action  string `json:"action"`
+	Path    string `json:"path"`
+	Target  string `json:"target,omitempty"`
+	Mode    string `json:"mode,omitempty"`
+	Version string `json:"version,omitempty"`
+	Digest  string `json:"digest,omitempty"`
+	Content string `json:"content,omitempty"`
+}
+
+func (a FileChange) Validate() error {
+	if !mutable(a.Path) {
+		return ErrProtected
+	}
+	switch a.Action {
+	case "mkdir", "create":
+		if a.Version != "" || a.Digest != "" {
+			return ErrInput
+		}
+	case "rename", "chmod", "delete", "edit":
+		if len(a.Version) != 64 {
+			return ErrInput
+		}
+	default:
+		return ErrInput
+	}
+	if a.Action == "rename" && (!mutable(a.Target) || a.Target == a.Path) {
+		return ErrInput
+	}
+	if a.Action == "chmod" && !validMode.MatchString(a.Mode) {
+		return ErrInput
+	}
+	if a.Action == "edit" && len(a.Digest) != 64 {
+		return ErrInput
+	}
+	if len(a.Content) > MaxEdit {
+		return ErrTooLarge
+	}
+	if strings.ContainsRune(a.Content, 0) || !utf8.ValidString(a.Content) {
+		return ErrBinary
+	}
+	return nil
+}
+
+func absent(c *sftp.Client, p string) error {
+	_, err := c.Lstat(p)
+	if err == nil {
+		return ErrExists
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return fileErr(err)
+	}
+	return nil
+}
+
+// ChangeFile never follows final symlinks for writes, deletes recursively,
+// or falls back to in-place truncation on servers without atomic rename.
+func ChangeFile(c *sftp.Client, a FileChange) error {
+	if err := a.Validate(); err != nil {
+		return err
+	}
+	if a.Action == "mkdir" {
+		if err := absent(c, a.Path); err != nil {
+			return err
+		}
+		if err := c.Mkdir(a.Path); err != nil {
+			return fileErr(err)
+		}
+		if err := c.Chmod(a.Path, 0700); err != nil {
+			c.RemoveDirectory(a.Path)
+			return fileErr(err)
+		}
+		return nil
+	}
+	if a.Action == "create" {
+		return Upload(c, a.Path, strings.NewReader(a.Content), int64(len(a.Content)))
+	}
+	fi, err := c.Lstat(a.Path)
+	if err != nil {
+		return fileErr(err)
+	}
+	info := fileInfo(a.Path, fi)
+	if info.Version != a.Version {
+		return ErrChanged
+	}
+	if info.Kind == "special" {
+		return ErrProtected
+	}
+	switch a.Action {
+	case "rename":
+		if err := absent(c, a.Target); err != nil {
+			return err
+		}
+		return fileErr(c.Rename(a.Path, a.Target))
+	case "delete":
+		if fi.IsDir() {
+			return fileErr(c.RemoveDirectory(a.Path))
+		}
+		return fileErr(c.Remove(a.Path))
+	case "chmod":
+		if info.Kind == "link" {
+			return ErrProtected
+		}
+		mode, _ := strconv.ParseUint(a.Mode, 8, 32)
+		return fileErr(c.Chmod(a.Path, os.FileMode(mode)))
+	case "edit":
+		if !fi.Mode().IsRegular() || fi.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
+			return ErrProtected
+		}
+		if _, ok := c.HasExtension("posix-rename@openssh.com"); !ok {
+			return ErrUnsupported
+		}
+		return publish(c, a.Path, strings.NewReader(a.Content), int64(len(a.Content)), &info, a.Digest)
+	}
+	return ErrInput
+}
+
+// Upload accepts only new files. A temporary file in the same directory is
+// restricted before the first byte is written. Version 3 RENAME is used for
+// new files, POSIX replacement only for a verified text edit.
+func Upload(c *sftp.Client, p string, r io.Reader, size int64) error {
+	if !mutable(p) {
+		return ErrProtected
+	}
+	if size < 0 || size > MaxTransfer {
+		return ErrTooLarge
+	}
+	if err := absent(c, p); err != nil {
+		return err
+	}
+	return publish(c, p, r, size, nil, "")
+}
+
+func publish(c *sftp.Client, p string, r io.Reader, size int64, previous *FileInfo, expect string) error {
+	tmp := path.Join(path.Dir(p), ".portal-"+rand.Text()+".tmp")
+	f, err := c.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL)
+	if err != nil {
+		return fileErr(err)
+	}
+	published := false
+	defer func() {
+		if !published {
+			f.Close()
+			c.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(0600); err != nil {
+		return fileErr(err)
+	}
+	n, err := io.Copy(f, io.LimitReader(r, size+1))
+	if err != nil || n != size {
+		return ErrFileOperation
+	}
+	if previous != nil {
+		cur, err := ReadText(c, p)
+		if err != nil {
+			return err
+		}
+		if cur.Digest != expect || cur.Version != previous.Version {
+			return ErrChanged
+		}
+		fi, err := f.Stat()
+		if err != nil {
+			return fileErr(err)
+		}
+		written := fileInfo(tmp, fi)
+		if written.UID != previous.UID || written.GID != previous.GID {
+			if err := f.Chown(int(previous.UID), int(previous.GID)); err != nil {
+				return fileErr(err)
+			}
+		}
+		mode, _ := strconv.ParseUint(previous.Mode, 8, 32)
+		if err := f.Chmod(os.FileMode(mode)); err != nil {
+			return fileErr(err)
+		}
+	}
+	if _, ok := c.HasExtension("fsync@openssh.com"); ok {
+		if err := f.Sync(); err != nil {
+			return fileErr(err)
+		}
+	}
+	if err := f.Close(); err != nil {
+		return fileErr(err)
+	}
+	if previous != nil {
+		err = c.PosixRename(tmp, p)
+	} else {
+		err = c.Rename(tmp, p)
+	}
+	if err != nil {
+		return fileErr(err)
+	}
+	published = true
+	return nil
+}
