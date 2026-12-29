@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 )
 
 var ErrIngress = errors.New("invalid web client network")
@@ -66,26 +67,87 @@ func (p Ingress) contains(addr netip.Addr) bool {
 
 // Filter TCP before the HTTP server allocates TLS state or exposes the
 // certificate. Closing the underlying listener unblocks Accept on shutdown.
-func (p Ingress) Filter(listener net.Listener) net.Listener {
-	if len(p.networks) == 0 {
-		return listener
+func (p Ingress) Filter(listener net.Listener) *IngressListener {
+	return &IngressListener{
+		Listener: listener, ingress: p, byPeer: make(map[netip.Addr]int),
+		stats: IngressStats{Limit: 512, PerPeer: 128},
 	}
-	return ingressListener{listener, p}
 }
 
-type ingressListener struct {
+// IngressStats counts TCP sockets, including handshakes and upgraded WSS.
+// Aggregate counters never expose other clients' IP addresses.
+type IngressStats struct {
+	Active  int    `json:"active"`
+	Limit   int    `json:"limit"`
+	PerPeer int    `json:"perPeer"`
+	Denied  uint64 `json:"denied"`
+	Busy    uint64 `json:"busy"`
+}
+
+type IngressListener struct {
 	net.Listener
 	ingress Ingress
+	mu      sync.Mutex
+	byPeer  map[netip.Addr]int
+	stats   IngressStats
 }
 
-func (l ingressListener) Accept() (net.Conn, error) {
+func (l *IngressListener) Stats() IngressStats {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.stats
+}
+
+func (l *IngressListener) admit(peer netip.Addr) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !peer.IsValid() || (len(l.ingress.networks) != 0 && !l.ingress.contains(peer)) {
+		l.stats.Denied++
+		return false
+	}
+	if l.stats.Active >= l.stats.Limit || l.byPeer[peer] >= l.stats.PerPeer {
+		l.stats.Busy++
+		return false
+	}
+	l.byPeer[peer]++
+	l.stats.Active++
+	return true
+}
+
+func (l *IngressListener) release(peer netip.Addr) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.stats.Active--
+	if l.byPeer[peer] == 1 {
+		delete(l.byPeer, peer)
+	} else {
+		l.byPeer[peer]--
+	}
+}
+
+type trackedConnection struct {
+	net.Conn
+	release func()
+}
+
+func (c *trackedConnection) Close() error {
+	err := c.Conn.Close()
+	c.release()
+	return err
+}
+
+func (l *IngressListener) Accept() (net.Conn, error) {
 	for {
 		conn, err := l.Listener.Accept()
 		if err != nil {
 			return nil, err
 		}
-		if tcp, ok := conn.RemoteAddr().(*net.TCPAddr); ok && l.ingress.contains(tcp.AddrPort().Addr()) {
-			return conn, nil
+		var peer netip.Addr
+		if tcp, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+			peer = tcp.AddrPort().Addr().Unmap().WithZone("")
+		}
+		if l.admit(peer) {
+			return &trackedConnection{conn, sync.OnceFunc(func() { l.release(peer) })}, nil
 		}
 		conn.Close()
 	}

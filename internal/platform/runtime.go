@@ -45,15 +45,15 @@ func Serve(parent context.Context, cfg ServeConfig) error {
 		return err
 	}
 	tlsManager := transport.NewManager(cert)
-	listener, err := net.Listen("tcp", addr)
+	raw, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
-	listener = cfg.Ingress.Filter(listener)
+	listener := cfg.Ingress.Filter(raw)
 	defer listener.Close()
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	handler, err := api.New(ctx, api.Config{DB: db, TLS: tlsManager, Web: cfg.Web, Version: cfg.Version, SSH: cfg.Policy, Ingress: cfg.Ingress})
+	handler, err := api.New(ctx, api.Config{DB: db, TLS: tlsManager, Web: cfg.Web, Version: cfg.Version, SSH: cfg.Policy, Ingress: cfg.Ingress, IngressStats: listener.Stats})
 	if err != nil {
 		return err
 	}

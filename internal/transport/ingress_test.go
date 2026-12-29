@@ -3,8 +3,10 @@ package transport
 import (
 	"errors"
 	"net"
+	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -77,5 +79,80 @@ func TestIngressFiltersBeforeTLS(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("trusted client could not connect")
+	}
+}
+
+func TestIngressBoundsAndConcurrentClose(t *testing.T) {
+	raw, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := Ingress{}.Filter(raw)
+	defer listener.Close()
+	listener.stats.Limit = 2
+	listener.stats.PerPeer = 1
+	accepted := make(chan net.Conn, 4)
+	go func() {
+		for {
+			c, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- c
+		}
+	}()
+	client := func(last byte, allowed bool) net.Conn {
+		t.Helper()
+		d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, last)}, Timeout: 2 * time.Second}
+		c, err := d.Dial("tcp4", listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		if !allowed {
+			c.SetReadDeadline(time.Now().Add(2 * time.Second))
+			if _, err := c.Read(make([]byte, 1)); err == nil {
+				t.Fatal("unexpected response")
+			} else if errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatal("over-limit connection left open")
+			}
+			return nil
+		}
+		select {
+		case incoming := <-accepted:
+			if incoming.RemoteAddr().String() != c.LocalAddr().String() {
+				t.Fatal("wrong connection admitted")
+			}
+			return incoming
+		case <-time.After(2 * time.Second):
+			t.Fatal("listener stalled")
+			return nil
+		}
+	}
+	one := client(1, true)
+	client(1, false)
+	two := client(2, true)
+	client(3, false)
+	if s := listener.Stats(); s.Active != 2 || s.Busy != 2 || s.Denied != 0 {
+		t.Fatal(s)
+	}
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() { one.Close() })
+	}
+	wg.Wait()
+	if s := listener.Stats(); s.Active != 1 {
+		t.Fatal("released socket more than once", s)
+	}
+	again := client(1, true)
+	again.Close()
+	two.Close()
+	if s := listener.Stats(); s.Active != 0 || s.Busy != 2 {
+		t.Fatal(s)
+	}
+	listener.mu.Lock()
+	defer listener.mu.Unlock()
+	if len(listener.byPeer) != 0 {
+		t.Fatal("inactive peer addresses retained")
 	}
 }

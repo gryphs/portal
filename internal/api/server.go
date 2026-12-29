@@ -25,12 +25,13 @@ import (
 const cookieName = "__Host-portal"
 
 type Config struct {
-	DB      *store.DB
-	TLS     *transport.Manager
-	SSH     remote.Policy
-	Ingress transport.Ingress
-	Web     http.Handler
-	Version string
+	DB           *store.DB
+	TLS          *transport.Manager
+	SSH          remote.Policy
+	Ingress      transport.Ingress
+	IngressStats func() transport.IngressStats
+	Web          http.Handler
+	Version      string
 }
 
 type Server struct {

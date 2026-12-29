@@ -136,6 +136,7 @@ function Sessions(){
 }
 type SystemInfo={
   historyWriteFailed:boolean;version:string;certificate:{fingerprint:string;expires:string;names:string[]};sshNetworks:string[]|null;webNetworks:string[];clientIP:string
+  ingress?:{active:number;limit:number;perPeer:number;denied:number;busy:number}
   inventory:boolean;eventLimit:number;idleSeconds:number;sessionSeconds:number;sampleSeconds:number;maxConnections:number
 }
 function System(){
@@ -153,7 +154,9 @@ function System(){
   const query=useQuery({queryKey:['system'],queryFn:({signal})=>api<SystemInfo>('system',{signal})})
   return <Result query={query}>{s=><>
     <section className="card">
-      <CardHeading title={<span className="inline"><ServerCog/> 平台运行参数</span>}/>
+      <CardHeading title={<span className="inline"><ServerCog/> 平台运行参数</span>}>
+        <IconButton icon={RefreshCw} label="刷新运行参数" busy={query.isFetching} onClick={()=>query.refetch()}/>
+      </CardHeading>
       {s.historyWriteFailed&&<Notice tone="warning">历史趋势写入失败，采集器将在下一周期重试。请检查平台磁盘空间和服务日志。</Notice>}
       <dl className="card-body data-lines">
         <div><dt>Portal 版本</dt><dd className="mono">{s.version}</dd></div>
@@ -166,6 +169,10 @@ function System(){
         <div><dt>空闲超时 / 最长会话</dt><dd>{duration(s.idleSeconds)} / {duration(s.sessionSeconds)}</dd></div>
         <div><dt>保留审计事件</dt><dd>{s.eventLimit.toLocaleString()} 条</dd></div>
         <div><dt>当前访问来源</dt><dd className="mono">{s.clientIP}</dd></div>
+        {s.ingress&&<>
+          <div><dt>Web 连接</dt><dd>{s.ingress.active} / {s.ingress.limit} · 单 IP 上限 {s.ingress.perPeer}</dd></div>
+          <div><dt>启动后拒绝连接</dt><dd>网段限制 {s.ingress.denied.toLocaleString()} · 并发已满 {s.ingress.busy.toLocaleString()}</dd></div>
+        </>}
         <div><dt>Web 入口网段</dt><dd>{s.webNetworks?.join('、')||'应用未限制来源，建议配合管理网或 VPN'}</dd></div>
         <div><dt>SSH 允许网段</dt><dd>{s.sshNetworks?.join('、')||'默认策略，未配置网段白名单'}</dd></div>
       </dl>
