@@ -222,3 +222,28 @@ func TestResumeGraceAndStaleExpiry(t *testing.T) {
 		}
 	})
 }
+
+func TestTerminalProtocolDoesNotRenewIdleLogin(t *testing.T) {
+	f, ws := protectedTest(t)
+	peek := func() time.Time {
+		var s identity.Session
+		if err := json.Unmarshal(f.call("GET", "session", nil, 200), &s); err != nil {
+			t.Fatal(err)
+		}
+		return s.LastActive
+	}
+	before := peek()
+	// Device status replies are generated without anyone using the keyboard.
+	const reply = "\x1b[7;12R"
+	if err := ws.Write(f.ctx, websocket.MessageBinary, []byte(reply)); err != nil {
+		t.Fatal(err)
+	}
+	f.receive(ws, reply)
+	if !peek().Equal(before) {
+		t.Fatal("automatic PTY traffic renewed platform access")
+	}
+	f.call("POST", "session/touch", nil, 200)
+	if !peek().After(before) {
+		t.Fatal("explicit activity failed to renew access")
+	}
+}

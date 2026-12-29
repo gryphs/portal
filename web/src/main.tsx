@@ -51,7 +51,7 @@ function Portal() {
     current.current = s
     setSession(s)
     setExpired(false)
-    setIdle(false)
+    setIdle(deadline.current-Date.now()<90_000&&Date.parse(s.expires)<Date.parse(s.hardLimit))
     setLoaded(true)
     setError(null)
   }, [])
@@ -150,8 +150,12 @@ function Portal() {
     let active = false
     let lastPing = Date.now()
     let lastCheck=0
-    const mark = () => { active = true }
-    const events = ['keydown','pointerdown','wheel','touchstart']
+    const mark = (e:Event) => {
+      // Only a browser-originated interaction counts. An SSH program can
+      // trigger ANSI replies from xterm, but those aren't user activity.
+      if(e.isTrusted&&!document.hidden)active=true
+    }
+    const events = ['keydown','pointerdown','wheel','touchstart','input','paste']
     events.forEach(event => document.addEventListener(event,mark,{passive:true,capture:true}))
     async function check() {
       const me = current.current
@@ -159,7 +163,7 @@ function Portal() {
       const now = Date.now()
       const left = deadline.current - now
       if (left <= 0) { clear(true); return }
-      if (active && !document.hidden && now-lastPing > 40_000) {
+      if (active && !document.hidden && (now-lastPing > 40_000||left<90_000&&now-lastPing>5000)&&Date.parse(me.expires)<Date.parse(me.hardLimit)) {
         active = false
         lastPing = now
         try { await touch() } catch { /* The expiry event handles rejected sessions. */ }
