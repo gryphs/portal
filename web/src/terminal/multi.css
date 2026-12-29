@@ -1,0 +1,27 @@
+.multi-heading { margin-top: 16px; font-size: 13px }
+.multi-heading b,.multi-id b { color: var(--fg); font-weight: 550 }
+.multi-fill .text-area { background: var(--sidebar); font: 13px/1.65 var(--mono); min-height: 87px; resize: vertical }
+.multi-fill .text-area[aria-invalid=true] { border-color: var(--red) }
+.multi-fill .check-row { line-height: 1.65; margin-top: 16px }
+.multi-fill .field-name:empty { display: none }
+.multi-heading .select-wrap { min-height: 31px; font-size: 12px }
+.multi-targets { display: grid; grid-template-columns: minmax(0,1fr); gap: 7px; max-height: min(320px,36dvh); overflow: auto; overscroll-behavior: contain; margin: 12px 0 16px }
+.multi-targets > div,.multi-targets > label { padding: 11px 14px; border: 1px solid var(--line); border-radius: 9px; font-size: 13px }
+.multi-targets > label { display: flex; align-items: center; gap: 12px; cursor: pointer }
+.multi-targets > label:hover { background: var(--hover) }
+.multi-targets > label.selected { background: var(--accent-bg); border-color: color-mix(in srgb,var(--blue) 60%,transparent) }
+.multi-targets > label.disabled { opacity: .63; cursor: not-allowed }
+.multi-id { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; flex: 1; min-width: 0; overflow-wrap: anywhere }
+.multi-id span { color: var(--muted); font: 12px var(--mono) }
+.multi-command,.multi-preview { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.8 var(--mono); unicode-bidi: isolate }
+.multi-command { display: flex; gap: 9px; align-items: flex-start; color: var(--blue); background: var(--accent-bg); max-height: 132px; overflow-y: auto; padding: 12px 15px; border-radius: 8px }
+.multi-command > code { min-width: 0 }
+.multi-command .lucide { margin-top: 2px }
+.multi-preview { display: block; color: var(--body); margin-top: 7px; user-select: text }
+@media (max-width: 500px) {
+  .multi-targets > label { padding: 10px; gap: 9px }
+  .multi-targets kbd { display: none }
+  .multi-heading { flex-wrap: wrap }
+  .multi-fill .modal-actions { gap: 5px }
+  .multi-fill .modal-actions .btn { padding-inline: 8px }
+}

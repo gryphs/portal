@@ -23,6 +23,7 @@ export class TerminalLink {
   private received=0
   private parsed=0
   private confirmed=0
+  private inputs=0
   private ackTimer=0
   private handshakeTimer=0
   private retryTimer=0
@@ -52,6 +53,15 @@ export class TerminalLink {
     if(this.socket?.readyState===WebSocket.OPEN)this.socket.send(JSON.stringify(payload))
   }
 
+  // A multi-pane confirmation belongs to one exact transport and the
+  // reviewed byte positions. No capability or output is written to storage.
+  review(){
+    const socket=this.socket
+    const input=this.inputs
+    const output=this.received
+    return ()=>!this.finished&&this.ready&&!this.locked&&this.socket===socket&&socket?.readyState===WebSocket.OPEN&&
+      socket.bufferedAmount===0&&this.inputs===input&&this.received===output&&this.parsed===output
+  }
   send(bytes:Uint8Array<ArrayBuffer>){
     const ws=this.socket
     // Input is ignored while detached. Never replay a keystroke or an
@@ -61,6 +71,7 @@ export class TerminalLink {
       toast.error('输入过大或连接拥堵，请拆分输入，或通过文件管理上传')
       return
     }
+    this.inputs++
     for(let i=0;i<bytes.length;i+=16384)ws.send(bytes.subarray(i,i+16384))
   }
 

@@ -4,6 +4,7 @@ import { SearchAddon } from '@xterm/addon-search'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import type { WebglAddon } from '@xterm/addon-webgl'
 import { toast } from 'sonner'
+import { validCommand } from './commandText'
 import { TerminalLink } from './connection'
 import { download, remember, setting } from '../format'
 import type { NodeInfo } from '../model'
@@ -150,7 +151,7 @@ export class TerminalEngine {
         return false
       }
       if ((event.metaKey || (event.ctrlKey&&event.shiftKey))&&event.key.toLowerCase()==='k') return false
-      if(event.altKey&&event.shiftKey&&!event.ctrlKey&&['arrowleft','arrowright','f','e','g','p'].includes(event.key.toLowerCase()))return false
+      if(event.altKey&&event.shiftKey&&!event.ctrlKey&&['arrowleft','arrowright','f','e','g','p','m'].includes(event.key.toLowerCase()))return false
       if (event.altKey && !event.ctrlKey && !event.shiftKey && /^[1-9t]$/i.test(event.key)) return false
       return true
     })
@@ -226,6 +227,27 @@ export class TerminalEngine {
   setLocked(value:boolean){
     this.locked=value
     this.link?.setLocked(value)
+  }
+  // A preview is local and inert. It becomes invalid on transport change,
+  // input, new output, resize, input lock, or switching to a TUI buffer.
+  review(){
+    const link=this.link
+    if(!link||this.disposed)return
+    const t=this.terminal
+    const {cols,rows}=t
+    const same=link.review()
+    const valid=()=>!this.disposed&&this.link===link&&!this.locked&&same()&&
+      !t.options.disableStdin&&t.cols===cols&&t.rows===rows&&t.buffer.active.type==='normal'&&t.modes.mouseTrackingMode==='none'
+    if(!valid())return
+    const b=t.buffer.active
+    const row=b.getLine(b.baseY+b.cursorY)
+    if(!row)return
+    const line=row.translateToString(true).replace(/[\p{Cc}\p{Cf}]/gu,'�')
+    return {line,valid,fill:(text:string)=>{
+      if(!valid()||!validCommand(text))return false
+      t.paste(text)
+      return true
+    }}
   }
   async copy() {
     if (!this.terminal.hasSelection()) {toast.info('请先选中要复制的终端文本');return}

@@ -2,7 +2,7 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useM
 import { Workspace as Dock, Separator, useWorkspaceRef, TabsetMaximizeButton, type TabNode, type WorkspaceNode } from 'react-resizable-panels'
 import {
   BellRing, Check, ChevronDown, Columns2, CornerDownLeft, FolderOpen, Keyboard, KeyboardOff, LayoutPanelLeft, ListTree, Maximize, Minimize,
-  PanelLeft, Plus, Rows2, Search, Server, Settings2, SquareTerminal, X,
+  PanelLeft, Plus, Rows2, Search, SendToBack, Server, Settings2, SquareTerminal, X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { canManage } from '../model'
@@ -11,6 +11,7 @@ import { Button, Field, Loading, IconButton, Item, Menu, MenuDivider, Modal, Sea
 import { address, connection, cx, remember, setting } from '../format'
 import { preferences, savePreferences, type TerminalPrefs, type Phase, type Target } from './engine'
 import { TerminalPane } from './TerminalPane'
+import { MultiFill, type Review } from './MultiFill'
 import { QuickTerm, type QuickMode } from './QuickTerm'
 import type { Terminal } from '@xterm/xterm'
 import { Layouts } from './Layouts'
@@ -30,7 +31,7 @@ interface Props {
 }
 type Tab = TabNode<Target>
 interface Flags {locked?:boolean;activity?:'output'|'bell'|''}
-interface PaneControls {terminal:Terminal;fill:(text:string)=>boolean;focus:()=>void}
+interface PaneControls {terminal:Terminal;review:()=>Review|undefined;fill:(text:string)=>boolean;focus:()=>void}
 interface TerminalContext {
   toggleFiles:()=>void
   register:(id:string,controls:PaneControls)=>()=>void
@@ -90,6 +91,7 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
     const term=controls.current.get(id)
     return term?[{id,terminal:term.terminal}]:[]
   }),[])
+  const [multi,setMulti]=useState(false)
   const [config,setConfig]=useState(false)
   const [keys,setKeys]=useState(false)
   const [layouts,setLayouts]=useState(false)
@@ -196,6 +198,7 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
         if(e.key.toLowerCase()==='p'||e.key.toLowerCase()==='g'){
           e.preventDefault();setQuick(e.key.toLowerCase()==='g'?'output':'tabs');return
         }
+        if(e.key.toLowerCase()==='m'&&tabs.length>=2){e.preventDefault();setMulti(true);return}
         if(e.key.toLowerCase()==='e'&&freshNode){e.preventDefault();toggleFiles();return}
         if(e.key.toLowerCase()==='f'){e.preventDefault();setFull(!full);return}
         if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
@@ -236,6 +239,7 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
           <Button icon={Plus} size="sm" variant="primary" onClick={add}>新建连接</Button>
           {tabs.length>0 && <Menu align="start" trigger={<Button size="sm" variant="ghost" icon={SquareTerminal} className="session-chooser" aria-label="切换终端">{openCount}/{tabs.length}<ChevronDown/></Button>}>
             <Item icon={Search} onClick={()=>setQuick('tabs')}>快速切换与查找<kbd>Alt ⇧ P</kbd></Item>
+            {tabs.length>1&&<Item icon={SendToBack} onClick={()=>setMulti(true)}>多终端填入<kbd>Alt ⇧ M</kbd></Item>}
             <MenuDivider/>
             {tabs.map((tab,i)=><Item key={tab.id} icon={current?.id===tab.id?Check:SquareTerminal} onClick={()=>activate(tab.id)}>
               <span className="truncate">{tab.title}</span>{i<9&&<kbd>Alt {i+1}</kbd>}
@@ -246,6 +250,7 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
         </div>
         <div className="inline workbar-right">
           {!!tabs.length && <>
+            {tabs.length>1&&<IconButton icon={SendToBack} label="多终端填入" className="hide-mobile" onClick={()=>setMulti(true)}/>}
             <IconButton icon={Search} label="查找全部终端输出" className="hide-mobile" onClick={()=>setQuick('output')}/>
             <IconButton icon={Columns2} label="向右分屏" onClick={()=>split('right')} className="split-wide"/>
             <IconButton icon={Rows2} label="向下分屏" onClick={()=>split('bottom')}/>
@@ -306,6 +311,8 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
             }}/>
         </Suspense>}
       </div>
+      {multi&&active&&<MultiFill tabs={tabs} phases={phases} flags={flags} review={id=>controls.current.get(id)?.review()}
+        close={()=>{setMulti(false);requestAnimationFrame(()=>controls.current.get(focused)?.focus())}}/>}
       {quick&&<QuickTerm initial={quick} tabs={tabs} phases={phases} flags={flags} current={focused} sources={sources} close={()=>finishQuick()} choose={finishQuick}/>}
       {connections&&<Modal wide title="终端管理" description="仅展示连接信息，管理员可以单独断开指定的终端。" onClose={()=>setConnections(false)}>
         <LiveTerminals switchTo={id=>{
@@ -414,7 +421,7 @@ function TerminalSettings({onClose,onKeys}:{onClose:()=>void;onKeys:()=>void}) {
 function ShortcutDialog({onClose}:{onClose:()=>void}) {
   return <Modal title="终端快捷键" onClose={onClose}>
     <div className="shortcut-list">
-      {[['新建连接','Alt T'],['快速切换与查找','Alt Shift P'],['查找全部输出','Alt Shift G'],['切换标签','Alt 1–9'],['上一个 / 下一个','Alt Shift ← / →'],['锁定或解锁当前输入','Alt Shift L'],['专注模式','Alt Shift F'],['SFTP 侧栏','Alt Shift E'],['复制选区','Ctrl Shift C'],['粘贴','Ctrl Shift V'],['搜索缓冲区','Ctrl Shift F'],['常用命令','Alt Shift S'],['当前节点新标签','Alt Shift T'],['当前节点右分屏','Alt Shift D'],['关闭终端','Alt Shift W'],['放大 / 缩小 / 重置','Ctrl + / - / 0'],['快速访问','Ctrl Shift K']].map(([label,keys])=><div key={label}>
+      {[['新建连接','Alt T'],['快速切换与查找','Alt Shift P'],['查找全部输出','Alt Shift G'],['多终端填入','Alt Shift M'],['切换标签','Alt 1–9'],['上一个 / 下一个','Alt Shift ← / →'],['锁定或解锁当前输入','Alt Shift L'],['专注模式','Alt Shift F'],['SFTP 侧栏','Alt Shift E'],['复制选区','Ctrl Shift C'],['粘贴','Ctrl Shift V'],['搜索缓冲区','Ctrl Shift F'],['常用命令','Alt Shift S'],['当前节点新标签','Alt Shift T'],['当前节点右分屏','Alt Shift D'],['关闭终端','Alt Shift W'],['放大 / 缩小 / 重置','Ctrl + / - / 0'],['快速访问','Ctrl Shift K']].map(([label,keys])=><div key={label}>
         <span>{label}</span><div>{keys.split(' ').map((k,i)=>k==='/'?<span key={i}>/</span>:<kbd key={i}>{k}</kbd>)}</div>
       </div>)}
     </div>
