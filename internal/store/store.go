@@ -50,6 +50,10 @@ type Tx struct {
 // Init builds the initial state off to the side. A failed initialization
 // cannot publish an ownerless database or clobber an existing instance.
 func Init(path string, key []byte, seed func(*Tx) error) error {
+	return initialize(path, key, nil, seed)
+}
+
+func initialize(path string, key []byte, previous *vault.Vault, seed func(*Tx) error) error {
 	dir := filepath.Dir(path)
 	if err := vault.PrivateDir(dir); err != nil {
 		return err
@@ -58,9 +62,7 @@ func Init(path string, key []byte, seed func(*Tx) error) error {
 	if err != nil {
 		return err
 	}
-	dataKey := vault.RandomKey()
-	defer clear(dataKey)
-	keys, err := vault.Derive(dataKey, "data")
+	keys, envelope, err := master.NewData(header, previous)
 	if err != nil {
 		return err
 	}
@@ -82,7 +84,7 @@ func Init(path string, key []byte, seed func(*Tx) error) error {
 				return err
 			}
 		}
-		if err := raw.Bucket([]byte(meta)).Put(header, master.Seal(dataKey, header)); err != nil {
+		if err := raw.Bucket([]byte(meta)).Put(header, envelope); err != nil {
 			return err
 		}
 		tx := &Tx{raw, keys}
@@ -156,12 +158,8 @@ func open(path string, key []byte, readOnly bool) (*DB, error) {
 				return ErrSchema
 			}
 		}
-		dataKey, err := master.Open(tx.Bucket([]byte(meta)).Get(header), header)
-		if err != nil {
-			return err
-		}
-		defer clear(dataKey)
-		out.keys, err = vault.Derive(dataKey, "data")
+		var err error
+		out.keys, err = master.OpenData(tx.Bucket([]byte(meta)).Get(header), header)
 		return err
 	})
 	if err != nil {

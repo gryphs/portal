@@ -79,3 +79,44 @@ func (v *Vault) MAC(data []byte) string {
 	m.Write(data)
 	return hex.EncodeToString(m.Sum(nil))
 }
+
+// NewData generates an independent data-encryption key. On a routine offline
+// rotation only the domain-separated audit MAC key is retained so historic
+// event signatures and previously exported chain heads remain stable. The
+// previous data and master keys are not stored in the new envelope.
+func (master *Vault) NewData(binding []byte, previous *Vault) (*Vault, []byte, error) {
+	seed := RandomKey()
+	defer clear(seed)
+	v, err := Derive(seed, "data")
+	if err != nil {
+		return nil, nil, err
+	}
+	if previous == nil {
+		return v, master.Seal(seed, binding), nil
+	}
+	copy(v.mac, previous.mac)
+	var payload [KeySize * 2]byte
+	defer clear(payload[:])
+	copy(payload[:], seed)
+	copy(payload[KeySize:], v.mac)
+	return v, master.Seal(payload[:], binding), nil
+}
+
+func (master *Vault) OpenData(envelope, binding []byte) (*Vault, error) {
+	plain, err := master.Open(envelope, binding)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(plain)
+	if len(plain) != KeySize && len(plain) != 2*KeySize {
+		return nil, ErrKey
+	}
+	v, err := Derive(plain[:KeySize], "data")
+	if err != nil {
+		return nil, err
+	}
+	if len(plain) == 2*KeySize {
+		copy(v.mac, plain[KeySize:])
+	}
+	return v, nil
+}
