@@ -60,7 +60,7 @@ export function Console({ session: me, light, toggle, logout, signedOut }: Conso
   const [mobile,setMobile] = useState(false)
   const [picker,setPicker] = useState<Switcher | null>(null)
   const [form,setForm] = useState<{node?: Host; rotate?: boolean} | null>(null)
-  const [termRequest,setTermRequest] = useState<TermRequest | null>(null)
+  const [termRequests,setTermRequests] = useState<TermRequest[]>([])
   const [termCount,setTermCount] = useState(0)
   const [termStarted,setTermStarted] = useState(screen.page === 'terminal')
   const [full,setFull] = useState(false)
@@ -74,7 +74,7 @@ export function Console({ session: me, light, toggle, logout, signedOut }: Conso
   const hosts = useMemo(() => fleet.data || [], [fleet.data])
   const selected = hosts.find(h => h.id === (screen.id || selectedID)) || (screen.id ? undefined : hosts[0])
   const page = screen.page
-  const isTerm = page==='terminal'
+  const isTerm = page==='terminal' && visible(page,me)
   const isHostTool = hostPages.includes(page)
   const refresh = useCallback(() => {
     void queries.invalidateQueries({queryKey:['hosts']})
@@ -102,9 +102,17 @@ export function Console({ session: me, light, toggle, logout, signedOut }: Conso
       toast.error(node.disabled ? '该节点已暂停连接' : '没有该节点的终端权限')
       return
     }
-    setTermRequest({node,side,id:crypto.randomUUID()})
+    const id=crypto.randomUUID()
+    setTermRequests(q=>[...q,{node,side,id}])
     go('terminal',node)
   }, [go,me.profile])
+  const openMany = useCallback((nodes:Host[])=>{
+    const allowed = nodes.filter(h=>canManage(me.profile,h.id)&&!h.disabled).slice(0,4)
+    if (!allowed.length) return
+    const requests=allowed.map(node=>({node,id:crypto.randomUUID()}))
+    setTermRequests(q=>[...q,...requests])
+    go('terminal',allowed[0])
+  },[go,me.profile])
   const attemptLogout = useCallback(async () => {
     if (termCount && !await confirm({title:'退出登录？',description:`工作台中的 ${termCount} 个终端标签将关闭，未保存的工作可能丢失。`,confirm:'退出登录',danger:true})) return
     await logout()
@@ -159,7 +167,7 @@ export function Console({ session: me, light, toggle, logout, signedOut }: Conso
   }, [termCount])
   return <Workspace.Provider value={{
     me, hosts, selected, location:screen, refreshing:fleet.isFetching, loading:fleet.isPending,
-    hostsError:fleet.error, go, choose, connect, edit:(node,rotate)=>setForm({node,rotate}), removeHost, refresh,
+    hostsError:fleet.error, go, choose, connect, openMany, edit:(node,rotate)=>setForm({node,rotate}), removeHost, refresh,
     pick:(choose,activeOnly)=>setPicker({choose,activeOnly}), logout:attemptLogout, signedOut,
   }}>
     <div className={cx('console',collapsed && 'compact',mobile && 'nav-open',full && isTerm && 'focus-terminal')}>
@@ -231,7 +239,7 @@ export function Console({ session: me, light, toggle, logout, signedOut }: Conso
         </div>
         {termStarted && visible('terminal',me) && <div className="term-area" hidden={!isTerm}>
           <Suspense fallback={<Loading label="正在加载终端"/>}>
-            <TerminalWorkspace request={termRequest} active={isTerm} full={full} setFull={setFull} onCount={setTermCount} onRequestDone={()=>setTermRequest(null)}/>
+            <TerminalWorkspace request={termRequests[0]||null} active={isTerm} full={full} setFull={setFull} onCount={setTermCount} onRequestDone={()=>setTermRequests(q=>q.slice(1))}/>
           </Suspense>
         </div>}
       </section>

@@ -15,6 +15,7 @@ export interface WorkspaceState {
   go: (page: Page, host?: Host, target?: string) => void
   choose: (host: Host) => void
   connect: (node: Host, side?: TermRequest['side']) => void
+  openMany: (nodes: Host[]) => void
   edit: (node?: Host, rotate?: boolean) => void
   removeHost: (node: Host) => void
   pick: (callback?: (node:Host)=>void, activeOnly?: boolean) => void
