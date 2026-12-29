@@ -38,12 +38,16 @@ func CheckFile(f *os.File) error {
 }
 
 func ReadPrivate(path string, limit int64) ([]byte, error) {
+	return readPrivate(path, limit, false)
+}
+
+func readPrivate(path string, limit int64, serviceKey bool) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	if err := CheckFile(f); err != nil {
+	if err := CheckFile(f); err != nil && !(serviceKey && isServiceCredential(f)) {
 		return nil, err
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
@@ -57,7 +61,7 @@ func ReadPrivate(path string, limit int64) ([]byte, error) {
 }
 
 func ReadKey(path string) ([]byte, error) {
-	k, err := ReadPrivate(path, KeySize)
+	k, err := readPrivate(path, KeySize, true)
 	if err != nil {
 		return nil, err
 	}

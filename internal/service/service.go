@@ -311,7 +311,11 @@ func (m Manager) Install(ctx context.Context, executable, version string, cfg Co
 	if _, err := m.control(ctx, "daemon-reload"); err != nil {
 		return err
 	}
-	if _, err := m.control(ctx, "enable", "--now", Name); err != nil {
+	_, err = m.control(ctx, "enable", "--now", Name)
+	if err == nil {
+		err = m.requireActive(ctx)
+	}
+	if err != nil {
 		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		m.control(cleanup, "disable", "--now", Name)
@@ -346,6 +350,19 @@ func (m Manager) Uninstall(ctx context.Context) error {
 	return err
 }
 
+// A failed Type=notify unit may be waiting in auto-restart even after
+// enable --now exits successfully. Only report an active service as ready.
+func (m Manager) requireActive(ctx context.Context) error {
+	state, err := m.control(ctx, "is-active", Name)
+	if err != nil {
+		return err
+	}
+	if state != "active" {
+		return fmt.Errorf("portal.service is %s, expected active", state)
+	}
+	return nil
+}
+
 func (m Manager) Manage(ctx context.Context, action string) (string, error) {
 	switch action {
 	case "start", "stop", "restart", "status":
@@ -357,5 +374,9 @@ func (m Manager) Manage(ctx context.Context, action string) (string, error) {
 			return "", err
 		}
 	}
-	return m.control(ctx, action, Name, "--no-pager")
+	out, err := m.control(ctx, action, Name, "--no-pager")
+	if err == nil && (action == "start" || action == "restart") {
+		err = m.requireActive(ctx)
+	}
+	return out, err
 }

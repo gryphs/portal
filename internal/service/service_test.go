@@ -31,6 +31,8 @@ func testManager(t *testing.T, failEnable bool) (Manager, string, *[]string) {
 				return "not-found", nil
 			}
 			return m.path(Unit), nil
+		case "is-active":
+			return "active", nil
 		case "enable":
 			if failEnable {
 				return "", errors.New("mock service failed to start")
@@ -118,6 +120,35 @@ func TestInstallFailure(t *testing.T) {
 	}
 	if err := m.Install(ctx, bin, "1.0", Config{}); !errors.Is(err, ErrForeign) {
 		t.Fatal(err)
+	}
+}
+
+func TestInstallRequiresReadiness(t *testing.T) {
+	m, bin, calls := testManager(t, false)
+	ctx := t.Context()
+	control := m.control
+	m.control = func(ctx context.Context, args ...string) (string, error) {
+		if args[0] == "is-active" {
+			return "activating", nil
+		}
+		return control(ctx, args...)
+	}
+	if _, err := m.Paths().Init("admin", "test password for installer", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Install(ctx, bin, "1.0", Config{}); err == nil {
+		t.Fatal("reported success before readiness")
+	}
+	if !slices.Contains(*calls, "disable --now portal.service") {
+		t.Fatal(*calls)
+	}
+	for _, p := range []string{Binary, Unit, Manifest} {
+		if err := requireAbsent(m.path(p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(m.Paths().Database()); err != nil {
+		t.Fatal("lost state", err)
 	}
 }
 
