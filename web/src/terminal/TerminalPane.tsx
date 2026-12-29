@@ -15,7 +15,7 @@ import { Commands } from './Commands'
 import { unsafePaste, validCommand } from './commandText'
 
 export function TerminalPane({tab}:{tab:TabNode<Target>}) {
-  const {active,full,focused,prefs,change,select,status,mark,close,rename}=useTerm()
+  const {active,full,focused,prefs,change,select,status,mark,close,rename,toggleFiles,register}=useTerm()
   const {hosts,connect,go}=useWorkspace()
   const confirm=useConfirm()
   const node=hosts.find(h=>h.id===tab.data.id)
@@ -141,7 +141,13 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
       scroll:bottom=>setHasScrolled(!bottom),
     })
     engine.current=term
-    return ()=>{clearTimeout(bellTimer);term.dispose();engine.current=null}
+    const release=register(tab.id,{focus,fill:text=>{
+      if(!el.current?.offsetWidth||!el.current.closest('.term-pane.front')||term.terminal.options.disableStdin||unsafePaste(text)||/[\n\r\t]/.test(text))return false
+      term.terminal.paste(text)
+      focus()
+      return true
+    }})
+    return ()=>{release();clearTimeout(bellTimer);term.dispose();engine.current=null}
     // An existing PTY always retains its verified connection target.
   },[tab.id])
 
@@ -255,6 +261,7 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
         <Item icon={Pencil} onClick={()=>rename(tab)}>重命名标签</Item>
         <Item icon={PlusSquare} disabled={stale} onClick={()=>handleAction('duplicate')}>新建同节点会话</Item>
         <Item icon={Columns2} disabled={stale} onClick={()=>handleAction('split')}>向右分屏</Item>
+        {!stale&&<Item icon={FolderOpen} onClick={toggleFiles}>切换 SFTP 侧栏</Item>}
         {node && <Item icon={FolderOpen} onClick={()=>go('files',node)}>文件管理</Item>}
         <MenuDivider/>
         {open&&<Item icon={Power} danger onClick={stop}>断开连接</Item>}
