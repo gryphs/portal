@@ -73,6 +73,8 @@ func describe(err error) problem {
 		return problem{429, "rate_limited", "尝试过于频繁，请稍后再试"}
 	case is(identity.ErrPassword):
 		return problem{400, "password", "请设置至少 15 个字符的新密码，避免重复字符或沿用旧密码"}
+	case is(identity.ErrExpiry):
+		return problem{400, "expiry", "请选择将来的期限，取消原有期限须明确确认，管理员仅支持长期访问"}
 	case is(identity.ErrProfile):
 		return problem{400, "profile", "请检查账号格式、角色和节点授权范围"}
 	case is(identity.ErrEnrollment):

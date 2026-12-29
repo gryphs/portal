@@ -68,7 +68,7 @@ func (s *Service) Policy(who Session) (Policy, error) {
 	}
 	var policy Policy
 	err := s.db.View(func(tx *store.Tx) error {
-		a, err := latest(tx, who.Profile.ID, who.Profile.Revision)
+		a, err := s.latest(tx, who.Profile.ID, who.Profile.Revision)
 		if err != nil {
 			return err
 		}
@@ -89,7 +89,7 @@ type FactorStatus struct {
 func (s *Service) Factors(who Session) (FactorStatus, error) {
 	var status FactorStatus
 	err := s.db.View(func(tx *store.Tx) error {
-		a, err := latest(tx, who.Profile.ID, who.Profile.Revision)
+		a, err := s.latest(tx, who.Profile.ID, who.Profile.Revision)
 		if err != nil {
 			return err
 		}
@@ -136,7 +136,7 @@ func (s *Service) withAuthenticator(who Session, ip, password, code string, upda
 		return ErrExpired
 	}
 	err = s.db.Update(func(tx *store.Tx) error {
-		cur, err := latest(tx, a.ID, a.Revision)
+		cur, err := s.latest(tx, a.ID, a.Revision)
 		if err != nil {
 			return err
 		}

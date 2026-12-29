@@ -26,9 +26,10 @@ func (s *Server) sessionInfo(a identity.Session) any {
 		identity.Session
 		ServerTime   time.Time `json:"serverTime"`
 		Expires      time.Time `json:"expires"`
+		HardLimit    time.Time `json:"hardLimit"`
 		ProofExpires time.Time `json:"proofExpires"`
 		Version      string    `json:"version"`
-	}{a, time.Now().UTC(), a.Deadline(), a.VerifiedAt.Add(identity.ProofTimeout), s.cfg.Version}
+	}{a, time.Now().UTC(), a.Deadline(), a.HardLimit(), a.VerifiedAt.Add(identity.ProofTimeout), s.cfg.Version}
 }
 
 type proofInput struct {
@@ -188,12 +189,12 @@ func (s *Server) accounts() {
 	s.route("PUT /api/members/{id}", admin, true, short, func(q *request) (any, error) {
 		in, err := decode[struct {
 			Revision uint64 `json:"revision"`
-			identity.Access
+			identity.AccessChange
 		}](q)
 		if err != nil {
 			return nil, err
 		}
-		return nil, s.auth.Edit(q.session, q.ip, q.r.PathValue("id"), in.Revision, &in.Access)
+		return nil, s.auth.Edit(q.session, q.ip, q.r.PathValue("id"), in.Revision, &in.AccessChange)
 	})
 	s.route("DELETE /api/members/{id}", admin, true, short, func(q *request) (any, error) {
 		in, err := decode[revisionInput](q)

@@ -63,8 +63,8 @@ func (d *SnippetDraft) check() error {
 	return nil
 }
 
-func userSnippets(tx *store.Tx, who Session) (string, []Snippet, error) {
-	a, err := terminalAccount(tx, who)
+func (s *Service) userSnippets(tx *store.Tx, who Session) (string, []Snippet, error) {
+	a, err := s.terminalAccount(tx, who)
 	if err != nil {
 		return "", nil, err
 	}
@@ -80,7 +80,7 @@ func (s *Service) Snippets(who Session) ([]Snippet, error) {
 	var list []Snippet
 	err := s.db.View(func(tx *store.Tx) error {
 		var err error
-		_, list, err = userSnippets(tx, who)
+		_, list, err = s.userSnippets(tx, who)
 		return err
 	})
 	return list, err
@@ -92,7 +92,7 @@ func (s *Service) SaveSnippet(who Session, ip, id string, d SnippetDraft) (Snipp
 		return saved, err
 	}
 	err := s.db.Update(func(tx *store.Tx) error {
-		key, list, err := userSnippets(tx, who)
+		key, list, err := s.userSnippets(tx, who)
 		if err != nil {
 			return err
 		}
@@ -134,7 +134,7 @@ func (s *Service) SaveSnippet(who Session, ip, id string, d SnippetDraft) (Snipp
 
 func (s *Service) DeleteSnippet(who Session, ip, id string, revision uint64) error {
 	return s.db.Update(func(tx *store.Tx) error {
-		key, list, err := userSnippets(tx, who)
+		key, list, err := s.userSnippets(tx, who)
 		if err != nil {
 			return err
 		}

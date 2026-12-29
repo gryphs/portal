@@ -105,11 +105,11 @@ func (l Layout) validate(tx *store.Tx, access Access) error {
 	return nil
 }
 
-func terminalAccount(tx *store.Tx, who Session) (account, error) {
+func (s *Service) terminalAccount(tx *store.Tx, who Session) (account, error) {
 	if who.Context.Err() != nil {
 		return account{}, ErrExpired
 	}
-	a, err := latest(tx, who.Profile.ID, who.Profile.Revision)
+	a, err := s.latest(tx, who.Profile.ID, who.Profile.Revision)
 	if err != nil {
 		return account{}, err
 	}
@@ -119,8 +119,8 @@ func terminalAccount(tx *store.Tx, who Session) (account, error) {
 	return a, nil
 }
 
-func userLayouts(tx *store.Tx, who Session) (string, Access, []Workspace, error) {
-	a, err := terminalAccount(tx, who)
+func (s *Service) userLayouts(tx *store.Tx, who Session) (string, Access, []Workspace, error) {
+	a, err := s.terminalAccount(tx, who)
 	if err != nil {
 		return "", Access{}, nil, err
 	}
@@ -135,7 +135,7 @@ func userLayouts(tx *store.Tx, who Session) (string, Access, []Workspace, error)
 func (s *Service) Workspaces(who Session) ([]Workspace, error) {
 	var out []Workspace
 	err := s.db.View(func(tx *store.Tx) error {
-		_, access, items, err := userLayouts(tx, who)
+		_, access, items, err := s.userLayouts(tx, who)
 		if err != nil {
 			return err
 		}
@@ -159,7 +159,7 @@ func (s *Service) SaveWorkspace(who Session, ip string, input Layout) (Workspace
 	input.Name = strings.TrimSpace(input.Name)
 	entry := Workspace{ID: rand.Text(), Created: s.now().UTC(), Layout: input}
 	err := s.db.Update(func(tx *store.Tx) error {
-		key, access, items, err := userLayouts(tx, who)
+		key, access, items, err := s.userLayouts(tx, who)
 		if err != nil {
 			return err
 		}
@@ -184,7 +184,7 @@ func (s *Service) SaveWorkspace(who Session, ip string, input Layout) (Workspace
 
 func (s *Service) DeleteWorkspace(who Session, ip, id string) error {
 	return s.db.Update(func(tx *store.Tx) error {
-		key, _, items, err := userLayouts(tx, who)
+		key, _, items, err := s.userLayouts(tx, who)
 		if err != nil {
 			return err
 		}

@@ -20,7 +20,13 @@ export class APIError extends Error {
 let csrf = ''
 let sessionID = ''
 let promptForProof: (() => Promise<boolean>) | null = null
-export function configureSession(session: Session | null) { csrf = session?.csrf || ''; sessionID = session?.id || '' }
+let clockOffset = 0
+export function configureSession(session: Session | null) {
+  csrf = session?.csrf || ''
+  sessionID = session?.id || ''
+  clockOffset = session ? Date.parse(session.serverTime) - Date.now() : 0
+}
+export function serverNow(){ return Date.now() + clockOffset }
 export function registerProofPrompt(fn: (() => Promise<boolean>) | null) { promptForProof = fn }
 export function message(error: unknown) {
   return error instanceof Error ? error.message : '操作未完成，请稍后再试'

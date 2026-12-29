@@ -4,10 +4,10 @@ import { createRoot } from 'react-dom/client'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { Toaster, toast } from 'sonner'
-import { APIError, api, configureSession, post, queries, registerProofPrompt } from './api'
+import { APIError, api, configureSession, post, queries, registerProofPrompt, serverNow } from './api'
 import { AuthFrame, Login, PasswordForm, VerifyIdentity } from './auth'
 import { Actions, Button, ConfirmProvider, ErrorState, Loading, Modal } from './ui'
-import { remember, setting, title } from './format'
+import { dateTime, remember, setting, title } from './format'
 import type { Session } from './model'
 import { Enrollment } from './admin/Enrollment'
 import { Recovery } from './admin/Recovery'
@@ -123,6 +123,22 @@ function Portal() {
     if(failed)toast.error('网络异常，无法确认服务端已注销。请在恢复连接后重新退出。')
   }, [clear])
 
+  const hardLimit=session?.hardLimit
+  const accessEnds=session?.profile.expiresAt
+  useEffect(()=>{
+    if(!hardLimit)return
+    const limit=Date.parse(hardLimit)
+    const remaining=limit-serverNow()
+    const access=accessEnds&&Date.parse(accessEnds)===limit
+    const warn=setTimeout(()=>{
+      toast.warning(access?'临时访问即将到期':'即将达到最长登录时限',{
+        id:'hard-limit',duration:Math.max(1,limit-serverNow()),
+        description:dateTime(hardLimit,true)+' 将自动退出并断开 SSH，请及时保存工作。'+(access?'延期请联系管理员。':''),
+      })
+    },Math.max(0,remaining-90_000))
+    const end=setTimeout(()=>clear(true),Math.max(0,remaining))
+    return ()=>{clearTimeout(warn);clearTimeout(end)}
+  },[hardLimit,accessEnds,clear])
   const touch = useCallback(async () => {
     const id = current.current?.id
     if (!id) return
@@ -148,7 +164,7 @@ function Portal() {
         lastPing = now
         try { await touch() } catch { /* The expiry event handles rejected sessions. */ }
       } else {
-        const near=left<90_000
+        const near=left<90_000&&Date.parse(me.expires)<Date.parse(me.hardLimit)
         setIdle(near)
         // Another tab can be active. Read the server's deadline without
         // prolonging an otherwise idle session.

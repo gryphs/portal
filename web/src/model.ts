@@ -4,6 +4,7 @@ export interface Access {
   hosts: string[]
   allHosts: boolean
   disabled: boolean
+  expiresAt?: string
 }
 export interface Member extends Access {
   id: string
@@ -29,6 +30,7 @@ export interface Session extends Device {
   expires: string
   proofExpires: string
   serverTime: string
+  hardLimit: string
   version: string
 }
 export interface Usage {

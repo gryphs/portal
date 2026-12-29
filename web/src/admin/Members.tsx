@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Ellipsis, Eye, KeyRound, Pencil, RefreshCw, ShieldCheck, SquareTerminal, Trash2, UserPlus, UsersRound } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, message, post, put, remove } from '../api'
+import { api, message, post, put, remove, serverNow } from '../api'
 import { address, cx, dateTime } from '../format'
 import { PolicyCard } from './Policy'
 import { roleNames, type Member, type Role } from '../model'
@@ -15,6 +15,16 @@ const descriptions:Record<Role,string>={
   operator:'可通过已保存的 SSH 用户在授权节点上操作终端、文件与系统配置。如果使用 root 凭据，即获得该节点的 root 权限。',
   admin:'可运维全部现有和未来节点，管理成员、凭据、会话和审计。请仅授予可信管理员。',
 }
+const terms:[string,string][]=[['','长期有效'],['1','1 小时'],['8','8 小时'],['24','24 小时'],['168','7 天'],['custom','指定时间']]
+const zone=new Intl.DateTimeFormat().resolvedOptions().timeZone
+function localTime(value?:string){
+  if(!value)return ''
+  return dateTime(value,true).replace(' ','T').slice(0,16)
+}
+function preset(hours:string){
+  return new Date(Math.floor(serverNow()/1000)*1000+Number(hours)*3600_000).toISOString()
+}
+
 const roles:Role[]=['viewer','operator','admin']
 function Scope({all,setAll,selected,setSelected}:{all:boolean;setAll:(v:boolean)=>void;selected:string[];setSelected:(v:string[])=>void}){
   const {hosts}=useWorkspace()
@@ -51,20 +61,33 @@ function EditMember({existing,close,saved}:{existing?:Member;close:()=>void;save
   const [role,setRole]=useState<Role>(existing?.role||'viewer')
   const [all,setAll]=useState(!!existing?.allHosts&&existing.role!=='admin')
   const [selected,setSelected]=useState<string[]>(()=>(existing?.hosts||[]).filter(id=>hosts.some(h=>h.id===id)))
+  const [term,setTerm]=useState(existing?.expiresAt?'original':'')
+  const [custom,setCustom]=useState(()=>localTime(existing?.expiresAt))
   const [password,setPassword]=useState('')
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
   const confirm=useConfirm()
   const admin=role==='admin'
+  const expiresAt=admin||!term?undefined:term==='original'?existing?.expiresAt:
+    term==='custom'?(Number.isFinite(Date.parse(custom))?new Date(custom).toISOString():undefined):preset(term)
+  const clearExpiry=!!existing?.expiresAt&&!expiresAt
   async function submit(){
     if(busy)return
-    if(admin&&(!existing||existing.role!=='admin'||existing.disabled&&!disabled)&&!await confirm({
-      title:'授予管理员权限？',description:<><strong>{name}</strong> 将能管理全部节点、账号与访问权限。</>,danger:true,match:name,confirm:'授予权限',
+    if(!admin&&term&&term!=='original'&&(!expiresAt||Date.parse(expiresAt)<=serverNow()||(term==='custom'&&localTime(expiresAt)!==custom))){
+      setError('请选择有效的未来时间，检查本机时区与夏令时切换。')
+      return
+    }
+    if(!admin&&clearExpiry&&!await confirm({
+      title:'改为长期访问？',description:<><strong>{name}</strong> 原定于 {dateTime(existing?.expiresAt,true)} 到期的访问权限将长期有效。</>,
+      confirm:'取消访问期限',danger:true,
     }))return
-    const input={role,allHosts:all||admin,hosts:all||admin?[]:selected,disabled}
+    if(admin&&(!existing||existing.role!=='admin'||existing.disabled&&!disabled)&&!await confirm({
+      title:'授予管理员权限？',description:<><strong>{name}</strong> 将长期管理全部节点、账号与访问权限。{clearExpiry&&'原有访问期限将取消。'}</>,danger:true,match:name,confirm:'授予权限',
+    }))return
+    const input={role,allHosts:all||admin,hosts:all||admin?[]:selected,disabled,expiresAt}
     setBusy(true);setError('')
     try{
-      if(existing)await put('members/'+existing.id,{...input,revision:existing.revision})
+      if(existing)await put('members/'+existing.id,{...input,clearExpiry,revision:existing.revision})
       else await post('members',{...input,name,password})
       toast.success(existing?'已更新 '+name+' 的权限':'已创建成员 '+name)
       saved()
@@ -87,6 +110,20 @@ function EditMember({existing,close,saved}:{existing?:Member;close:()=>void;save
           })}
         </div>
         <Notice tone={role==='viewer'?'info':'warning'}>{descriptions[role]}</Notice>
+        {!admin&&<div className="grant-time">
+          <div className="grant-picker">
+            <Field label="访问期限">
+              <Select label="访问期限" value={term} onChange={v=>{setTerm(v);setError('')}} choices={existing?.expiresAt?[['original','保留原期限'],...terms]:terms}/>
+            </Field>
+            {term==='custom'?<Field label={'截止时间 · '+zone}>
+              <TextInput type="datetime-local" value={custom} required min={localTime(new Date(serverNow()).toISOString())} max="9999-12-31T23:59" onChange={e=>setCustom(e.target.value)}/>
+            </Field>:<div className="grant-timing">
+              {!!expiresAt&&<strong>{Date.parse(expiresAt)<=serverNow()?'已过期':'截止至'} {dateTime(expiresAt,true)}</strong>}
+              <span>{expiresAt?'到期自动注销，并断开 SSH 会话。':clearExpiry?'保存后取消原有访问期限。':'可为临时协作设置自动到期时间。'}</span>
+            </div>}
+          </div>
+          {term==='custom'&&<p className="field-hint">按本机时区选择，到期自动注销并断开 SSH 会话。{expiresAt&&'对应 UTC '+expiresAt.slice(0,16).replace('T',' ')}</p>}
+        </div>}
         {!admin&&<Scope all={all} setAll={setAll} selected={selected} setSelected={setSelected}/>}
         <div className="row"><span className="small">允许此账号登录</span><Toggle label="允许登录" checked={!disabled} onChange={v=>setDisabled(!v)}/></div>
         {error&&<Notice tone="error">{error}</Notice>}
@@ -102,6 +139,13 @@ function EditMember({existing,close,saved}:{existing?:Member;close:()=>void;save
 export default function Members(){
   const {me,hosts,loading,hostsError}=useWorkspace()
   const query=useQuery({queryKey:['members'],queryFn:({signal})=>api<Member[]>('members',{signal}),gcTime:0})
+  const [now,setNow]=useState(serverNow)
+  useEffect(()=>{
+    const update=()=>setNow(serverNow())
+    update()
+    const timer=setInterval(update,10_000)
+    return ()=>clearInterval(timer)
+  },[query.data])
   const [edit,setEdit]=useState<{existing?:Member}|null>(null)
   const [q,setQ]=useState('')
   const [role,setRole]=useState('')
@@ -119,7 +163,7 @@ export default function Members(){
     }catch(err){toast.error(message(err))}finally{setPending('')}
   }
   return <>
-    <Heading title="成员权限" note="按角色和节点控制访问范围">
+    <Heading title="成员权限" note="按角色、节点和期限控制访问范围">
       <Button icon={RefreshCw} onClick={()=>query.refetch()} busy={query.isFetching}>刷新</Button>
       <Button icon={UserPlus} variant="primary" disabled={loading||!!hostsError} onClick={()=>setEdit({})}>添加成员</Button>
     </Heading>
@@ -140,7 +184,8 @@ export default function Members(){
                 <td>{roleNames[m.role]}</td>
                 <td>{m.allHosts?'全部节点':hosts.filter(h=>m.hosts.includes(h.id)).length+' 个节点'}</td>
                 <td>{m.mfa?<span className="inline positive"><ShieldCheck/>已启用</span>:m.mfaRequired?<Flag tone="warning">待绑定</Flag>:<span className="muted">未启用</span>}</td>
-                <td>{m.disabled?<Flag>已停用</Flag>:m.mustChange?<Flag tone="warning">待改密</Flag>:<Flag tone="success" dot>正常</Flag>}</td>
+                <td>{m.disabled?<Flag>已停用</Flag>:m.expiresAt&&Date.parse(m.expiresAt)<=now?<Flag tone="error">已过期</Flag>:m.mustChange?<Flag tone="warning">待改密</Flag>:<Flag tone="success" dot>正常</Flag>}
+                {m.expiresAt&&<time className="member-expiry" dateTime={m.expiresAt} title={zone}>至 {dateTime(m.expiresAt,true)}</time>}</td>
                 <td className="muted">{m.lastLogin?dateTime(m.lastLogin):'尚未登录'}</td>
                 <td className="align-right">{m.id!==me.profile.id?<Menu trigger={<Button variant="ghost" className="icon-btn" size="sm" busy={pending===m.id} icon={Ellipsis} aria-label={m.name+' 更多操作'}/>}>
                   <Item icon={Pencil} onClick={()=>setEdit({existing:m})} disabled={loading||!!hostsError}>编辑权限</Item>

@@ -190,7 +190,7 @@ func TestRoleChangeAndRevocation(t *testing.T) {
 	if err := s.Edit(ops, ip, admin.Profile.ID, 1, nil); !errors.Is(err, ErrDenied) {
 		t.Fatal(err)
 	}
-	viewer := Access{Role: Viewer, AllHosts: true}
+	viewer := AccessChange{Access: Access{Role: Viewer, AllHosts: true}}
 	if !viewer.CanSee("one") || viewer.CanOperate("one") {
 		t.Fatal("viewer scope")
 	}

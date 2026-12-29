@@ -27,6 +27,7 @@ var (
 	ErrProof      = errors.New("recent verification required")
 	ErrBusy       = errors.New("too many attempts")
 	ErrPassword   = errors.New("invalid password")
+	ErrExpiry     = errors.New("invalid or unconfirmed access expiry")
 	ErrProfile    = errors.New("invalid account configuration")
 	ErrEnrollment = errors.New("invalid or expired enrollment")
 	ErrSelf       = errors.New("cannot change your own role or disable your account")
@@ -42,10 +43,30 @@ const (
 )
 
 type Access struct {
-	Role     Role     `json:"role"`
-	AllHosts bool     `json:"allHosts"`
-	Hosts    []string `json:"hosts"`
-	Disabled bool     `json:"disabled"`
+	Role      Role      `json:"role"`
+	AllHosts  bool      `json:"allHosts"`
+	Hosts     []string  `json:"hosts"`
+	Disabled  bool      `json:"disabled"`
+	ExpiresAt time.Time `json:"expiresAt,omitzero"`
+}
+
+// ClearExpiry prevents a client unaware of expiry from silently converting
+// a temporary grant to a permanent one on the next permissions edit.
+type AccessChange struct {
+	Access
+	ClearExpiry bool `json:"clearExpiry,omitempty"`
+}
+
+func (a Access) Expired(now time.Time) bool {
+	return !a.ExpiresAt.IsZero() && !now.Before(a.ExpiresAt)
+}
+
+func (a Access) auditExpiry(tx *store.Tx, actor store.Actor, name string) error {
+	until := "permanent"
+	if !a.ExpiresAt.IsZero() {
+		until = a.ExpiresAt.UTC().Format(time.RFC3339Nano)
+	}
+	return tx.Audit(actor, "user.expiry", name+" "+until, "ok")
 }
 
 func (a Access) CanSee(id string) bool {
@@ -55,7 +76,13 @@ func (a Access) CanOperate(id string) bool {
 	return (a.Role == Admin || a.Role == Operator) && a.CanSee(id)
 }
 
-func (a *Access) normalize(tx *store.Tx) error {
+func (a *Access) normalize(tx *store.Tx, now time.Time, previous time.Time) error {
+	if !a.ExpiresAt.IsZero() {
+		a.ExpiresAt = a.ExpiresAt.UTC()
+		if a.Role == Admin || (a.Expired(now) && !a.ExpiresAt.Equal(previous)) || a.ExpiresAt.Year() > 9999 {
+			return ErrExpiry
+		}
+	}
 	switch a.Role {
 	case Admin:
 		a.AllHosts = true
@@ -197,12 +224,12 @@ func getByName(tx *store.Tx, name string) (account, error) {
 	return account{}, store.ErrNotFound
 }
 
-func add(tx *store.Tx, name string, pass hash, access Access, mustChange bool, actor store.Actor) (Profile, error) {
+func add(tx *store.Tx, name string, pass hash, access Access, mustChange bool, actor store.Actor, now time.Time) (Profile, error) {
 	name = normalizeName(name)
 	if !validName.MatchString(name) {
 		return Profile{}, ErrProfile
 	}
-	if err := access.normalize(tx); err != nil {
+	if err := access.normalize(tx, now, time.Time{}); err != nil {
 		return Profile{}, err
 	}
 	accounts, err := store.All[account](tx, store.Users)
@@ -217,11 +244,17 @@ func add(tx *store.Tx, name string, pass hash, access Access, mustChange bool, a
 			return Profile{}, store.ErrConflict
 		}
 	}
-	p := Profile{ID: rand.Text(), Name: name, Access: access, MustChange: mustChange, Revision: 1, Created: time.Now().UTC()}
+	p := Profile{ID: rand.Text(), Name: name, Access: access, MustChange: mustChange, Revision: 1, Created: now.UTC()}
 	if err := tx.Put(store.Users, p.ID, account{Profile: p, Password: pass}); err != nil {
 		return Profile{}, err
 	}
-	return p, tx.Audit(actor, "user.create", name, "ok")
+	if err := tx.Audit(actor, "user.create", name, "ok"); err != nil {
+		return Profile{}, err
+	}
+	if !access.ExpiresAt.IsZero() {
+		return p, access.auditExpiry(tx, actor, name)
+	}
+	return p, nil
 }
 
 // Owner returns a seed function for store.Init. No HTTP handler calls this.
@@ -235,7 +268,7 @@ func Owner(name, password string) (func(*store.Tx) error, error) {
 		return nil, err
 	}
 	return func(tx *store.Tx) error {
-		_, err := add(tx, name, pass, Access{Role: Admin}, false, store.Actor{Name: "local"})
+		_, err := add(tx, name, pass, Access{Role: Admin}, false, store.Actor{Name: "local"}, time.Now())
 		return err
 	}, nil
 }

@@ -30,6 +30,13 @@
 }
 .role-intro { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: var(--gap) }
 .role-intro p { margin-top: 8px; color: var(--muted); font-size: 12px; line-height: 1.8 }
+.grant-picker { display: grid; grid-template-columns: minmax(114px, .7fr) minmax(0,1.3fr); gap: 14px; align-items: end }
+.grant-picker .select-wrap, .grant-picker select { width: 100% }
+.grant-timing { display: grid; align-content: center; gap: 5px; font-size: 12px; min-height: 36px }
+.grant-timing span { color: var(--muted) }
+.grant-time .field-hint { margin-top: 6px }
+.member-expiry { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums }
+@media (max-width: 530px) { .grant-picker { grid-template-columns: 1fr; gap: 6px } }
 .member-table .avatar { height: 27px; width: 27px; border-radius: 9px; font-size: 12px; margin-right: 4px }
 .member-table .inline { vertical-align: middle }
 .member-table .inline.positive { font-size: 12px }

@@ -32,8 +32,10 @@ func New(db *store.DB) *Service {
 	dummy := hash{Version: 1, Salt: make([]byte, 16), Digest: make([]byte, 32)}
 	rand.Read(dummy.Salt)
 	rand.Read(dummy.Digest)
-	return &Service{db: db, now: func() time.Time { return time.Now().UTC() }, sessions: newSessions(),
+	s := &Service{db: db, now: func() time.Time { return time.Now().UTC() },
 		gate: make(chan struct{}, 2), dummy: dummy, attempts: limiter{keys: map[string]attempt{}}}
+	s.sessions = newSessions(func() time.Time { return s.now() })
+	return s
 }
 
 type attempt struct {
@@ -113,7 +115,7 @@ func (s *Service) checkPassword(name, password, ip string) (account, error) {
 	if err != nil {
 		h = s.dummy
 	}
-	if !h.verify(password) || a.Disabled || err != nil {
+	if !h.verify(password) || a.Disabled || a.Expired(s.now()) || err != nil {
 		actor := store.Actor{Name: a.Name, IP: ip}
 		if actor.Name == "" {
 			actor.Name = "unknown"
@@ -131,7 +133,7 @@ func (s *Service) success(name, ip string) {
 	s.attempts.reset("ip:" + ip)
 }
 
-func latest(tx *store.Tx, id string, revision uint64) (account, error) {
+func (s *Service) latest(tx *store.Tx, id string, revision uint64) (account, error) {
 	a, err := store.Get[account](tx, store.Users, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return account{}, ErrExpired
@@ -139,7 +141,7 @@ func latest(tx *store.Tx, id string, revision uint64) (account, error) {
 	if err != nil {
 		return account{}, err
 	}
-	if a.Disabled || a.Revision != revision {
+	if a.Disabled || a.Expired(s.now()) || a.Revision != revision {
 		return account{}, ErrExpired
 	}
 	return a, nil
@@ -152,7 +154,7 @@ func (s *Service) authenticate(a account, code, ip, action string) (Profile, err
 	now := s.now()
 	var p Profile
 	err := s.db.Update(func(tx *store.Tx) error {
-		current, err := latest(tx, a.ID, a.Revision)
+		current, err := s.latest(tx, a.ID, a.Revision)
 		if err != nil {
 			return err
 		}
@@ -198,6 +200,9 @@ func (s *Service) Login(name, password, code, ip, client string) (Session, strin
 	s.commit.Lock()
 	defer s.commit.Unlock()
 	p, err := s.authenticate(a, code, ip, "session.login")
+	if errors.Is(err, ErrExpired) {
+		return Session{}, "", ErrAuth
+	}
 	if err != nil {
 		return Session{}, "", err
 	}
@@ -237,7 +242,7 @@ func (s *Service) admin(tx *store.Tx, who Session) error {
 	if who.Context.Err() != nil {
 		return ErrExpired
 	}
-	a, err := latest(tx, who.Profile.ID, who.Profile.Revision)
+	a, err := s.latest(tx, who.Profile.ID, who.Profile.Revision)
 	if err != nil {
 		return err
 	}
@@ -300,14 +305,14 @@ func (s *Service) Create(who Session, ip, name, password string, access Access) 
 			return err
 		}
 		var err error
-		p, err = add(tx, name, pass, access, true, who.actor(ip))
+		p, err = add(tx, name, pass, access, true, who.actor(ip), s.now())
 		return err
 	})
 	return p, err
 }
 
 // Edit changes privileges, disables an account, or deletes it (nil access).
-func (s *Service) Edit(who Session, ip, id string, revision uint64, access *Access) error {
+func (s *Service) Edit(who Session, ip, id string, revision uint64, access *AccessChange) error {
 	if id == who.Profile.ID {
 		return ErrSelf
 	}
@@ -338,10 +343,18 @@ func (s *Service) Edit(who Session, ip, id string, revision uint64, access *Acce
 				return err
 			}
 		} else {
-			if err := access.normalize(tx); err != nil {
+			if access.ClearExpiry != (!a.ExpiresAt.IsZero() && access.ExpiresAt.IsZero()) {
+				return ErrExpiry
+			}
+			if err := access.normalize(tx, s.now(), a.ExpiresAt); err != nil {
 				return err
 			}
-			a.Access = *access
+			if !access.ExpiresAt.Equal(a.ExpiresAt) {
+				if err := access.auditExpiry(tx, who.actor(ip), a.Name); err != nil {
+					return err
+				}
+			}
+			a.Access = access.Access
 			a.Revision++
 			if err := tx.Put(store.Users, id, a); err != nil {
 				return err
@@ -384,7 +397,7 @@ func (s *Service) ChangePassword(who Session, ip, oldPassword, newPassword strin
 		if who.Context.Err() != nil {
 			return ErrExpired
 		}
-		cur, err := latest(tx, a.ID, a.Revision)
+		cur, err := s.latest(tx, a.ID, a.Revision)
 		if err != nil {
 			return err
 		}
@@ -469,7 +482,7 @@ func (s *Service) FinishMFA(who Session, ip, code string) ([]string, error) {
 	}
 	var codes []string
 	err := s.db.Update(func(tx *store.Tx) error {
-		a, err := latest(tx, who.Profile.ID, who.Profile.Revision)
+		a, err := s.latest(tx, who.Profile.ID, who.Profile.Revision)
 		if err != nil {
 			return err
 		}
@@ -505,7 +518,7 @@ func (s *Service) DisableMFA(who Session, ip, password, code string) error {
 		return ErrExpired
 	}
 	err = s.db.Update(func(tx *store.Tx) error {
-		cur, err := latest(tx, a.ID, a.Revision)
+		cur, err := s.latest(tx, a.ID, a.Revision)
 		if err != nil {
 			return err
 		}

@@ -46,17 +46,26 @@ func (s Session) ValidCSRF(token string) bool {
 	return s.CSRF != "" && subtle.ConstantTimeCompare([]byte(s.CSRF), []byte(token)) == 1
 }
 
-func (s Session) Deadline() time.Time {
-	a, b := s.LastActive.Add(IdleTimeout), s.Created.Add(AbsoluteTimeout)
-	if a.Before(b) {
-		return a
+func (s Session) HardLimit() time.Time {
+	limit := s.Created.Add(AbsoluteTimeout)
+	if e := s.Profile.ExpiresAt; !e.IsZero() && e.Before(limit) {
+		return e
 	}
-	return b
+	return limit
+}
+
+func (s Session) Deadline() time.Time {
+	idle, hard := s.LastActive.Add(IdleTimeout), s.HardLimit()
+	if idle.Before(hard) {
+		return idle
+	}
+	return hard
 }
 
 type activeSession struct {
 	Session
 	cancel       context.CancelFunc
+	expiry       *time.Timer
 	digest       [32]byte
 	pending      string
 	pendingUntil time.Time
@@ -67,16 +76,18 @@ type sessions struct {
 	byDigest map[[32]byte]*activeSession
 	byID     map[string]*activeSession
 	closed   bool
+	now      func() time.Time
 }
 
-func newSessions() *sessions {
-	return &sessions{byDigest: map[[32]byte]*activeSession{}, byID: map[string]*activeSession{}}
+func newSessions(now func() time.Time) *sessions {
+	return &sessions{now: now, byDigest: map[[32]byte]*activeSession{}, byID: map[string]*activeSession{}}
 }
 
 func (s *sessions) remove(a *activeSession) {
 	delete(s.byDigest, a.digest)
 	delete(s.byID, a.ID)
 	a.pending = ""
+	a.expiry.Stop()
 	a.cancel()
 }
 
@@ -89,7 +100,7 @@ func cloneSession(a *activeSession) Session {
 func (s *sessions) create(p Profile, ip, client string, now time.Time) (Session, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
+	if s.closed || p.Disabled || p.Expired(now) {
 		return Session{}, "", ErrExpired
 	}
 	var oldest *activeSession
@@ -116,6 +127,17 @@ func (s *sessions) create(p Profile, ip, client string, now time.Time) (Session,
 	}
 	s.byDigest[a.digest] = a
 	s.byID[a.ID] = a
+	// Cancel live SSH, transfers and resume windows even if no further
+	// HTTP request is made. Touch only moves LastActive. If it moved,
+	// the old timer rechecks under the lock and reschedules itself.
+	a.expiry = time.AfterFunc(a.Deadline().Sub(now), func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		t := s.now()
+		if s.byID[a.ID] == a && s.valid(a, t) {
+			a.expiry.Reset(a.Deadline().Sub(t))
+		}
+	})
 	return cloneSession(a), token, nil
 }
 

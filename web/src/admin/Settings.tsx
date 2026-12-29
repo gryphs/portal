@@ -181,6 +181,7 @@ export default function Settings(){
             <div><dt>平台版本</dt><dd>{me.version}</dd></div>
             <div><dt>角色</dt><dd>{roleNames[me.profile.role]}</dd></div>
             <div><dt>授权范围</dt><dd>{me.profile.allHosts?'全部节点':me.profile.hosts.length+' 个指定节点'}</dd></div>
+            <div><dt>访问期限</dt><dd>{me.profile.expiresAt?dateTime(me.profile.expiresAt,true):'长期有效'}</dd></div>
             <div><dt>会话到期</dt><dd>{dateTime(me.expires,true)}</dd></div>
           </dl>
         </section>}
