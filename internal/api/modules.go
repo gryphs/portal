@@ -93,6 +93,15 @@ func (s *Server) modules() {
 			return linux.Services(c)
 		})
 	})
+	s.route("GET "+base+"services/detail", hostOperate, false, 15*time.Second, func(q *request) (any, error) {
+		v := q.r.URL.Query()
+		if len(v) != 1 || len(v["name"]) != 1 {
+			return nil, errInput
+		}
+		return s.execute(q, operation{}, func(_ context.Context, c *remote.Connection, _ inventory.Host) (any, error) {
+			return linux.InspectService(c, v.Get("name"))
+		})
+	})
 	s.route("POST "+base+"services", hostOperate, true, 90*time.Second, func(q *request) (any, error) {
 		a, err := decode[linux.UnitAction](q)
 		if err != nil {

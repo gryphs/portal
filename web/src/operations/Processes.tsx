@@ -1,13 +1,16 @@
 import { useMemo, useState } from 'react'
-import { Activity, ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react'
+import { Activity, ArrowDown, ArrowUp, ArrowUpDown, X } from 'lucide-react'
 import { bytes, duration, percent } from '../format'
 import { Empty, SearchBox, Select } from '../ui'
+import { useWorkspace } from '../workspace'
 import { Flag, Result, ToolHeader, usePages, useRemote, type Target } from './shared'
 type Process={pid:number;user:string;cpu:number;memory:number;rss:number;age:number;state:string;name:string}
 const statuses:Record<string,string>={S:'等待',D:'不可中断',R:'运行',Z:'僵尸',T:'已停止',I:'空闲',t:'跟踪中',X:'退出'}
 const fields:[keyof Process,string][]=[['pid','PID'],['name','进程'],['user','用户'],['cpu','CPU'],['memory','内存'],['rss','常驻内存'],['state','状态'],['age','已运行']]
 
 export default function Processes({node}:Target){
+  const {location}=useWorkspace()
+  const [pid,setPID]=useState(location.target||'')
   const [text,setText]=useState('')
   const [state,setState]=useState('')
   const [refresh,setRefresh]=useState('')
@@ -16,24 +19,25 @@ export default function Processes({node}:Target){
   const query=useRemote<Process[]>(node,'processes',Number(refresh))
   const rows=useMemo(()=>{
     const word=text.toLowerCase().trim()
-    return (query.data||[]).filter(p=>(!state||p.state.startsWith(state))&&
+    return (query.data||[]).filter(p=>(!pid||String(p.pid)===pid)&&(!state||p.state.startsWith(state))&&
       (!word||(p.name+' '+p.pid+' '+p.user).toLowerCase().includes(word))).sort((a,b)=>{
         const x=a[sort],y=b[sort]
         return dir*(x<y?-1:x>y?1:0)||a.pid-b.pid
       })
-  },[query.data,text,state,sort,dir])
+  },[query.data,text,state,sort,dir,pid])
   const {items,reset,pagination}=usePages(rows,30)
   return <>
     <ToolHeader node={node} query={query}/>
     <section className="card">
       <div className="tools-row">
         <SearchBox value={text} onChange={v=>{setText(v);reset()}} placeholder="搜索进程、PID 或用户"/>
+        {!!pid&&<button type="button" className="filter-token" onClick={()=>setPID('')}>PID {pid}<X/></button>}
         <Select label="进程状态" value={state} onChange={v=>{setState(v);reset()}} choices={[['','全部状态'],...Object.entries(statuses)]}/>
         <Select label="刷新频率" value={refresh} onChange={setRefresh} choices={[['','手动刷新'],['5000','每 5 秒'],['15000','每 15 秒'],['30000','每 30 秒']]}/>
         <div className="grow"/>
         {query.data&&<span className="small muted">{rows.length} 个进程</span>}
       </div>
-      <Result query={query}>{()=>!rows.length?<Empty icon={Activity} title="没有匹配的进程"/>:<>
+      <Result query={query}>{()=>!rows.length?<Empty icon={Activity} title="没有匹配的进程" note={pid?'进程可能已退出、超出前 2,000 项或受到其他条件筛选。':undefined}/>:<>
         <div className="table-wrap">
           <table className="data-table process-table">
             <thead><tr>{fields.map(([key,label])=>{

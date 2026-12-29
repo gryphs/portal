@@ -204,6 +204,8 @@ func fixtureCommand(cmd string, in io.Reader, out, stderr io.Writer) uint32 {
 		}, "\x00"))
 	case strings.Contains(cmd, "portal:services"):
 		io.WriteString(out, "nginx.service loaded active running Web server\n\x00nginx.service enabled enabled\n")
+	case strings.Contains(cmd, "portal:service-details"):
+		io.WriteString(out, "Id=nginx.service\nNames=nginx.service\nLoadState=loaded\nActiveState=active\nMainPID=38\n")
 	case strings.Contains(cmd, "portal:service-change"):
 	case strings.Contains(cmd, "portal:system-log"):
 		io.WriteString(out, "log line\n")
@@ -263,9 +265,16 @@ func TestHostRouting(t *testing.T) {
 	}
 	c.call("POST", base+"/disk", map[string]any{"path": "/", "kind": "usage"}, 200)
 	c.call("POST", base+"/services", map[string]any{"name": "ssh.service", "action": "stop"}, 403)
+	const details = "/services/detail?name=nginx.service"
+	if info := c.call("GET", base+details, nil, 200); !bytes.Contains(info, []byte(`"mainPid":38`)) {
+		t.Fatal("missing service fields")
+	}
+	c.call("GET", base+details+"&name=ssh.service", nil, 400)
+	c.call("GET", base+"/services/detail?name=invalid", nil, 400)
 	restart := map[string]any{"name": "nginx.service", "action": "restart"}
 	c.rev = "2"
 	c.call("GET", base+"/metrics?range=7d", nil, 409)
+	c.call("GET", base+details, nil, 409)
 	c.call("GET", base+"/processes", nil, 409)
 	c.call("POST", base+"/services", restart, 409)
 	c.rev = "1"
@@ -298,7 +307,7 @@ func TestViewerCannotOperate(t *testing.T) {
 	base := "hosts/" + h.ID
 	c.call("GET", "hosts", nil, 200)
 	c.call("GET", base, nil, 200)
-	for _, p := range []string{"members", "system", "audit", "hosts/unknown", "hosts/unknown/metrics?range=7d", base + "/files?path=/", base + "/security", base + "/services", base + "/logs", base + "/terminal"} {
+	for _, p := range []string{"members", "system", "audit", "hosts/unknown", "hosts/unknown/metrics?range=7d", base + "/files?path=/", base + "/security", base + "/services", base + "/services/detail?name=nginx.service", base + "/logs", base + "/terminal"} {
 		c.call("GET", p, nil, 403)
 	}
 	for _, p := range []string{"hosts", "hosts/probe", base + "/firewall", base + "/terminal/ticket"} {

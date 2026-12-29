@@ -1,0 +1,36 @@
+.inspect-modal { width: min(660px,calc(100vw - 28px)) }
+.inspect-title { display: flex; align-items: center; gap: 9px; padding: 10px 12px; background: var(--hover); border-radius: 10px }
+.inspect-title > svg { color: var(--blue) }
+.inspect-title b { overflow-wrap: anywhere; min-width: 0; font-size: 14px; color: var(--fg); font-weight: 500; user-select: text }
+.inspect-tabs { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-block: 18px; justify-content: space-between }
+.inspect-metrics { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); margin-block: 16px; border-block: 1px solid var(--hairline); padding-block: 18px; row-gap: 17px }
+.inspect-metrics > div { padding-left: 15px; border-left: 1px solid var(--line) }
+.inspect-metrics > div:first-child { padding-left: 0; border-left: none }
+.inspect-metrics span,.inspect-relations .small { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px }
+.inspect-metrics .lucide,.inspect-relations .lucide,.inspect-link .lucide { height: 14px; width: 14px }
+.inspect-metrics strong { color: var(--fg); font-weight: 550; font-size: 17px; margin-top: 6px; display: block; font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+.inspect-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px 22px; font-size: 13px; margin-block: 18px 0 }
+.inspect-grid > div { display: flex; gap: 14px; min-width: 0 }
+.inspect-grid dt { color: var(--muted); min-width: 64px; flex-shrink: 0 }
+.inspect-grid dd { margin: 0; overflow-wrap: anywhere; min-width: 0; color: var(--fg); user-select: text }
+.inspect-grid .long { grid-column: 1 / -1 }
+.inspect-link { display: inline-flex; gap: 7px; text-align: left; align-items: center; font-size: 12px; color: var(--blue); overflow-wrap: anywhere }
+.inspect-link:hover { text-decoration: underline }
+.inspect-relations { display: grid; gap: 17px; font-size: 13px }
+.inspect-relations > div > div:nth-child(2) { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px; padding-left: 21px }
+.inspect-relations .mono { display: inline-flex; align-items: center; gap: 4px; background: var(--hover); font-size: 12px; padding: 5px 8px; border-radius: 5px; overflow-wrap: anywhere }
+.inspect-relations button.mono { color: var(--blue); background: var(--accent-bg) }
+.inspect-relations button.mono:hover { text-decoration: underline }
+.unit-table td:first-child button.mono,.process-table td button.mono { text-align: left; color: var(--fg) }
+.unit-table td:first-child button.mono:hover,.process-table td button.mono:hover { color: var(--blue); text-decoration: underline }
+@media (max-width: 600px) {
+  .inspect-grid { grid-template-columns: minmax(0,1fr); font-size: 12px; gap: 10px }
+  .inspect-metrics { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .inspect-metrics > div:nth-child(odd) { border-left: 0; padding-left: 0 }
+  .inspect-modal .modal-actions { gap: 6px }
+  .inspect-modal .modal-actions .btn { flex: 1; padding-inline: 5px; min-width: 0 }
+  .inspect-modal .modal-actions .lucide { display: none }
+  .inspect-title { gap: 4px; padding: 8px }
+  .inspect-title b { font-size: 12px }
+  .inspect-title > svg { display: none }
+}

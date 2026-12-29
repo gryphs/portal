@@ -3,12 +3,11 @@ import { Ban, Boxes, CirclePlay, CircleStop, Ellipsis, FileClock, LockKeyhole, P
 import { toast } from 'sonner'
 import { message, nodePost } from '../api'
 import { useWorkspace } from '../workspace'
+import { canInspect, enabled, ServiceDetail, states } from './ServiceDetail'
 import { Button, Empty, Item, Menu, MenuDivider, SearchBox, Select, Tip, useConfirm } from '../ui'
 import { Flag, Result, ToolHeader, usePages, useRemote, type Target } from './shared'
 
 type Unit={name:string;description:string;active:string;sub:string;enabled:string;protected:boolean;manageable:boolean}
-const states:Record<string,string>={active:'已启动',inactive:'已停止',failed:'失败',activating:'启动中',deactivating:'停止中',reloading:'重载中'}
-const enabled:Record<string,string>={enabled:'已启用',disabled:'已禁用',static:'静态',masked:'已屏蔽',alias:'别名',generated:'自动生成'}
 const commands={
   start:['启动',CirclePlay,'服务将立即启动。'],
   stop:['停止',CircleStop,'服务将停止运行，现有连接可能中断。'],
@@ -22,7 +21,8 @@ const validForLogs=/^[a-zA-Z0-9_][a-zA-Z0-9_.@:-]{0,245}\.service$/
 
 export default function Services({node}:Target){
   const query=useRemote<Unit[]>(node,'services')
-  const {go}=useWorkspace()
+  const {go,location}=useWorkspace()
+  const [detail,setDetail]=useState(location.target&&canInspect(location.target)?location.target:'')
   const [text,setText]=useState('')
   const [state,setState]=useState('')
   const [start,setStart]=useState('')
@@ -66,7 +66,8 @@ export default function Services({node}:Target){
               const logs=()=>go('logs',node,u.name)
               return <tr key={u.name}>
                 <td><div className="inline">
-                  <b className="mono truncate" title={u.name}>{u.name}</b>
+                  {canInspect(u.name)?<button type="button" className="mono truncate" title={u.name} aria-label={u.name+' 详情'} onClick={()=>setDetail(u.name)}>{u.name}</button>:
+                    <b className="mono truncate" title={u.name}>{u.name}</b>}
                   {u.protected&&<Tip label="关键服务，停用和重启受保护"><span className="protected-icon" tabIndex={0}><LockKeyhole/></span></Tip>}
                 </div>
                 {u.description&&<small className="muted truncate" title={u.description}>{u.description}</small>}</td>
@@ -87,6 +88,7 @@ export default function Services({node}:Target){
         {pagination}
       </>}</Result>
     </section>
+    {detail&&<ServiceDetail node={node} initial={detail} close={()=>setDetail('')}/>}
     <p className="ops-caption"><LockKeyhole/>SSH、网络和 systemd 等关键服务受到保护。仅支持 systemd 节点。</p>
   </>
 }

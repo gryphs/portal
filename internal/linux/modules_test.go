@@ -34,6 +34,7 @@ func TestUnits(t *testing.T) {
 			t.Error("allowed", tc)
 		}
 	}
+	r.data = "Id=app@svc-01.service\nNames=app@svc-01.service\nLoadState=loaded\nActiveState=active\n"
 	if err := ChangeService(r, UnitAction{"app@svc-01.service", "restart"}); err != nil || !strings.HasSuffix(r.script, "'restart' 'app@svc-01.service'") {
 		t.Fatal(err)
 	}

@@ -229,6 +229,42 @@ func commands(i int, name string) sshtest.ExecFunc {
 				state = "active running"
 			}
 			fmt.Fprintf(out, "nginx.service loaded %s Nginx Web Server\nssh.service loaded active running OpenSSH Server\ncron.service loaded active running Regular background program processing daemon\npostgresql.service loaded active running PostgreSQL Server\nredis-server.service loaded failed failed Redis service\n\x00nginx.service enabled enabled\nssh.service enabled enabled\ncron.service enabled enabled\nredis-server.service disabled disabled\npostgresql.service enabled enabled\n", state)
+		case strings.Contains(cmd, "portal:service-details"):
+			unit := "nginx.service"
+			if strings.HasSuffix(cmd, "'cron.service'") {
+				unit = "cron.service"
+			}
+			if strings.HasSuffix(cmd, "'ssh.service'") {
+				unit = "ssh.service"
+			}
+			state := "active"
+			if unit == "nginx.service" && !active.Load() {
+				state = "inactive"
+			}
+			fmt.Fprintf(out, `Id=%s
+Names=%s
+LoadState=loaded
+ActiveState=%s
+UnitFileState=enabled
+SubState=running
+Type=forking
+MainPID=535
+NRestarts=2
+Restart=on-failure
+MemoryCurrent=91410432
+MemoryPeak=141379584
+TasksCurrent=7
+CPUUsageNSec=36929143000
+User=www-data
+FragmentPath=/usr/lib/systemd/system/%s
+Result=success
+CanReload=yes
+ActiveEnterTimestamp=Tue 2026-12-29 12:05:11 UTC
+StateChangeTimestamp=Tue 2026-12-29 12:05:11 UTC
+Requires=sysinit.target system.slice
+Wants=network-online.target
+WantedBy=multi-user.target
+`, unit, unit, state, unit)
 		case strings.Contains(cmd, "portal:service-change"):
 			if strings.Contains(cmd, "'stop'") {
 				active.Store(false)

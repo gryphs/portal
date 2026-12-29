@@ -65,7 +65,7 @@ func Services(r Runner) ([]Unit, error) {
 	out := make([]Unit, 0, len(units))
 	for _, u := range units {
 		u.Protected = ProtectedUnit(u.Name)
-		u.Manageable = validUnit.MatchString(u.Name) && !strings.HasSuffix(u.Name, "@.service")
+		u.Manageable = serviceName(u.Name) && u.Enabled != "alias"
 		out = append(out, u)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -78,7 +78,7 @@ type UnitAction struct {
 }
 
 func (a UnitAction) Validate() error {
-	if !validUnit.MatchString(a.Name) || strings.HasSuffix(a.Name, "@.service") {
+	if !serviceName(a.Name) {
 		return ErrInput
 	}
 	switch a.Action {
@@ -97,7 +97,22 @@ func ChangeService(r Runner, a UnitAction) error {
 	if err := a.Validate(); err != nil {
 		return err
 	}
-	_, err := r.Run(command(systemdCheck+`# portal:service-change
+	// Do not redirect an approved operation via a systemd alias. Inspect
+	// the live primary ID and every known name, not just the list view.
+	unit, err := InspectService(r, a.Name)
+	if err != nil {
+		return err
+	}
+	if unit.Protected && a.Action != "start" && a.Action != "enable" {
+		return ErrProtected
+	}
+	if unit.Name != a.Name {
+		return ErrChanged
+	}
+	if a.Action == "reload" && !unit.CanReload {
+		return ErrUnsupported
+	}
+	_, err = r.Run(command(systemdCheck+`# portal:service-change
 systemctl --no-ask-password --no-pager "$1" -- "$2"`, a.Action, a.Name), nil, 64<<10)
 	return moduleError(err)
 }

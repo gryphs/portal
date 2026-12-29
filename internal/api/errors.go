@@ -132,7 +132,7 @@ func describe(err error) problem {
 	case is(linux.ErrTooLarge):
 		return problem{413, "size", "超出文件、目录条目或请求大小限制"}
 	case is(linux.ErrMissing):
-		return problem{404, "missing", "节点上的目标文件或目录不存在"}
+		return problem{404, "missing", "节点上的目标资源不存在"}
 	case is(linux.ErrProtected):
 		return problem{403, "protected", "为保护系统或管理连接，已阻止此操作"}
 	case is(linux.ErrPermission):
