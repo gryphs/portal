@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useState, type ButtonHTMLAttributes, type Ref, type InputHTMLAttributes, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as Dropdown from '@radix-ui/react-dropdown-menu'
 import * as Tooltip from '@radix-ui/react-tooltip'
@@ -9,6 +9,7 @@ import { cx, percent } from './format'
 import { message } from './api'
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  ref?: Ref<HTMLButtonElement>
   variant?: 'primary' | 'default' | 'ghost' | 'danger' | 'soft'
   size?: 'sm' | 'md' | 'lg'
   busy?: boolean

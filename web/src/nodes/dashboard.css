@@ -46,11 +46,6 @@
 .load-averages > div { display: flex; align-items: center; gap: 3px; flex-direction: column; color: var(--muted) }
 .load-averages > div + div { border-left: 1px solid var(--line) }
 .load-averages b { font-size: 18px; color: var(--fg); font-weight: 550; font-variant-numeric: tabular-nums }
-.data-lines { display: flex; flex-direction: column; gap: 14px; font-size: 13px; margin: 0; font-variant-numeric: tabular-nums }
-.data-lines > div { display: flex; gap: 15px; justify-content: space-between; align-items: flex-start }
-.data-lines dt { color: var(--muted); flex-shrink: 0 }
-.data-lines dd { text-align: right; overflow-wrap: anywhere; min-width: 0; margin: 0 }
-.data-lines dd .inline { max-width: 100%; vertical-align: middle; font-size: 12px }
 @media (max-width: 1160px) {
   .stat { padding: 15px }
   .stat-foot .meter { display: none }
