@@ -209,6 +209,7 @@ func (s *Server) modules() {
 	})
 	s.route("POST "+base+"files/relay", hostOperate, true, 15*time.Minute, s.relay)
 	s.route("POST "+base+"files/upload", hostOperate, true, 10*time.Minute, s.upload)
+	s.route("GET "+base+"files/checksum", hostOperate, false, 10*time.Minute, s.checksum)
 	s.route("GET "+base+"files/download", hostOperate, false, 10*time.Minute, s.download)
 }
 
@@ -240,8 +241,30 @@ func (s *Server) upload(q *request) (any, error) {
 	if q.r.Header.Get("Content-Type") != "application/octet-stream" {
 		return nil, errInput
 	}
-	return s.files(q, p, operation{action: "file.upload", mutation: true, dedicated: true}, func(_ context.Context, c *sftp.Client) (any, error) {
-		return nil, linux.Upload(c, p, q.r.Body, q.r.ContentLength)
+	values := q.r.Header.Values("X-Portal-SHA256")
+	expected := q.r.Header.Get("X-Portal-SHA256")
+	if len(values) > 1 || len(values) == 1 && !linux.IsSHA256(expected) {
+		return nil, errInput
+	}
+	var sum string
+	_, err := s.files(q, p, operation{action: "file.upload", mutation: true, dedicated: true}, func(ctx context.Context, c *sftp.Client) (any, error) {
+		var err error
+		sum, err = linux.UploadVerified(ctx, c, p, q.r.Body, q.r.ContentLength, expected)
+		return nil, err
+	})
+	if err == nil {
+		q.w.Header().Set("X-Portal-SHA256", sum)
+	}
+	return nil, err
+}
+
+func (s *Server) checksum(q *request) (any, error) {
+	p, version := q.r.URL.Query().Get("path"), q.r.URL.Query().Get("version")
+	if !linux.IsSHA256(version) {
+		return nil, errInput
+	}
+	return s.files(q, p, operation{action: "file.checksum", dedicated: true}, func(ctx context.Context, c *sftp.Client) (any, error) {
+		return linux.FileChecksum(ctx, c, p, version)
 	})
 }
 
