@@ -1,5 +1,79 @@
 # 部署与入口诊断
 
+## 选择运行方式
+
+在管理网中准备专用的 Linux 主机，校准时钟，保留独立控制台，准备本地持久存储。确保 11888/TCP 空闲。平台不直接修改主机防火墙，不申请远端端口转发。入口只使用 HTTPS 与同源 WSS。请在上游防火墙同时限制入站 11888 与平台的 SSH 出站范围。
+
+| 场景 | 程序与权限 | 持久状态 |
+| --- | --- | --- |
+| 系统服务 | root 执行安装和维护，systemd 以动态用户运行 Portal | `/var/lib/portal`，主密钥 `/etc/portal/master.key` |
+| 独立前台 | 以专用普通用户执行 `run`，用 Ctrl+C 或 SIGTERM 停止 | 默认 `$PWD/.portal`，建议把 `--key-file` 放入另一私有目录 |
+| 干净主机恢复 | 准备相应版本、快照和原密钥，先 `restore`，再安装或启动 | 参照[恢复手册](RECOVERY.md)，不覆盖任何现有实例 |
+
+## 安装 Linux 服务
+
+需要实际运行 systemd 的系统，`/usr/bin/systemctl` 版本至少 247，并支持 [systemd 凭据](https://systemd.io/CREDENTIALS/)、动态用户和服务隔离。`/usr/local/bin`、`/etc/systemd/system` 和 `/var/lib` 等父目录应已存在，归 root 所有且不可由组或其他用户写入。请预留 `portal-svc` 身份给服务。受限容器或未提供 systemd 的发行版可使用独立模式。
+
+以下示例使用本机网卡 `10.60.0.10`、管理来源 `10.60.0.0/16` 和子服务器 `10.80.2.0/24`。根据实际网络修改，已做地址转换时，`--bind` 仍须是本机 IP，`--san` 可另含管理人员访问的映射 IP。单个来源或目标使用 `/32` 或 `/128`。更多策略见[入口和目标范围](ACCESS.md#管理网入口和-ssh-目标范围)。
+
+```sh
+# 在设置执行权限和安装前，先核对下载文件的 SHA-256
+chmod 0755 ./portal
+./portal version
+./portal unit --bind=10.60.0.10 --web-cidr=10.60.0.0/16 --ssh-cidr=10.80.2.0/24
+sudo ./portal install --admin=admin --bind=10.60.0.10 --san=10.60.0.10 \
+  --web-cidr=10.60.0.0/16 --ssh-cidr=10.80.2.0/24
+sudo /usr/local/bin/portal status
+sudo /usr/local/bin/portal cert
+```
+
+`unit` 只输出计划中的服务单元。`install` 先检查已有受管记录、同名服务和路径，要求本地设置管理员密码，部署到 `/usr/local/bin/portal` 与 `/etc/systemd/system/portal.service`，启用服务并等待就绪。新管理员账号以英文字母开头，长度 2–40，可包含字母、数字、点、横线与下划线。密码至少 15 个字符，至多 512 字节。使用密码管理器生成长且唯一的口令。自动部署可使用 `--password-stdin` 从受保护的管道输入一行，避免使用命令行明文、环境变量、shell 历史或日志。平台主机管理员有权重置账号和撤销验证器。
+
+服务锁定核心转储，使用 `DynamicUser`、`LoadCredential`、`NoNewPrivileges` 和严格的文件系统写入范围。`/var/lib/portal` 可能是 systemd 管理的链接。不要修改其归属或权限。数据库 `portal.db` 与公共证书 `portal.crt` 在状态目录内。程序和主单元的散列、版本、网络选项由 `/etc/portal/installation.json` 管理。请勿手改受管文件。在 `portal.service.d/` 使用本地覆盖时，应复核最终单元和权限。安装器不代为验证或移除本地覆盖文件。
+
+## 证书与信任建立
+
+1. 用受信的平台本机控制台或已验证的管理连接执行 `sudo /usr/local/bin/portal cert`。记录 64 位十六进制 SHA-256 证书指纹。浏览器中访问 `https://10.60.0.10:11888/` 或 `https://[IPv6地址]:11888/`。不要输入账号信息，先核对证书详情中的指纹和访问地址。按组织规定分发、信任已核验的叶证书。浏览器对自签名叶证书持久信任及 WSS 的支持各异，必要时使用受管证书策略。
+2. 生成的 ECDSA 自签名证书有效期一年，包括 localhost、回环、本机符合条件的接口地址和主机名，以及 `--san` 指定的附加名称。证书对网络可见，其中的主机名和内网地址也可能被看到。证书私钥只存入加密记录。普通重启沿用现有证书。运行中每 12 小时检查一次，启动时也会检查。剩余有效期不超过 14 天时重新签发，更换指纹。
+3. IP 变化后核对现有证书的覆盖地址。需要提前换证或改动附加地址时，安排停机，`--san` 列出所有仍需保留的附加地址。若更换监听 IP，还要修改 `--bind`。通知所有管理人员重新独立核对和更新信任。
+
+```sh
+sudo /usr/local/bin/portal stop
+sudo /usr/local/bin/portal cert --renew --san=10.60.0.10,portal.internal
+sudo /usr/local/bin/portal start
+```
+
+## 服务管理和卸载
+
+在已安装的程序上不带参数等同 `status`。使用下载的其他副本执行本地维护时需加 `--system`，例如 `sudo ./portal cert --system`。服务生命周期命令本身总是操作受管实例。不要把它们指向生产机上的其他应用。
+
+```sh
+sudo /usr/local/bin/portal status
+sudo /usr/local/bin/portal stop
+sudo /usr/local/bin/portal start
+sudo /usr/local/bin/portal restart
+sudo journalctl -u portal.service --since today --no-pager
+```
+
+- **变更前**　保存受管网络参数、证书指纹和外部审计检查点。先[离线备份并校验](RECOVERY.md)。明确维护窗口。停止、升级或重启会中断管理会话、传输和所有 SSH 终端。
+- **升级**　校验新下载程序，放在受管路径以外，用新程序执行 `sudo ./portal-new upgrade`。**不要直接覆盖正在安装的文件**。升级会检查受管文件、停服校验数据并更新程序，保留未指定的网络配置和原来的运行或停止状态。
+- **修改配置**　例如 `sudo /usr/local/bin/portal configure --web-cidr=10.60.0.0/16`。修改后检查实际管理网连通性。显式传空值会恢复对应的宽松默认值。
+- **回退**　升级或配置变更失败会尝试恢复旧版。保留最近一次受管变更前的程序与网络设置，可执行 `sudo /usr/local/bin/portal rollback`。若提示中断，按错误提示用受信副本执行 `sudo ./portal rollback`。回退不还原数据库、主密钥或证书。出现未知散列、记录损坏等情况应保留现场、核对备份，避免强制覆盖。
+- **卸载**　执行 `sudo /usr/local/bin/portal uninstall`。命令核对安装记录后停用服务，移除受管程序、主单元、安装记录与受管回退文件，保留数据库、证书、主密钥和管理员自定义文件。无远程卸载或清除密钥接口。销毁旧主机时，按组织的退役程序另外处置数据和备份。
+- **重装**　用下载副本重新执行 `sudo ./portal install` 并重新指定 `--bind`、`--web-cidr` 和 `--ssh-cidr`。沿用保留数据时不要传 `--admin` 或 `--password-stdin`。若首次安装因监听地址等原因未启动，排除原因后也应先核对是否已初始化。
+
+## 独立运行
+
+以下示例在专用用户自己的目录中分开管理状态和密钥。新目录和密钥会按需创建。密钥目录和状态目录须私有。将状态放在非共享的本地文件系统上，不要同时从多个进程打开同一数据库。
+
+```sh
+./portal init --data-dir="$HOME/portal-state" --key-file="$HOME/portal-secrets/master.key"
+./portal serve --data-dir="$HOME/portal-state" --key-file="$HOME/portal-secrets/master.key" \
+  --bind=127.0.0.1 --ssh-cidr=10.80.2.0/24
+```
+
+`run` 合并上述两步，已有实例只启动。独立运行时每次启动都要传相同的路径、监听及网段参数。`install` 不会迁移当前目录的独立实例。需要迁移时，请按[恢复到新主机](RECOVERY.md#从快照恢复到空目录)操作。
+
 ## 核验 HTTPS 入口
 
 `portal status` 检查 systemd 服务状态。`portal health` 通过固定端口 11888 实际连接一次登录页和匿名会话接口。两者都可在线使用。检查不会带密码或 Cookie，不读取主密钥，不接触节点，也不会尝试管理员登录。需要准确的系统时钟。
