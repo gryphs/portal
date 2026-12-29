@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { Workspace as Dock, useWorkspaceRef, TabsetMaximizeButton, type TabNode, type WorkspaceNode } from 'react-resizable-panels'
+import { Workspace as Dock, Separator, useWorkspaceRef, TabsetMaximizeButton, type TabNode, type WorkspaceNode } from 'react-resizable-panels'
 import {
   Check, ChevronDown, Columns2, CornerDownLeft, FolderOpen, Keyboard, Maximize, Minimize,
   PanelLeft, Plus, Rows2, Server, Settings2, SquareTerminal, X,
@@ -36,6 +36,16 @@ const PaneContext = createContext<TerminalContext | null>(null)
 export const useTerm = () => useContext(PaneContext)!
 function flatten(node:WorkspaceNode<Target>):Tab[] {
   return node.type === 'tabset' ? node.tabs : node.children.flatMap(flatten)
+}
+function tabsetFor(node:WorkspaceNode<Target>,tabID:string):string|undefined {
+  if(node.type==='tabset')return node.tabs.some(t=>t.id===tabID)?node.id:undefined
+  for(const child of node.children){
+    const id=tabsetFor(child,tabID)
+    if(id)return id
+  }
+}
+function selectedTabs(node:WorkspaceNode<Target>):string[] {
+  return node.type==='tabset'?[node.selectedId || node.tabs[0]?.id].filter(Boolean):node.children.flatMap(selectedTabs)
 }
 const initial = {version:1 as const,root:{type:'tabset' as const,id:'root',tabs:[]}}
 const renderPane = (tab:Tab) => <TerminalPane tab={tab}/>
@@ -75,7 +85,8 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
     if (tabs.length>=16) { toast.error('最多同时打开 16 个终端标签');onRequestDone();return }
     const {id,name,address,port,user,revision,fingerprint}=request.node
     const tab:Tab={id:request.id,title:name,data:{id,name,address,port,user,revision,fingerprint}}
-    const group=dock.getActiveTabsetId()
+    const model=dock.getModel()
+    const group=tabsetFor(model.root,focused)||dock.getActiveTabsetId()||(model.root.type==='tabset'?model.root.id:undefined)
     if (request.side && dock.getModel().maximizedTabsetId) dock.restoreTabset()
     const ok=dock.addTab(tab, group && tabs.length && request.side
       ? {target:{tabsetId:group,region:request.side},select:true}
@@ -83,7 +94,7 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
     if (ok) setFocused(tab.id)
     else toast.error('当前布局没有足够的分屏空间，请尝试新标签')
     onRequestDone()
-  },[request,active,ref,onRequestDone,tabs.length])
+  },[request,active,ref,onRequestDone,tabs.length,focused])
   const select=useCallback((id:string)=>{setFocused(id)},[])
   useEffect(()=>{
     if (active && node) choose(node)
@@ -101,11 +112,11 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
     if (!active) return
     function key(e:KeyboardEvent) {
       if (document.querySelector('[role=dialog]') || e.isComposing) return
-      if (e.altKey && /^[1-9]$/.test(e.key) && tabs[Number(e.key)-1]) {
+      if (e.altKey && !e.ctrlKey && !e.shiftKey && /^[1-9]$/.test(e.key) && tabs[Number(e.key)-1]) {
         e.preventDefault()
         activate(tabs[Number(e.key)-1].id)
       }
-      if (e.altKey && !e.shiftKey && e.key.toLowerCase()==='t') {
+      if (e.altKey && !e.ctrlKey && !e.shiftKey && e.key.toLowerCase()==='t') {
         e.preventDefault()
         add()
       }
@@ -159,19 +170,20 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
             onModelChanged={model=>{
               const list=flatten(model.root)
               setTabs(list)
-              setFocused(id=>list.some(tab=>tab.id===id)?id:list[0]?.id || '')
+              const visible=selectedTabs(model.root)
+              setFocused(id=>visible.includes(id)?id:visible[0] || '')
             }}
-            renderTab={(tab,props)=><div {...props} title={connection(tab.data)} onDoubleClick={()=>rename(tab)}>
+            renderTab={(tab,props)=><div {...props} onClickCapture={e=>{if (!(e.target as Element).closest('.tab-close')) select(tab.id)}} title={connection(tab.data)} onDoubleClick={()=>rename(tab)}>
               <span className={cx('dot','phase-'+(phases[tab.id]||'connecting'))} title={names[phases[tab.id]||'connecting']}/>
               <span className="tab-title truncate">{tab.title}</span>
-              <button type="button" className="tab-close" aria-label={'关闭 '+tab.title} onClick={()=>close(tab)}><X/></button>
+              <button type="button" className="tab-close" aria-label={'关闭 '+tab.title} onPointerDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();void close(tab)}}><X/></button>
             </div>}
             renderTabsetToolbar={()=>tabs.length>0?<>
               <button type="button" aria-label="添加终端标签" title="添加终端标签" onClick={add}><Plus/></button>
               <TabsetMaximizeButton title={s=>s.isMaximized?'恢复分屏':'最大化窗格'}>{s=>s.isMaximized?<Minimize/>:<Maximize/>}</TabsetMaximizeButton>
             </>:null}
             renderTabContent={renderPane}
-            renderSeparator={orientation=><div className={cx('dock-divider',orientation)}/>}
+            renderSeparator={orientation=><Separator className={cx('dock-divider',orientation)}/>}
             renderEmptyTabset={()=><Welcome onKeys={()=>setKeys(true)}/>}
           />
         </div>

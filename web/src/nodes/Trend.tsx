@@ -25,7 +25,9 @@ export function Trend({data,now,loading,error,retry,fleet}:Props) {
   const id=useId().replace(/[^a-z0-9]/gi,'')
   const sample=useMemo(()=>{
     const last=Math.max(now,data?.length?Date.parse(data.at(-1)!.at):0)
-    const start=last-Number(windowSize)*60_000
+    const limit=last-Number(windowSize)*60_000
+    const first=data?.length?Date.parse(data[0].at):limit
+    const start=Math.max(limit,Math.min(first-5_000,last-100_000))
     const points:(Partial<ChartPoint> & {ms:number})[]=[]
     for(const p of data||[]) {
       const ms=Date.parse(p.at)
@@ -34,7 +36,11 @@ export function Trend({data,now,loading,error,retry,fleet}:Props) {
       if(previous&&ms-previous.ms>55_000) points.push({ms:previous.ms+20_000})
       points.push(p.samples===0?{ms}:{...p,ms})
     }
-    return {start,last,points}
+    const span=last-start
+    const interval=span<=150_000?30_000:span<=360_000?60_000:span<=960_000?180_000:600_000
+    const ticks:number[]=[]
+    for(let i=Math.ceil(start/interval)*interval;i<=last;i+=interval)ticks.push(i)
+    return {start,last,points,ticks,seconds:interval<60_000}
   },[data,now,windowSize])
   const showData=sample.points.some(p=>'cpu' in p)
   const traffic=view==='traffic'
@@ -60,7 +66,7 @@ export function Trend({data,now,loading,error,retry,fleet}:Props) {
             </linearGradient>)}</defs>
             <CartesianGrid stroke="var(--line)" strokeDasharray="4 5" vertical={false}/>
             <XAxis tick={{fontSize:11,fill:'var(--muted)'}} tickMargin={10} dataKey="ms" minTickGap={36}
-              type="number" domain={[sample.start,sample.last]} axisLine={false} tickLine={false} tickFormatter={ms=>clock(new Date(ms).toISOString(),false)}/>
+              type="number" domain={[sample.start,sample.last]} ticks={sample.ticks} axisLine={false} tickLine={false} tickFormatter={ms=>clock(new Date(ms).toISOString(),sample.seconds)}/>
             <YAxis tick={{fontSize:11,fill:'var(--muted)'}} allowDecimals={traffic} width={traffic?86:46} tickMargin={6} tickLine={false} axisLine={false}
               domain={[0,traffic?'auto':100]} tickFormatter={v=>traffic?bytes(Number(v),0):v+'%'} ticks={traffic?undefined:[0,25,50,75,100]}/>
             <Tooltip isAnimationActive={false} cursor={{stroke:'var(--subtle)',strokeDasharray:'4 4'}} content={({active,payload})=>{
@@ -70,7 +76,7 @@ export function Trend({data,now,loading,error,retry,fleet}:Props) {
                 {series.map(([key,name,color])=><div className="row" key={key}><span className="inline"><i style={{background:color}}/>{name}</span><b>{format(p[key])}</b></div>)}</div>
             }}/>
             {series.map(([key,title,color])=><Area key={key} type="monotone" dataKey={key} name={title} stroke={color} fill={'url(#'+id+key+')'} strokeWidth={2}
-              isAnimationActive={false} dot={sample.points.length<3?{r:3,strokeWidth:1,fill:color}:false} activeDot={{r:4,stroke:'var(--surface)',strokeWidth:2}}/>)}
+              isAnimationActive={false} dot={sample.points.filter(p=>p.at).length<3?{r:3,strokeWidth:1,fill:color}:false} activeDot={{r:4,stroke:'var(--surface)',strokeWidth:2}}/>)}
           </AreaChart>
         </ResponsiveContainer>}
     </div>

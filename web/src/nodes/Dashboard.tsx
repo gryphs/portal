@@ -62,7 +62,7 @@ function StatusChart({nodes}:{nodes:Host[]}) {
 
 function Fleet() {
   const {me,hosts,edit,refresh,hostsError,loading,refreshing}=useWorkspace()
-  const history=useQuery({queryKey:['host','fleet'],queryFn:({signal})=>api<ChartPoint[]>('metrics',{signal}),enabled:hosts.length>0,refetchInterval:20_000})
+  const history=useQuery({queryKey:['host','fleet',hosts.some(h=>h.state.current)],queryFn:({signal})=>api<ChartPoint[]>('metrics',{signal}),enabled:hosts.length>0,refetchInterval:20_000})
   const online=hosts.flatMap(h=>h.state.status==='online'&&h.state.current?[h.state.current]:[])
   const total=(fn:(m:Snapshot)=>number)=>online.reduce((sum,m)=>sum+fn(m),0)
   const avg=(fn:(m:Snapshot)=>number)=>online.length?total(fn)/online.length:undefined
@@ -86,7 +86,7 @@ function Fleet() {
           <Metric icon={HardDrive} label="根分区使用率" color="var(--aqua)" value={disk?diskUsed/disk*100:undefined} note={disk?bytes(diskUsed)+' / '+bytes(disk):'暂无采样'}/>
         </div>
         <div className="trend-grid">
-          <Trend fleet data={history.data} now={history.dataUpdatedAt} loading={history.isPending} error={history.error} retry={history.refetch}/>
+          <Trend fleet data={history.data} now={last?Date.parse(last):history.dataUpdatedAt} loading={history.isPending} error={history.error} retry={history.refetch}/>
           <StatusChart nodes={hosts}/>
         </div>
         <NodeTable compact/>
@@ -123,7 +123,7 @@ function NodeDetail({node}:{node:Host}) {
         <Metric icon={Clock3} label="连续运行" color="var(--green)" note={current.processes+' 个进程'}><span className="stat-uptime">{duration(current.uptime)}</span></Metric>
       </div>}
       <div className="trend-grid">
-        <Trend data={details?.history} now={data.dataUpdatedAt} loading={data.isPending} error={data.error} retry={data.refetch}/>
+        <Trend data={details?.history} now={node.state.checked?Date.parse(node.state.checked):data.dataUpdatedAt} loading={data.isPending} error={data.error} retry={data.refetch}/>
         <section className="card">
           <CardHeading title="系统负载"><span className="small muted">{clock(current?.at)}</span></CardHeading>
           <div className="card-body">

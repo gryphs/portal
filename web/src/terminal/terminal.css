@@ -29,6 +29,15 @@
 .rail-host.current b,.rail-host.current svg { color: var(--blue) }
 .dock-frame { min-width: 0; min-height: 0; flex: 1; overflow: hidden }
 .term-dock { width: 100%; height: 100% }
+.dock-group { height: 100%; width: 100%; display: flex; flex-direction: column; overflow: hidden }
+.dock-head { display: flex; flex: 0 0 40px; min-width: 0 }
+.dock-tabs { display: flex; overflow: auto hidden; align-items: stretch }
+.dock-tab { flex: 0 0 auto; white-space: nowrap }
+.dock-toolbar { flex-shrink: 0 }
+.dock-panels { flex: 1; min-height: 0; min-width: 0; overflow: hidden }
+.dock-content { width: 100%; height: 100%; overflow: hidden }
+.dock-divider { flex-shrink: 0 }
+.dock-divider[data-separator='active'] { background: var(--primary) }
 .dock-group { min-height: 0; min-width: 0; background: var(--bg); container: pane / inline-size }
 .dock-head { background: var(--sidebar); min-height: 40px; border-bottom: 1px solid var(--line); align-items: stretch }
 .dock-head:has(.dock-tabs:empty) { display: none !important }
@@ -133,3 +142,6 @@
   .workbar .session-chooser svg { display: none }
   .term-settings .segments button { padding: 4px 8px }
 }
+.dock-group:has(.term-pane.front) .dock-tab[aria-selected=true]::before { background: var(--primary-hover) }
+.dock-divider[data-separator='hover'],.dock-divider:focus-visible { background: var(--blue) }
+.xterm-root .xterm-viewport { background-color: transparent !important }

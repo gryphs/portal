@@ -68,7 +68,7 @@ export async function api<T = void>(path: string, opts: Options = {}): Promise<T
     const err = failure(body, res.status, opts.quiet || sessionAtStart !== csrf)
     // Only the pre-operation proof gate can cause a repeat. A transport
     // failure never triggers replay of an SSH operation.
-    if (err.code === 'verify' && opts.verify !== false && promptForProof && await promptForProof()) {
+    if (err.code === 'verify' && opts.verify !== false && sessionAtStart === csrf && !opts.signal?.aborted && promptForProof && await promptForProof()) {
       if (sessionAtStart !== csrf) throw new APIError('expired', '会话已切换，请重新确认')
       return api<T>(path, { ...opts, verify: false })
     }

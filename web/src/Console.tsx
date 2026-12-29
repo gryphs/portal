@@ -148,7 +148,7 @@ export function Console({ session: me, light, toggle, logout, signedOut, showRec
     const key = (e:KeyboardEvent) => {
       if (e.key==='Escape') {
         if (mobile) {setMobile(false);return}
-        if (full && !document.querySelector('[role=dialog]')) setFull(false)
+        if (full && !(e.target as Element)?.closest('.xterm') && !document.querySelector('[role=dialog]')) setFull(false)
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='k') {
         if (isTerm && !e.shiftKey && !e.metaKey && (e.target as Element)?.closest('.xterm')) return

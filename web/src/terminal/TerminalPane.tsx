@@ -26,7 +26,7 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
   const parent=useParentTabState()
   const setState=useParentTabsetState()
   const shown=active&&!!parent?.isVisible
-  const front=shown&&(!!setState?.isActive || focused===tab.id)
+  const front=shown&&focused===tab.id
   const el=useRef<HTMLDivElement>(null)
   const engine=useRef<TerminalEngine | null>(null)
   const [phase,setPhase]=useState<Phase>('connecting')
@@ -93,7 +93,6 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
         setPhase(value)
         setHint(detail || '')
         status(tab.id,value)
-        if (value==='open') focus()
       },
       size:setSize,
       bell:()=>{setBell(true);clearTimeout(bellTimer);bellTimer=window.setTimeout(()=>setBell(false),300)},
@@ -112,7 +111,7 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
   useEffect(()=>{
     if (shown) engine.current?.resize()
     if (front && !searchOpen && !multiline && !snips) focus()
-  },[shown,front,searchOpen,multiline,snips])
+  },[shown,front,searchOpen,multiline,snips,open])
   useEffect(()=>{
     if (shown && setState?.isActive) select(tab.id)
   },[shown,setState?.isActive,tab.id,select])
@@ -144,7 +143,7 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
     term.focus()
   }
   return <section className={cx('term-pane',front&&'front',bell&&'ring-bell')} style={{background:code.background}}
-    aria-label={'终端 '+target.name} onPointerDown={()=>select(tab.id)}>
+    aria-label={'终端 '+target.name} onPointerDown={()=>select(tab.id)} onFocusCapture={()=>select(tab.id)}>
     <div className="term-view" onContextMenu={e=>{
       if (e.shiftKey) return
       e.preventDefault()

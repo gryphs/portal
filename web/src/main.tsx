@@ -30,7 +30,7 @@ function Portal() {
   const [expired,setExpired] = useState(false)
   const [proof,setProof] = useState(false)
   const [idle,setIdle] = useState(false)
-  const resolveProof = useRef<((result:boolean)=>void) | null>(null)
+  const proofWaiters = useRef<((result:boolean)=>void)[]>([])
   const current = useRef<Session | null>(null)
 
   useEffect(() => {
@@ -51,8 +51,7 @@ function Portal() {
   }, [])
   const finishProof = useCallback((v:boolean) => {
     setProof(false)
-    resolveProof.current?.(v)
-    resolveProof.current = null
+    for (const done of proofWaiters.current.splice(0)) done(v)
   }, [])
   const clear = useCallback((timedOut = false) => {
     current.current = null
@@ -66,8 +65,8 @@ function Portal() {
   }, [finishProof])
   useEffect(() => {
     registerProofPrompt(() => new Promise(resolve => {
-      if (resolveProof.current) { resolve(false); return }
-      resolveProof.current = resolve
+      if (!current.current) { resolve(false); return }
+      proofWaiters.current.push(resolve)
       setProof(true)
     }))
     const expired = () => clear(true)
