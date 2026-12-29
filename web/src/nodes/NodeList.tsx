@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import {
   ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, Check, Copy, Ellipsis, Folder, HardDrive, KeyRound, LayoutGrid,
@@ -229,14 +229,19 @@ function BatchOpen({hosts,clear}:{hosts:Host[];clear:()=>void}){
   </div>
 }
 
+const CredentialReport=lazy(()=>import('./CredentialReport'))
+
 export function NodeList() {
+  const [check,setCheck]=useState(false)
   const {hosts,me,edit,refresh,location,hostsError,loading,refreshing}=useWorkspace()
   const online=hosts.filter(n=>n.state.status==='online').length
   return <>
     <Heading title="节点管理" note={`共 ${hosts.length} 个节点 · ${online} 个在线`}>
+      {me.profile.role==='admin'&&!!hosts.length&&<Button icon={KeyRound} onClick={()=>setCheck(true)}>凭据盘点</Button>}
       <Button icon={RefreshCw} busy={refreshing} onClick={refresh}>刷新</Button>
       {me.profile.role==='admin'&&<Button icon={Plus} variant="primary" onClick={()=>edit()}>添加节点</Button>}
     </Heading>
+    {check&&me.profile.role==='admin'&&<Suspense fallback={<Loading/>}><CredentialReport close={()=>setCheck(false)}/></Suspense>}
     {loading?<Loading/>:hostsError?<ErrorState error={hostsError} retry={refresh}/>:hosts.length?<NodeTable key={JSON.stringify([location.target,location.group])} initialFilter={location.target} initialGroup={location.group}/>:<Welcome/>}
   </>
 }

@@ -95,6 +95,22 @@ async function provision(page:Page) {
   await expect(page.getByRole('heading',{name:'集群概览'})).toBeVisible()
 }
 
+async function credentials(page:Page) {
+  const d=page.getByRole('dialog')
+  await nav(page,'节点管理')
+  await button(page,'凭据盘点').click()
+  await expect(d.locator('.credential-item')).toHaveCount(6)
+  await button(d,'检查凭据 '+api.name).click()
+  await expect(d.locator('.credential-key')).toHaveCount(2)
+  await expect(d.locator('.credential-body')).toContainText(api.fingerprint)
+  await expect(d.locator('.credential-body')).not.toContainText('PRIVATE KEY')
+  await d.getByRole('combobox',{name:'检查项目'}).selectOption('password')
+  await expect(d.locator('.credential-item')).toHaveCount(3)
+  await d.getByRole('combobox',{name:'复核天数'}).selectOption('30')
+  await expect(d.getByText('没有匹配的节点')).toBeVisible()
+  await button(d,'关闭').last().click()
+}
+
 async function trends(page:Page) {
   const d=page.getByRole('dialog')
   await page.getByRole('combobox',{name:'分组',exact:true}).selectOption({label:'生产环境'})
@@ -718,6 +734,7 @@ test('standalone HTTPS • multi-host administration',async({page})=>{
   // A new document isolates failures, while one in-memory login avoids
   // storing cookies or exercising the login throttle in unrelated checks.
   for(const [name,run] of [
+    ['admin SSH credential inventory and review filters',credentials],
     ['scoped rollups, chart inspection and CSV export',trends],
     ['WSS, focus, split, drag, search, paste, navigation and close',terminal],
     ['SFTP file editing, compare, download, move and delete',files],
