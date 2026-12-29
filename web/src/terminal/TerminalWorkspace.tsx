@@ -52,7 +52,7 @@ function selectedTabs(node:WorkspaceNode<Target>):string[] {
 }
 const initial = {version:1 as const,root:{type:'tabset' as const,id:'root',tabs:[]}}
 const renderPane = (tab:Tab) => <TerminalPane tab={tab}/>
-const names: Record<Phase,string> = { connecting:'正在连接',open:'已连接',closed:'已断开',error:'连接失败' }
+const names: Record<Phase,string> = { connecting:'正在连接',recovering:'正在恢复原会话',open:'已连接',closed:'已断开',error:'连接失败' }
 
 export default function TerminalWorkspace({request,onRequestDone,active,full,setFull,onCount}:Props) {
   const {hosts,connect,pick,go,choose}=useWorkspace()
@@ -111,7 +111,7 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
     setPhases(old=>old[id]===phase?old:{...old,[id]:phase})
   },[])
   const close=useCallback(async (tab:Tab)=>{
-    if (phases[tab.id]==='open' && !await confirm({title:'关闭 SSH 会话？',description:<>即将断开 <b>{tab.title}</b> 与 <code>{connection(tab.data)}</code> 的连接。未保存的工作可能丢失。</>,danger:true,confirm:'关闭会话'})) return
+    if ((phases[tab.id]==='open'||phases[tab.id]==='recovering') && !await confirm({title:'关闭 SSH 会话？',description:<>即将断开 <b>{tab.title}</b> 与 <code>{connection(tab.data)}</code> 的连接。未保存的工作可能丢失。</>,danger:true,confirm:'关闭会话'})) return
     ref.current?.closeTab(tab.id)
   },[confirm,phases,ref])
   const rename=useCallback((tab:Tab)=>{setNewName(tab.title || tab.data.name);setRenaming(tab)},[])
@@ -299,6 +299,7 @@ function TerminalSettings({onClose,onKeys}:{onClose:()=>void;onKeys:()=>void}) {
       <div><span>光标样式</span><Segments<TerminalPrefs['cursor']> label="光标样式" value={prefs.cursor} options={[['block','方块'],['bar','竖线'],['underline','下划线']]} onChange={cursor=>change({cursor})}/></div>
       <div><span>光标闪烁</span><Toggle label="光标闪烁" checked={prefs.blink} onChange={blink=>change({blink})}/></div>
       <div><span>回滚缓冲区</span><Select label="回滚缓冲区" value={String(prefs.scrollback)} choices={[1000,5000,10000,20000].map(n=>[String(n),n.toLocaleString()+' 行'])} onChange={v=>change({scrollback:Number(v)})}/></div>
+      <div><span>短时断线保护<small>对新连接生效，断网后最多保留原终端 45 秒。关闭页面无法接回。</small></span><Toggle label="短时断线保护" checked={prefs.protect} onChange={protect=>change({protect})}/></div>
       <div><span>WebGL 硬件加速<small>不可用时自动使用标准渲染</small></span><Toggle label="WebGL 硬件加速" checked={prefs.webgl} onChange={webgl=>change({webgl})}/></div>
     </div>
     <Actions><Button icon={Keyboard} variant="ghost" onClick={onKeys}>快捷键</Button><Button variant="primary" onClick={onClose}>完成</Button></Actions>

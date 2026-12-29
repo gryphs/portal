@@ -4,13 +4,13 @@ import { SearchAddon } from '@xterm/addon-search'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import type { WebglAddon } from '@xterm/addon-webgl'
 import { toast } from 'sonner'
-import { message, post } from '../api'
+import { TerminalLink } from './connection'
 import { download, remember, setting } from '../format'
 import type { NodeInfo } from '../model'
 import '@xterm/xterm/css/xterm.css'
 
 export type Target = Pick<NodeInfo,'id'|'name'|'address'|'user'|'port'|'revision'|'fingerprint'>
-export type Phase = 'connecting' | 'open' | 'closed' | 'error'
+export type Phase = 'connecting' | 'recovering' | 'open' | 'closed' | 'error'
 export type TerminalAction = 'search' | 'copy' | 'paste' | 'duplicate' | 'split' | 'close' | 'zoomIn' | 'zoomOut' | 'zoomReset'
 export interface Hooks {
   status: (state:Phase, hint?:string, id?:string)=>void
@@ -46,6 +46,7 @@ export type TerminalPrefs = {
   cursor:'block'|'bar'|'underline'
   blink:boolean
   webgl:boolean
+  protect:boolean
   scrollback:number
 }
 export function preferences():TerminalPrefs {
@@ -57,6 +58,7 @@ export function preferences():TerminalPrefs {
     fontSize:Number.isInteger(size)&&size>=10&&size<=24 ? size : 14,
     palette:palette==='graphite'||palette==='paper'?palette:'midnight',
     cursor:cursor==='bar'||cursor==='underline'?cursor:'block',
+    protect:setting('term.recover','yes')==='yes',
     blink:setting('term.blink','yes')==='yes', webgl:setting('term.webgl','no')==='yes',
     scrollback:[1000,5000,10000,20000].includes(lines)?lines:5000,
   }
@@ -66,6 +68,7 @@ export function savePreferences(p:TerminalPrefs) {
   remember('term.palette',p.palette)
   remember('term.cursor',p.cursor)
   remember('term.blink',p.blink?'yes':'no')
+  remember('term.recover',p.protect?'yes':'no')
   remember('term.webgl',p.webgl?'yes':'no')
   remember('term.lines',String(p.scrollback))
 }
@@ -102,14 +105,10 @@ export class TerminalEngine {
   private readonly target: Target
   private gpu?: WebglAddon
   private gpuRequested = false
-  private socket?: WebSocket
-  private abort?: AbortController
-  private fitFrame = 0
-  private ackTimer = 0
-  private parsed = 0
-  private disposed = false
-  private ready = false
-  private generation = 0
+  private link?:TerminalLink
+  private protect=true
+  private fitFrame=0
+  private disposed=false
 
   constructor(element:HTMLDivElement,target:Target,options:TerminalPrefs,hooks:Hooks) {
     this.element=element
@@ -131,13 +130,13 @@ export class TerminalEngine {
     // Remote programs have no implicit access to the browser clipboard.
     t.parser.registerOscHandler(52,()=>true)
     t.open(element)
-    t.onData(value=>this.send(encoder.encode(value)))
-    t.onBinary(value=>this.send(Uint8Array.from(value,c=>c.charCodeAt(0)&255)))
+    t.onData(value=>this.link?.send(encoder.encode(value)))
+    t.onBinary(value=>this.link?.send(Uint8Array.from(value,c=>c.charCodeAt(0)&255)))
     t.onBell(hooks.bell)
     t.onScroll(()=>{ const b=t.buffer.active; hooks.scroll(b.viewportY>=b.baseY) })
     t.onResize(size=>{
       hooks.size(size)
-      if (this.ready) this.control({type:'resize',...size})
+      this.link?.resize()
     })
     this.search.onDidChangeResults(e=>hooks.results(e.resultIndex+1,e.resultCount))
     t.attachCustomKeyEventHandler(event=>{
@@ -168,6 +167,7 @@ export class TerminalEngine {
 
   apply(options:TerminalPrefs) {
     const t=this.terminal
+    this.protect=options.protect
     t.options.fontSize=options.fontSize
     t.options.cursorStyle=options.cursor
     t.options.cursorBlink=options.blink
@@ -210,88 +210,12 @@ export class TerminalEngine {
       this.terminal.resize(Math.max(2,Math.min(500,dims.cols)),Math.max(1,Math.min(250,dims.rows)))
     }
   }
-  private control(payload:unknown) {
-    if (this.socket?.readyState===WebSocket.OPEN) this.socket.send(JSON.stringify(payload))
-  }
-  private send(bytes:Uint8Array<ArrayBuffer>) {
-    const ws=this.socket
-    if (!this.ready || ws?.readyState!==WebSocket.OPEN) return
-    if (bytes.length>512*1024 || ws.bufferedAmount>1024*1024) {
-      toast.error('输入过大或连接拥堵，请拆分输入，或通过文件管理上传')
-      return
-    }
-    for (let i=0;i<bytes.length;i+=16384) ws.send(bytes.subarray(i,i+16384))
-  }
-  private ack=()=>{
-    clearTimeout(this.ackTimer)
-    this.ackTimer=0
-    if (this.parsed) this.control({type:'ack',bytes:this.parsed})
-    this.parsed=0
-  }
-  private stop() {
-    this.generation++
-    this.ready=false
-    this.terminal.options.disableStdin=true
-    this.abort?.abort()
-    this.socket?.close()
-    this.socket=undefined
-    clearTimeout(this.ackTimer)
-    this.ackTimer=0
-    this.parsed=0
-  }
-  async connect(){
-    this.stop()
-    const gen=this.generation
-    const controller=new AbortController()
-    this.abort=controller
-    this.hooks.status('connecting')
+  connect(){
+    this.link?.stop()
     this.fitNow()
-    const t=this.terminal
-    if (gen>1) { t.reset(); t.clear() }
-    let finished=false
-    const report=(state:Phase, hint?:string,id?:string) => {
-      if (gen!==this.generation || this.disposed || finished) return
-      this.ready=state==='open'
-      t.options.disableStdin=!this.ready
-      this.hooks.status(state,hint,id)
-      if (state==='error'||state==='closed') finished=true
-    }
-    try {
-      const grant=await post<{ticket:string}>('hosts/'+this.target.id+'/terminal/ticket',{
-        revision:this.target.revision,rows:t.rows,cols:t.cols,flow:true,
-      },{signal:controller.signal})
-      if (this.disposed||gen!==this.generation) return
-      const url='wss://'+location.host+'/api/hosts/'+this.target.id+'/terminal'
-      const ws=new WebSocket(url,['portal.v1','ticket.'+grant.ticket])
-      this.socket=ws
-      ws.binaryType='arraybuffer'
-      ws.onmessage=event=>{
-        if (this.disposed||gen!==this.generation||finished) return
-        if (event.data instanceof ArrayBuffer) {
-          const length=event.data.byteLength
-          t.write(new Uint8Array(event.data),()=>{
-            if (this.disposed||gen!==this.generation||finished) return
-            this.parsed+=length
-            if (this.parsed>=96*1024) this.ack()
-            else if (!this.ackTimer) this.ackTimer=window.setTimeout(this.ack,80)
-          })
-          return
-        }
-        try {
-          const v=JSON.parse(event.data)
-          if (v.type==='ready') {
-            report('open',undefined,v.id)
-            this.control({type:'resize',rows:t.rows,cols:t.cols})
-          } else if (v.type==='latency'&&Number.isFinite(v.ms)) this.hooks.latency(v.ms)
-          else if (v.type==='error') report('error',v.message || 'SSH 连接未成功建立')
-          else if (v.type==='exit') report('closed',v.code===0?'远程会话已结束':'远程进程已退出，状态码 '+v.code)
-        } catch { report('error','收到无效的终端消息');ws.close() }
-      }
-      ws.onerror=()=>report('error','WSS 连接失败，请核对 HTTPS 证书和网络状态')
-      ws.onclose=()=>report('closed','连接已断开')
-    } catch (err) {
-      if (!controller.signal.aborted) report('error',message(err))
-    }
+    if(this.link){this.terminal.reset();this.terminal.clear()}
+    this.link=new TerminalLink(this.terminal,this.target,this.hooks,this.protect)
+    this.link.start()
   }
   async copy() {
     if (!this.terminal.hasSelection()) {toast.info('请先选中要复制的终端文本');return}
@@ -325,10 +249,10 @@ export class TerminalEngine {
     download(new Blob([lines.join('\n').trimEnd()+'\n'],{type:'text/plain;charset=utf-8'}),this.target.name+'-'+new Date().toISOString().slice(0,10)+'.txt')
   }
   focus(){if (!this.disposed) this.terminal.focus()}
-  disconnect(){this.stop();this.hooks.status('closed','已主动断开')}
+  disconnect(){this.link?.stop();this.hooks.status('closed','已主动断开')}
   dispose(){
     this.disposed=true
-    this.stop()
+    this.link?.stop()
     this.observer.disconnect()
     this.element.removeEventListener('paste',this.onPaste,true)
     cancelAnimationFrame(this.fitFrame)

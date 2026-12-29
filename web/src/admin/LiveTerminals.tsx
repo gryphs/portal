@@ -10,7 +10,7 @@ import './live.css'
 
 interface TerminalInfo {
   id:string; account:string; ip:string; hostID:string; host:string; target:string
-  started:string; connected:boolean; current:boolean; latencyMs:number; cols:number; rows:number
+  started:string; detachedUntil?:string; connected:boolean; current:boolean; latencyMs:number; cols:number; rows:number
 }
 
 export function LiveTerminals({switchTo}:{switchTo?:(id:string)=>void}){
@@ -51,7 +51,7 @@ export function LiveTerminals({switchTo}:{switchTo?:(id:string)=>void}){
       <div className="live-rows">
         {list.map(t=><article key={t.id} className="live-row">
           <div className="min-zero">
-            <div className="live-summary"><i className={cx('dot',t.connected?'positive':'muted')}/><b className="truncate">{t.host}</b>
+            <div className="live-summary"><i className={cx('dot',t.detachedUntil?'warning':t.connected?'positive':'muted')}/><b className="truncate">{t.host}</b>
               <span className="mono">{t.id.slice(0,8)}</span>
               {t.current&&<small>本次登录</small>}
             </div>
@@ -64,7 +64,7 @@ export function LiveTerminals({switchTo}:{switchTo?:(id:string)=>void}){
           <div className="live-measure">
             <span className="mono">{t.cols} × {t.rows}</span>
             <span className="inline small muted" title="浏览器到平台的 WSS 往返延迟">
-              <Wifi/>{!t.connected?'连接中':t.latencyMs?t.latencyMs+' ms':'等待心跳'}
+              <Wifi/>{t.detachedUntil?'断线保护中':!t.connected?'连接中':t.latencyMs?t.latencyMs+' ms':'等待心跳'}
             </span>
           </div>
           <div className="right-actions">

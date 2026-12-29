@@ -50,7 +50,7 @@
 .dock-group.active .dock-tab[aria-selected=true]::before { background: var(--primary-hover) }
 .dock-tab .tab-title { flex: 1 }
 .dock-tab .dot { width: 6px; height: 6px }
-.phase-connecting { color: var(--amber) }
+.phase-connecting,.phase-recovering { color: var(--amber) }
 .phase-open { color: var(--green) }
 .phase-error { color: var(--red) }
 .phase-closed { color: var(--subtle) }
@@ -84,6 +84,9 @@
 .term-pane.front .term-foot { background: var(--surface) }
 .term-coming,.term-closed { position: absolute; z-index: 6; background: var(--raised); color: var(--body); display: flex; align-items: center; gap: 10px; font: 12px/1.6 var(--font); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); box-shadow: var(--shadow); left: 50%; transform: translateX(-50%); bottom: 20px; width: max-content; max-width: calc(100% - 24px); justify-content: center; flex-wrap: wrap }
 .term-coming .lucide { color: var(--blue); height: 14px; width: 14px }
+.term-recovering { border-color: color-mix(in srgb,var(--amber) 39%,var(--line)) }
+.term-recovering > span { overflow-wrap: anywhere; max-width: 315px }
+.term-recovering .lucide { color: var(--amber) }
 .term-closed > span { max-width: 385px; word-break: break-word }
 .term-find { position: absolute; z-index: 7; top: 8px; right: 12px; background: var(--raised); border: 1px solid var(--strong-line); padding: 4px 5px 4px 12px; display: flex; align-items: center; border-radius: 8px; box-shadow: var(--shadow); max-width: calc(100% - 24px); gap: 2px; font-size: 13px }
 .term-find > .lucide { width: 14px; height: 14px; color: var(--subtle); margin-right: 4px }

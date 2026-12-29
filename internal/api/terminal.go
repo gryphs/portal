@@ -394,6 +394,9 @@ func (s *Server) readTerminal(ctx context.Context, ws *websocket.Conn, shell *ss
 			if len(b) > 256 || json.Unmarshal(b, &v) != nil {
 				return true
 			}
+			if v.Type == "close" {
+				return true
+			}
 			if v.Type == "ack" && ack != nil {
 				if !ack(v.Bytes) {
 					return true

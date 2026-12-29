@@ -94,7 +94,12 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
       latency:setLatency,
       status:(value,detail,id)=>{
         setSessionID(id||'')
-        if(value!=='open')setLatency(0)
+        if(value!=='open'){
+          setLatency(0)
+          setMultiline('')
+          setSnips(false)
+          setControl(false)
+        }
         setPhase(value)
         setHint(detail || '')
         status(tab.id,value,id)
@@ -179,9 +184,13 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
         <IconButton size="sm" label="关闭搜索" icon={X} onClick={hideSearch}/>
       </div>}
       {phase==='connecting' && <div className="term-coming" role="status"><LoaderCircle className="spin"/>正在连接 {target.name}…</div>}
+      {phase==='recovering'&&<div className="term-coming term-recovering" role="status">
+        <LoaderCircle className="spin"/><span>{hint}</span>
+        <Button size="sm" onClick={stop}>停止恢复</Button>
+      </div>}
       {disconnected && <div className="term-closed">
         <span>{hint || '连接已关闭'}</span>
-        {!stale ? <Button size="sm" icon={RefreshCw} onClick={()=>engine.current?.connect()}>重新连接</Button> :
+        {!stale ? <Button size="sm" icon={RefreshCw} onClick={async()=>{if(await confirm({title:'新建 SSH 会话？',description:<>即将在 <b>{target.name}</b> 上打开新的 shell 并清空当前回滚记录。不会重放之前的命令。</>,confirm:'重新连接'}))engine.current?.connect()}}>重新连接</Button> :
           node && !node.disabled && <Button size="sm" icon={PlusSquare} onClick={()=>connect(node)}>使用新配置连接</Button>}
         <Button size="sm" variant="ghost" onClick={()=>close(tab)}>关闭</Button>
       </div>}
