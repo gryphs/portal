@@ -127,6 +127,9 @@ export function NodeTable({compact=false,initialFilter=''}:{compact?:boolean;ini
     setPage(0)
     setChecked([])
   }
+  const checkbox=(n:Host)=>me.profile.role!=='viewer'&&<input aria-label={'选择 '+n.name} type="checkbox" checked={checked.includes(n.id)}
+    disabled={n.disabled||!canManage(me.profile,n.id)}
+    onChange={e=>setChecked(e.target.checked?[...checked,n.id]:checked.filter(id=>id!==n.id))}/>
   const eligible=rows.filter(h=>canManage(me.profile,h.id)&&!h.disabled)
   const checkedHosts=hosts.filter(n=>checked.includes(n.id)&&!n.disabled&&canManage(me.profile,n.id))
   const actions=(n:Host)=><div className="right-actions">
@@ -149,7 +152,7 @@ export function NodeTable({compact=false,initialFilter=''}:{compact?:boolean;ini
       <SearchBox value={q} onChange={v=>changeFilter(setQ,v)} placeholder="搜索名称、IP 或标签"/>
       <Select label="分组" value={group} onChange={v=>changeFilter(setGroup,v)} choices={[['','全部分组'],...groups.map((g):[string,string]=>[g,g])]}/>
       <Select label="状态" value={health} onChange={v=>changeFilter(setHealth,v)} choices={[['','全部状态'],['issue','需处理'],...statuses.map((s):[string,string]=>[s,healthNames[s]])]}/>
-      <IconButton label="只看收藏" icon={Star} aria-pressed={starred} className={cx('star-filter',starred&&'starred')} onClick={()=>{setStarred(!starred);setPage(0)}}/>
+      <IconButton label="只看收藏" icon={Star} aria-pressed={starred} className={cx('star-filter',starred&&'starred')} onClick={()=>{setStarred(!starred);setPage(0);setChecked([])}}/>
       <div className="grow"/>
       <Segments<'list'|'cards'> label="布局" value={view} options={[['list',<List aria-label="列表"/>],['cards',<LayoutGrid aria-label="卡片"/>]]}
         onChange={v=>{setView(v);remember('hosts.layout',v);setChecked([]);setPage(0)}}/>
@@ -158,30 +161,28 @@ export function NodeTable({compact=false,initialFilter=''}:{compact?:boolean;ini
     {!filtered.length?<Empty icon={Server} title="没有匹配的节点" note="尝试其他关键词或清除筛选条件。">
       <Button onClick={()=>{setQ('');setGroup('');setHealth('');setStarred(false)}}>清除筛选</Button>
     </Empty>:view==='list'?<div className="table-wrap">
-      <table className="data-table hosts-table">
+      <table className={cx('data-table hosts-table',compact&&'compact')}>
         <thead><tr>
           {!compact&&me.profile.role!=='viewer'&&<th className="select-col"><input type="checkbox" aria-label="选择本页可连接节点"
             checked={!!eligible.length&&eligible.every(h=>checked.includes(h.id))} disabled={!eligible.length}
             onChange={e=>setChecked(e.target.checked?eligible.map(h=>h.id):[])}/></th>}
           {indicators.map(([key,name])=>{
             const Icon=field===key?direction===1?ArrowUp:ArrowDown:ArrowUpDown
-            return <th key={key} aria-sort={field===key?(direction===1?'ascending':'descending'):'none'}><button className="sort-link" onClick={()=>sort(key)}>{name}<Icon/></button></th>
+            return <th key={key} className={'col-'+key} aria-sort={field===key?(direction===1?'ascending':'descending'):'none'}><button className="sort-link" onClick={()=>sort(key)}>{name}<Icon/></button></th>
           })}
-          {!compact&&<th>分组</th>}<th className="align-right">操作</th>
+          {!compact&&<th className="col-group">分组</th>}<th className="align-right">操作</th>
         </tr></thead>
         <tbody>{rows.map(n=>{
           const m=n.state.status==='online'?n.state.current:undefined
           const reason=reasons[n.state.reason||'']
           return <tr key={n.id}>
-            {!compact&&me.profile.role!=='viewer'&&<td className="select-col"><input aria-label={'选择 '+n.name} type="checkbox" checked={checked.includes(n.id)}
-              disabled={n.disabled||!canManage(me.profile,n.id)}
-              onChange={e=>setChecked(e.target.checked?[...checked,n.id]:checked.filter(id=>id!==n.id))}/></td>}
-            <td><div className="inline">{!compact&&favorite(n)}{label(n)}</div></td>
-            <td><Tip label={reason||n.state.current?.os||healthNames[n.state.status]}><span tabIndex={0}><Status status={n.state.status}/></span></Tip></td>
-            <td><Meter value={m?.cpu} color="var(--blue)"/></td>
-            <td><Meter value={m?.memory} color="var(--purple)"/></td>
-            <td><Meter value={m?.root.total?m.disk:undefined} color="var(--aqua)"/></td>
-            {!compact&&<td><span className="group-label truncate">{n.group||'未分组'}</span></td>}
+            {!compact&&me.profile.role!=='viewer'&&<td className="select-col">{checkbox(n)}</td>}
+            <td className="col-name"><div className="inline">{!compact&&favorite(n)}{label(n)}</div></td>
+            <td className="col-status"><Tip label={reason||n.state.current?.os||healthNames[n.state.status]}><span tabIndex={0}><Status status={n.state.status}/></span></Tip></td>
+            <td className="col-cpu" data-label="CPU"><Meter value={m?.cpu} color="var(--blue)"/></td>
+            <td className="col-memory" data-label="内存"><Meter value={m?.memory} color="var(--purple)"/></td>
+            <td className="col-disk" data-label="根分区"><Meter value={m?.root.total?m.disk:undefined} color="var(--aqua)"/></td>
+            {!compact&&<td className="col-group"><span className="group-label truncate">{n.group||'未分组'}</span></td>}
             <td>{actions(n)}</td>
           </tr>
         })}</tbody>
@@ -190,7 +191,7 @@ export function NodeTable({compact=false,initialFilter=''}:{compact?:boolean;ini
       {rows.map(n=>{
         const m=n.state.status==='online'?n.state.current:undefined
         return <article className="card node-card" key={n.id}>
-          <div className="row">{label(n)}{favorite(n)}</div>
+          <div className="row">{checkbox(n)}{label(n)}<div className="grow"/>{favorite(n)}</div>
           <div className="row small muted"><Status status={n.state.status}/><span className="truncate">{n.group||'未分组'}</span></div>
           <div className="mini-metrics">
             <div><span>CPU</span><Meter value={m?.cpu}/></div>

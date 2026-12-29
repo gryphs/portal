@@ -76,3 +76,33 @@
   .editor-wrap { margin-top: 6px }
 }
 
+
+.table-wrap:has(> .files-table) { container: directory / inline-size }
+@container directory (max-width: 910px) {
+  .files-table tr > :nth-child(5) { display: none }
+}
+@container directory (max-width: 740px) {
+  .files-table tr > :nth-child(4) { display: none }
+  .files-table.data-table tr > * { padding-inline: 9px }
+  .files-table td:first-child { width: auto }
+  .files-table .file-title { max-width: 34cqi }
+}
+@container directory (max-width: 550px) {
+  .files-table,.files-table :is(thead,tbody) { display: block }
+  .files-table tr { display: grid; align-items: center; grid-template-columns: auto 1fr max-content; gap: 1px 12px; border-top: 1px solid var(--hairline); padding: 8px 13px }
+  .files-table thead tr { display: flex; gap: 18px; background: var(--hover) }
+  .files-table thead th:last-child { margin-left: auto }
+  .files-table.data-table tr > * { padding: 0; border: 0; background: none }
+  .files-table .file-title { max-width: 100%; width: 100% }
+  .files-table tbody tr:is(:hover,[data-state=open]) { background: var(--hover) }
+  .files-table td:first-child { grid-column: 1 / 3; min-width: 0 }
+  .files-table td.muted { font-size: 11px }
+  .files-table td:nth-child(2) { padding-left: 27px }
+  .files-table td:last-child { grid-column: 3; grid-row: 1 / 3 }
+  .files-table .right-actions .icon-btn { width: 35px; height: 35px }
+}
+@container directory (max-width: 340px) {
+  .files-table td:nth-child(2) { padding-left: 0 }
+  .files-table thead tr { gap: 9px }
+  .files-table tr { column-gap: 8px; padding-inline: 10px }
+}
