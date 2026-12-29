@@ -62,6 +62,16 @@ func protect() error {
 func explain(err error) error {
 	var hint string
 	switch {
+	case errors.Is(err, store.ErrCheckpoint):
+		hint = "无法识别审计检查点，请使用 Portal 导出的完整文件"
+	case errors.Is(err, store.ErrBehind):
+		hint = "审计链短于独立保存的检查点，请核对实例和恢复记录"
+	case errors.Is(err, store.ErrMismatch):
+		hint = "同序号的审计签名不一致，请保留现状，独立核对实例和历史"
+	case errors.Is(err, store.ErrOutsideWindow):
+		hint = "检查点早于保留范围，无法判断连续性，请使用更新的可信检查点"
+	case errors.Is(err, store.ErrChain):
+		hint = "审计链校验失败，请保存证据并从可信快照检查"
 	case errors.Is(err, transport.ErrIngress):
 		hint = "请检查 --web-cidr，使用网络地址或单台主机的 /32、/128 前缀，最多 64 个网段"
 	case errors.Is(err, identity.ErrPassword):
@@ -259,10 +269,7 @@ func (c cli) run(args []string) error {
 	defer db.Close()
 	switch cfg.action {
 	case "verify":
-		if err := db.Verify(); err != nil {
-			return err
-		}
-		fmt.Fprintln(c.out, "所有加密记录和保留的审计链均通过校验。")
+		return c.verify(ctx, db, cfg)
 	case "backup":
 		if cfg.out == "" {
 			return errors.New("请用 --out 指定新的备份文件路径")

@@ -44,7 +44,7 @@ Linux 系统服务
 本地维护（请先停止服务）
   backup             导出加密快照，主密钥需另行保管
   restore            使用原主密钥恢复到新目录
-  verify             验证数据和审计链
+  verify             验证数据和审计链，可比对和保存独立检查点
   rotate-key         轮换主密钥并重加密数据，需指定 --old-key-out 或 --resume
   reset-password     直接在平台主机重设账号密码
   cert --renew       重新签发证书，使用 --san 指定要保留的附加地址
@@ -118,6 +118,9 @@ func (c cli) parse(args []string) (cfg options, err error) {
 	case "rotate-key":
 		fs.StringVar(&cfg.out, "old-key-out", "", "旧主密钥的备份路径，指定数据目录外私有目录中的新文件")
 		fs.BoolVar(&cfg.resume, "resume", false, "继续未完成的轮换")
+	case "verify":
+		fs.StringVar(&cfg.from, "checkpoint", "", "比对独立留存的 Portal 检查点 JSON 文件")
+		fs.StringVar(&cfg.out, "save-checkpoint", "", "验证通过后保存新的检查点到私有目录，不覆盖已有文件")
 	case "backup":
 		fs.StringVar(&cfg.out, "out", "", "受保护目录中的新快照路径，父目录归当前用户，权限 0700")
 	case "restore":
@@ -138,6 +141,10 @@ func (c cli) parse(args []string) (cfg options, err error) {
 	}
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "checkpoint", "save-checkpoint":
+			if strings.TrimSpace(f.Value.String()) == "" {
+				err = errors.New("请指定检查点文件路径")
+			}
 		case "admin":
 			cfg.adminSet = true
 		case "bind":
@@ -148,6 +155,9 @@ func (c cli) parse(args []string) (cfg options, err error) {
 			cfg.changes.Networks = &cfg.unit.Networks
 		}
 	})
+	if err != nil {
+		return cfg, err
+	}
 	if action == "rotate-key" && cfg.resume != (cfg.out == "") {
 		return cfg, errors.New("请指定 --old-key-out 备份旧密钥，或使用 --resume 继续未完成的轮换")
 	}

@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronRight, Download, FileClock, History, RefreshCw, Search, ShieldCheck } from 'lucide-react'
-import { toast } from 'sonner'
-import { api, message, post } from '../api'
+import { ChevronRight, Download, FileClock, History, RefreshCw, Search } from 'lucide-react'
+import { Integrity } from './Integrity'
+import { api } from '../api'
 import { dateTime, download } from '../format'
 import type { AuditEvent } from '../model'
 import { Flag, Result } from '../operations/shared'
-import { Button, CopyButton, Empty, Heading, IconButton, Modal, Notice, SearchBox, Select } from '../ui'
+import { Button, CopyButton, Empty, Heading, IconButton, Modal, SearchBox, Select } from '../ui'
 
 const labels:Record<string,string>={
   'platform.start':'平台启动','platform.backup':'加密备份','platform.restore':'恢复备份','platform.rotate-key':'轮换主密钥','platform.stop':'平台停止','session.login':'登录','session.verify':'再次验证','session.logout':'退出登录','session.revoke':'注销会话',
@@ -45,8 +45,6 @@ function Detail({event:e,close}:{event:AuditEvent;close:()=>void}){
 
 export default function Audit(){
   const [detail,setDetail]=useState<AuditEvent|null>(null)
-  const [verify,setVerify]=useState(false)
-  const [verified,setVerified]=useState('')
   const [text,setText]=useState('')
   const [result,setResult]=useState('')
   const [applied,setApplied]=useState('')
@@ -54,16 +52,6 @@ export default function Audit(){
   const before=cursors.at(-1)||0
   const params=new URLSearchParams({before:String(before),limit:'50',q:applied,result})
   const query=useQuery({queryKey:['audit',before,applied,result],queryFn:({signal})=>api<Page>('audit?'+params,{signal}),gcTime:0})
-  async function check(){
-    if(verify)return
-    setVerify(true);setVerified('')
-    try{
-      await post('audit/verify')
-      setVerified(dateTime(new Date().toISOString(),true))
-      setCursors([])
-      if(!before)void query.refetch()
-    }catch(err){toast.error(message(err))}finally{setVerify(false)}
-  }
   function exportRows(){
     if(!query.data?.events.length)return
     const json=JSON.stringify(query.data.events,null,2)
@@ -73,10 +61,9 @@ export default function Audit(){
     <Heading title="审计日志" note="查看账号访问、SSH 会话和节点变更">
       <Button icon={RefreshCw} busy={query.isFetching} onClick={()=>{if(!before)void query.refetch();setCursors([])}}>刷新</Button>
       <Button icon={Download} disabled={!query.data?.events.length} onClick={exportRows}>导出本页</Button>
-      <Button icon={ShieldCheck} busy={verify} onClick={check} variant="primary">校验完整性</Button>
     </Heading>
     <div className="stack">
-      {verified&&<Notice tone="positive">最近一次校验于 {verified} 通过，保留的事件序列、签名和链头一致。</Notice>}
+      <Integrity onChecked={()=>{setCursors([]);if(!before)void query.refetch()}}/>
       <section className="card">
         <form className="tools-row audit-controls" onSubmit={e=>{e.preventDefault();setCursors([]);setApplied(text.trim())}}>
           <SearchBox value={text} onChange={v=>{setText(v);if(!v){setCursors([]);setApplied('')}}} placeholder="账号、IP、目标或事件代码"/>

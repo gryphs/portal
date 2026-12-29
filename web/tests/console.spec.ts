@@ -344,6 +344,18 @@ async function modules(page:Page) {
   await nav(page,'审计日志')
   await button(page,'校验完整性').click()
   await expect(page.getByText(/最近一次校验于/)).toBeVisible()
+  const saving=page.waitForEvent('download')
+  await button(page,'保存检查点').click()
+  const point=readFileSync(await (await saving).path())
+  const {seq,signature}=JSON.parse(point.toString())
+  expect(signature).toMatch(/^[a-f0-9]{64}$/)
+  const pick=page.locator('input[aria-label="选择审计检查点"]')
+  await pick.setInputFiles({name:'point.json',mimeType:'application/json',buffer:point})
+  await expect(page.getByText('检查点 #'+seq+' 与当前历史一致。',{exact:false})).toBeVisible()
+  const altered=Buffer.from(point.toString().replace(signature,'0'.repeat(64)))
+  await pick.setInputFiles({name:'point.json',mimeType:'application/json',buffer:altered})
+  await expect(page.locator('.audit-integrity')).toContainText('签名不匹配')
+  await expect(button(page,'保存检查点')).toHaveCount(0)
 }
 
 async function setupAlerts(page:Page) {

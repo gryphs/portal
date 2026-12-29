@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"slices"
 
@@ -13,7 +14,7 @@ import (
 // consistent view, including the complete retained audit chain.
 func (db *DB) RotateTo(path string, newMaster []byte) error {
 	return db.View(func(source *Tx) error {
-		if err := source.verifyAudit(); err != nil {
+		if err := source.verifyAudit(context.Background()); err != nil {
 			return err
 		}
 		if err := source.raw.ForEach(func(name []byte, _ *bolt.Bucket) error {

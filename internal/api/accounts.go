@@ -204,13 +204,7 @@ func (s *Server) accounts() {
 		return nil, s.auth.Edit(q.session, q.ip, q.r.PathValue("id"), in.Revision, nil)
 	})
 	s.route("GET /api/audit", admin, false, short, s.audit)
-	s.route("POST /api/audit/verify", admin, true, 2*time.Minute, func(q *request) (any, error) {
-		err := s.exclusive("audit", func() error { return s.cfg.DB.Verify() })
-		if err != nil {
-			return nil, err
-		}
-		return nil, s.cfg.DB.Audit(q.actor(), "audit.verify", "", "ok")
-	})
+	s.route("POST /api/audit/verify", admin, true, 2*time.Minute, s.verifyAudit)
 	s.route("GET /api/system", admin, false, short, func(q *request) (any, error) {
 		return map[string]any{
 			"version": s.cfg.Version, "certificate": s.cfg.TLS.Info(), "sshNetworks": s.cfg.SSH.Networks,
@@ -257,7 +251,7 @@ func (s *Server) audit(q *request) (any, error) {
 	var events []store.Event
 	err := s.exclusive("audit:"+q.session.ID, func() error {
 		var err error
-		events, err = s.cfg.DB.Events(before, limit+1, match)
+		events, err = s.cfg.DB.EventsContext(q.ctx(), before, limit+1, match)
 		return err
 	})
 	if err != nil {

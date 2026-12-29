@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"crypto/hmac"
 	"encoding/binary"
 	"encoding/json"
@@ -87,13 +88,19 @@ func (db *DB) Audit(actor Actor, action, target, result string) error {
 	})
 }
 
-func (tx *Tx) verifyAudit() error {
+func (tx *Tx) verifyAudit(ctx context.Context) error {
 	c, err := Get[chain](tx, meta, "chain")
 	if err != nil {
 		return err
 	}
+	if c.Start > c.Seq || c.Seq-c.Start > RetainedEvents || (c.Start == 0) != (c.Anchor == "") {
+		return ErrChain
+	}
 	seq, previous := c.Start, c.Anchor
 	err = tx.raw.Bucket([]byte(audit)).ForEach(func(k, v []byte) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		seq++
 		e, err := decode[Event](tx, audit, string(k), v)
 		if err != nil {
@@ -118,6 +125,10 @@ func (tx *Tx) verifyAudit() error {
 // Events is a stable reverse-chronological page. Passing the oldest returned
 // sequence as before keeps pagination stable when new events arrive.
 func (db *DB) Events(before uint64, limit int, match func(Event) bool) ([]Event, error) {
+	return db.EventsContext(context.Background(), before, limit, match)
+}
+
+func (db *DB) EventsContext(ctx context.Context, before uint64, limit int, match func(Event) bool) ([]Event, error) {
 	out := make([]Event, 0)
 	err := db.View(func(tx *Tx) error {
 		cur := tx.raw.Bucket([]byte(audit)).Cursor()
@@ -130,6 +141,9 @@ func (db *DB) Events(before uint64, limit int, match func(Event) bool) ([]Event,
 			k, v = cur.Prev()
 		}
 		for ; k != nil && len(out) < limit; k, v = cur.Prev() {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			e, err := decode[Event](tx, audit, string(k), v)
 			if err != nil {
 				return err

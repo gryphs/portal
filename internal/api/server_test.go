@@ -181,7 +181,7 @@ func TestAuthBoundary(t *testing.T) {
 	c.call("GET", "members", nil, 200)
 	c.call("GET", "system", nil, 200)
 	c.call("GET", "audit?before=bad", nil, 400)
-	c.call("POST", "audit/verify", nil, 204)
+	c.call("POST", "audit/verify", nil, 200)
 	c.call("POST", "logout", nil, 204)
 	c.call("GET", "session", nil, 401)
 }

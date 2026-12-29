@@ -81,6 +81,16 @@ func describe(err error) problem {
 		return problem{400, "enrollment", "动态口令错误或绑定已过期，请检查设备时间"}
 	case is(identity.ErrSelf):
 		return problem{400, "self", "不能修改自己的角色或停用自己"}
+	case is(store.ErrCheckpoint):
+		return problem{400, "checkpoint", "无法识别检查点，请选择 Portal 导出的完整检查点 JSON 文件"}
+	case is(store.ErrBehind):
+		return problem{409, "audit_behind", "当前审计链短于独立保存的检查点。请核对实例和备份恢复记录"}
+	case is(store.ErrMismatch):
+		return problem{409, "audit_mismatch", "同一序号的签名不匹配。请保留当前数据与检查点，核对实例和审计历史"}
+	case is(store.ErrOutsideWindow):
+		return problem{409, "audit_window", "检查点早于当前保留范围，无法判断历史连续性。请使用更新的可信检查点"}
+	case is(store.ErrChain):
+		return problem{500, "audit_integrity", "审计链校验失败，请联系平台主机管理员并保留现场"}
 	case is(store.ErrNotFound):
 		return problem{404, "not_found", "记录不存在或已被移除"}
 	case is(store.ErrConflict), is(linux.ErrChanged):

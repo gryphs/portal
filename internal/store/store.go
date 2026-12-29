@@ -4,6 +4,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -269,12 +270,26 @@ func List[T any](db *DB, b Bucket) ([]T, error) {
 // Verify reads every authenticated record and validates the retained audit
 // chain. This cannot detect a rollback of the entire storage volume.
 func (db *DB) Verify() error {
-	return db.View(func(tx *Tx) error {
+	_, err := db.Inspect(context.Background(), nil)
+	return err
+}
+
+// Inspect authenticates the data, audit chain and optional externally
+// retained checkpoint against the same immutable read transaction.
+func (db *DB) Inspect(ctx context.Context, reference *Checkpoint) (AuditReport, error) {
+	var report AuditReport
+	err := db.View(func(tx *Tx) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		for _, b := range allBuckets {
 			if b == audit {
 				continue
 			}
 			if err := tx.raw.Bucket([]byte(b)).ForEach(func(k, v []byte) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				if b == meta && bytes.Equal(k, header) {
 					return nil
 				}
@@ -284,6 +299,12 @@ func (db *DB) Verify() error {
 				return err
 			}
 		}
-		return tx.verifyAudit()
+		if err := tx.verifyAudit(ctx); err != nil {
+			return err
+		}
+		var err error
+		report, err = tx.report(reference)
+		return err
 	})
+	return report, err
 }
