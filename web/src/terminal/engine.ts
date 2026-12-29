@@ -150,7 +150,7 @@ export class TerminalEngine {
         return false
       }
       if ((event.metaKey || (event.ctrlKey&&event.shiftKey))&&event.key.toLowerCase()==='k') return false
-      if(event.altKey&&event.shiftKey&&!event.ctrlKey&&['arrowleft','arrowright','f','e'].includes(event.key.toLowerCase()))return false
+      if(event.altKey&&event.shiftKey&&!event.ctrlKey&&['arrowleft','arrowright','f','e','g','p'].includes(event.key.toLowerCase()))return false
       if (event.altKey && !event.ctrlKey && !event.shiftKey && /^[1-9t]$/i.test(event.key)) return false
       return true
     })

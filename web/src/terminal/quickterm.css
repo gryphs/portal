@@ -1,0 +1,32 @@
+.modal.quick-term { padding: 0; width: min(618px,calc(100vw - 24px)); overflow: hidden; max-height: calc(100dvh - 24px); display: flex; flex-direction: column }
+.quick-term .modal-heading { position: absolute; left: -10000px; height: 0; overflow: hidden }
+.quick-mode { display: flex; gap: 8px; align-items: center; padding: 16px 16px 0 }
+.quick-mode .segments { min-width: 0 }
+.quick-term [cmdk-root] { display: flex; flex-direction: column; min-height: 0 }
+.quick-term .command-input { min-height: 52px; height: 58px; gap: 8px; padding: 0 16px }
+.quick-term .command-input input { min-width: 10px; outline: 0 }
+.quick-term .command-input button[aria-pressed=true] { color: var(--blue); background: var(--accent-bg) }
+.quick-term .command-input .icon-btn .lucide { height: 16px; width: 16px }
+.quick-term [cmdk-list] { max-height: min(426px,54dvh); min-height: 0 }
+.quick-term [cmdk-item] { height: auto; min-height: 55px; padding: 10px 12px }
+.quick-term [cmdk-item] strong { display: block; color: var(--fg); font-weight: 550; font-size: 13px }
+.quick-term [cmdk-item] small { font-size: 11px; color: var(--blue); white-space: nowrap }
+.quick-term [cmdk-item] .mono { display: block; font-size: 11px; margin-top: 4px }
+.quick-term .command-foot { min-height: 36px }
+.quick-term .quick-pending,.quick-caption { display: flex; gap: 9px; align-items: center; min-width: 0 }
+.quick-term .quick-pending { justify-content: center; padding: 14px; font-size: 12px; color: var(--muted) }
+.quick-term [cmdk-item] .quick-caption .mono { margin: 0 }
+.quick-term [cmdk-item] .quick-caption strong { flex-shrink: 0; max-width: 50% }
+.quick-preview { display: block; font-size: 12px; line-height: 1.65; margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); unicode-bidi: isolate }
+.quick-preview mark { color: var(--fg); background: color-mix(in srgb,var(--amber) 38%,transparent); border-radius: 2px }
+@media (max-width: 520px) {
+  .quick-mode { padding: 10px 10px 0 }
+  .quick-term .command-input { padding-inline: 12px; gap: 4px }
+  .quick-term .command-input input { font-size: 13px }
+  .quick-term .command-foot { padding-inline: 12px }
+  .quick-term [cmdk-item] kbd { display: none }
+}
+@media (max-height: 410px) {
+  .quick-term .command-foot { display: none }
+  .quick-mode { padding-top: 6px }
+}

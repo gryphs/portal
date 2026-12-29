@@ -153,10 +153,50 @@ func TestBrowser(t *testing.T) {
 	cmd := exec.CommandContext(t.Context(), "./node_modules/.bin/playwright", "test")
 	cmd.Dir = "../web"
 	cmd.Env = append(os.Environ(), "PORTAL_E2E_STATE="+stateFile)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err = cmd.Run(); err != nil {
+	output, err := cmd.CombinedOutput()
+	t.Log(state.redact(string(output)))
+	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The Playwright reporter may include request headers on network failures.
+// Keep transient browser tokens and the fixture keys out of CI logs.
+func (s testState) redact(report string) string {
+	for _, secret := range []string{s.Login, s.SSH} {
+		if secret != "" {
+			report = strings.ReplaceAll(report, secret, "[redacted]")
+		}
+	}
+	for _, node := range s.Nodes {
+		for line := range strings.Lines(node.PrivateKey) {
+			if v := strings.TrimSpace(line); v != "" {
+				report = strings.ReplaceAll(report, v, "[redacted]")
+			}
+		}
+	}
+	var sanitized strings.Builder
+	for line := range strings.Lines(report) {
+		lower := strings.ToLower(line)
+		if strings.Contains(lower, "cookie:") || strings.Contains(lower, "x-portal-") || strings.Contains(lower, "__host-portal") || strings.Contains(lower, "sec-websocket-protocol") || strings.Contains(lower, "authorization:") {
+			sanitized.WriteString("  [redacted request header]\n")
+			continue
+		}
+		sanitized.WriteString(line)
+	}
+	return sanitized.String()
+}
+
+func TestRedactReport(t *testing.T) {
+	state := testState{Login: "test-login", SSH: "ssh-pass", Nodes: []testNode{{PrivateKey: "first-line\nprivate-data\n"}}}
+	got := state.redact("error test-login\n  - COOKIE: abc\n - x-portal-csrf: def\nprivate-data\nssh-pass\n")
+	for _, secret := range []string{"abc", "def", "test-login", "ssh-pass", "private-data"} {
+		if strings.Contains(got, secret) {
+			t.Fatal("sensitive content remained")
+		}
+	}
+	if !strings.Contains(got, "error") {
+		t.Fatal("lost error context")
 	}
 }
 

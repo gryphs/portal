@@ -2,7 +2,7 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useM
 import { Workspace as Dock, Separator, useWorkspaceRef, TabsetMaximizeButton, type TabNode, type WorkspaceNode } from 'react-resizable-panels'
 import {
   BellRing, Check, ChevronDown, Columns2, CornerDownLeft, FolderOpen, Keyboard, KeyboardOff, LayoutPanelLeft, ListTree, Maximize, Minimize,
-  PanelLeft, Plus, Rows2, Server, Settings2, SquareTerminal, X,
+  PanelLeft, Plus, Rows2, Search, Server, Settings2, SquareTerminal, X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { canManage } from '../model'
@@ -11,6 +11,8 @@ import { Button, Field, Loading, IconButton, Item, Menu, MenuDivider, Modal, Sea
 import { address, connection, cx, remember, setting } from '../format'
 import { preferences, savePreferences, type TerminalPrefs, type Phase, type Target } from './engine'
 import { TerminalPane } from './TerminalPane'
+import { QuickTerm, type QuickMode } from './QuickTerm'
+import type { Terminal } from '@xterm/xterm'
 import { Layouts } from './Layouts'
 import { LiveTerminals } from '../admin/LiveTerminals'
 import './terminal.css'
@@ -27,7 +29,7 @@ interface Props {
 }
 type Tab = TabNode<Target>
 interface Flags {locked?:boolean;activity?:'output'|'bell'|''}
-interface PaneControls {fill:(text:string)=>boolean;focus:()=>void}
+interface PaneControls {terminal:Terminal;fill:(text:string)=>boolean;focus:()=>void}
 interface TerminalContext {
   toggleFiles:()=>void
   register:(id:string,controls:PaneControls)=>()=>void
@@ -75,12 +77,18 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
   const [prefs,setPrefs]=useState(preferences)
   const [files,setFiles]=useState(false)
   const directories=useRef(new Map<string,string>())
+  const latestTab=useRef(new Map<string,string>())
   const controls=useRef(new Map<string,PaneControls>())
   const register=useCallback((id:string,c:PaneControls)=>{
     controls.current.set(id,c)
     return ()=>{controls.current.delete(id)}
   },[])
   const toggleFiles=useCallback(()=>setFiles(v=>!v),[])
+  const [quick,setQuick]=useState<QuickMode|null>(null)
+  const sources=useCallback((ids:string[])=>ids.flatMap(id=>{
+    const term=controls.current.get(id)
+    return term?[{id,terminal:term.terminal}]:[]
+  }),[])
   const [config,setConfig]=useState(false)
   const [keys,setKeys]=useState(false)
   const [layouts,setLayouts]=useState(false)
@@ -129,7 +137,10 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
   },[request,active,ref,onRequestDone,tabs.length,focused])
   const select=useCallback((id:string)=>{setFocused(id)},[])
   useEffect(()=>{
-    if (active && node) choose(node)
+    if (active && node){
+      choose(node)
+      if(current)latestTab.current.set(node.id,current.id)
+    }
   },[active,current?.id,node?.id])
   const status=useCallback((id:string,phase:Phase,session?:string)=>{
     if(session)sessions.current.set(id,session)
@@ -143,7 +154,21 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
   const rename=useCallback((tab:Tab)=>{setNewName(tab.title || tab.data.name);setRenaming(tab)},[])
   const context=useMemo(()=>({active,full,focused,prefs,change,select,status,mark,close,rename,toggleFiles,register}),[active,full,focused,prefs,change,select,status,mark,close,rename,toggleFiles,register])
 
-  function activate(id:string) { ref.current?.selectTab(id); setFocused(id) }
+  function activate(id:string) {
+    const dock=ref.current
+    const model=dock?.getModel()
+    if(model?.maximizedTabsetId&&tabsetFor(model.root,id)!==model.maximizedTabsetId)dock?.restoreTabset()
+    dock?.selectTab(id)
+    setFocused(id)
+  }
+  function finishQuick(id?:string,reveal?:()=>boolean){
+    setQuick(null)
+    if(id)activate(id)
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if(reveal&&!reveal())toast.info('原输出已移动或发生改变，请重新查找')
+      controls.current.get(id||focused)?.focus()
+    }))
+  }
   function restore(root:WorkspaceNode<Target>,append:boolean){
     const dock=ref.current
     if (!dock)throw new Error('工作台尚未准备好')
@@ -167,6 +192,9 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
     function key(e:KeyboardEvent) {
       if (document.querySelector('[role=dialog]') || e.isComposing) return
       if(e.altKey&&e.shiftKey&&!e.ctrlKey&&tabs.length){
+        if(e.key.toLowerCase()==='p'||e.key.toLowerCase()==='g'){
+          e.preventDefault();setQuick(e.key.toLowerCase()==='g'?'output':'tabs');return
+        }
         if(e.key.toLowerCase()==='e'&&freshNode){e.preventDefault();toggleFiles();return}
         if(e.key.toLowerCase()==='f'){e.preventDefault();setFull(!full);return}
         if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
@@ -191,6 +219,7 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
   useEffect(()=>{
     onCount(tabs.length)
     if(!tabs.length)setFiles(false)
+    for(const [id,tab] of latestTab.current)if(!tabs.some(t=>t.id===tab))latestTab.current.delete(id)
     for(const id of directories.current.keys())if(!tabs.some(t=>t.id===id))directories.current.delete(id)
     for (const id of sessions.current.keys())if(!tabs.some(t=>t.id===id))sessions.current.delete(id)
     setFlags(p=>Object.fromEntries(tabs.filter(t=>p[t.id]).map(t=>[t.id,p[t.id]])))
@@ -205,6 +234,8 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
             onClick={()=>{const visible=filesOpen||!rail;setFiles(false);remember('term.rail',visible?'yes':'no');setRail(visible)}}/>}
           <Button icon={Plus} size="sm" variant="primary" onClick={add}>新建连接</Button>
           {tabs.length>0 && <Menu align="start" trigger={<Button size="sm" variant="ghost" icon={SquareTerminal} className="session-chooser" aria-label="切换终端">{openCount}/{tabs.length}<ChevronDown/></Button>}>
+            <Item icon={Search} onClick={()=>setQuick('tabs')}>快速切换与查找<kbd>Alt ⇧ P</kbd></Item>
+            <MenuDivider/>
             {tabs.map((tab,i)=><Item key={tab.id} icon={current?.id===tab.id?Check:SquareTerminal} onClick={()=>activate(tab.id)}>
               <span className="truncate">{tab.title}</span>{i<9&&<kbd>Alt {i+1}</kbd>}
             </Item>)}
@@ -214,6 +245,7 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
         </div>
         <div className="inline workbar-right">
           {!!tabs.length && <>
+            <IconButton icon={Search} label="查找全部终端输出" className="hide-mobile" onClick={()=>setQuick('output')}/>
             <IconButton icon={Columns2} label="向右分屏" onClick={()=>split('right')} className="split-wide"/>
             <IconButton icon={Rows2} label="向下分屏" onClick={()=>split('bottom')}/>
             {freshNode&&<IconButton icon={FolderOpen} label={filesOpen?'收起 SFTP 侧栏':'打开 SFTP 侧栏'} aria-pressed={filesOpen} className={cx('files-toggle',filesOpen&&'active')} onClick={filesOpen?closeFiles:toggleFiles}/>}
@@ -226,7 +258,8 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
         </div>
       </div>
       <div className="term-split">
-        {rail && !full && !filesOpen && <NodeRail activeID={node?.id} onClose={()=>setRail(false)}/>}
+        {rail && !full && !filesOpen && <NodeRail activeID={node?.id} tabs={tabs} focused={focused} latest={latestTab.current} phases={phases}
+          onSelect={id=>{activate(id);controls.current.get(id)?.focus()}} onClose={()=>setRail(false)}/>}
         <div className="dock-frame">
           <Dock<Target> id="portal-terminals" className="term-dock" workspaceRef={ref} defaultModel={initial}
             hiddenTabBehavior="keep-mounted" disableDragBetweenApps tabRemovalSelectionBehavior="recent"
@@ -271,6 +304,7 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
             }}/>
         </Suspense>}
       </div>
+      {quick&&<QuickTerm initial={quick} tabs={tabs} phases={phases} flags={flags} current={focused} sources={sources} close={()=>finishQuick()} choose={finishQuick}/>}
       {connections&&<Modal wide title="终端管理" description="仅展示连接信息，管理员可以单独断开指定的终端。" onClose={()=>setConnections(false)}>
         <LiveTerminals switchTo={id=>{
           const tab=tabs.find(t=>sessions.current.get(t.id)===id)
@@ -291,28 +325,46 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
   </PaneContext.Provider>
 }
 
-function NodeRail({activeID,onClose}:{activeID?:string;onClose:()=>void}) {
+function NodeRail({activeID,onClose,tabs,focused,latest,phases,onSelect}:{
+  activeID?:string;onClose:()=>void;tabs:Tab[];focused:string;latest:Map<string,string>;phases:Record<string,Phase>;onSelect:(id:string)=>void
+}) {
   const {hosts,me,connect,edit}=useWorkspace()
   const [q,setQ]=useState('')
   const [fold,setFold]=useState<string[]>([])
-  const list=hosts.filter(h=>canManage(me.profile,h.id)&&nodeSearch(h).includes(q.toLowerCase()))
-  const groups=Array.from(new Set(list.map(h=>h.group)))
+  const groups=new Map<string,typeof hosts>()
+  const needle=q.toLowerCase().trim()
+  for(const h of hosts){
+    if(!canManage(me.profile,h.id)||needle&&!nodeSearch(h).includes(needle))continue
+    const list=groups.get(h.group)
+    if(list)list.push(h)
+    else groups.set(h.group,[h])
+  }
+  const foldMobile=()=>{if(innerWidth<=950)onClose()}
   return <aside className="node-rail">
     <div className="rail-caption"><span>节点连接</span>{me.profile.role==='admin' && <IconButton size="sm" label="添加节点" icon={Plus} onClick={()=>edit()}/>}
       <IconButton className="rail-close" icon={X} size="sm" label="关闭列表" onClick={onClose}/></div>
     <SearchBox value={q} onChange={setQ} placeholder="搜索节点"/>
-    <div className="rail-groups">{groups.map(group=>
+    <div className="rail-groups">{Array.from(groups,([group,list])=>
       <div className="rail-group" key={group}>
         <button type="button" className="rail-label" aria-expanded={!fold.includes(group)} onClick={()=>setFold(old=>old.includes(group)?old.filter(v=>v!==group):[...old,group])}>
-          <ChevronDown/><span className="truncate">{group||'未分组'}</span><small>{list.filter(h=>h.group===group).length}</small>
+          <ChevronDown/><span className="truncate">{group||'未分组'}</span><small>{list.length}</small>
         </button>
-        {!fold.includes(group)&&list.filter(h=>h.group===group).map(h=><button type="button" key={h.id}
-          className={cx('rail-host',activeID===h.id&&'current')} disabled={h.disabled} title={'连接 '+connection(h)}
-          onClick={()=>{connect(h);if (innerWidth<=950) onClose()}}>
-          <Server/><span className="min-zero"><b className="truncate">{h.name}</b><small className="truncate">{address(h)}</small></span><i className={'dot status-'+h.state.status}/>
-        </button>)}
+        {!fold.includes(group)&&list.map(h=>{
+          const sessions=tabs.filter(t=>t.data.id===h.id&&t.data.revision===h.revision&&!['closed','error'].includes(phases[t.id]))
+          const here=sessions.findIndex(t=>t.id===focused)
+          const target=here>=0?sessions[(here+1)%sessions.length]:sessions.find(t=>t.id===latest.get(h.id))||sessions[0]
+          const action=target?(here>=0&&sessions.length>1?'切换到下一个终端':'切换终端'):'连接'
+          return <div key={h.id} className={cx('rail-entry',activeID===h.id&&'current')}>
+            <button type="button" className="rail-host" disabled={h.disabled} title={action+' · '+connection(h)} aria-label={action+' '+h.name}
+              onClick={()=>{if(target)onSelect(target.id);else connect(h);foldMobile()}}>
+              <Server/><span className="min-zero"><b className="truncate">{h.name}</b><small className="truncate">{address(h)}</small></span>
+              {sessions.length>0?<em>{sessions.length}</em>:<i className={'dot status-'+h.state.status}/>}
+            </button>
+            {sessions.length>0&&<IconButton size="sm" label={'新建终端 '+h.name} disabled={h.disabled} icon={Plus} onClick={()=>{connect(h);foldMobile()}}/>}
+          </div>
+        })}
       </div>
-    )}{!list.length&&<p className="muted small">{q?'没有匹配节点':'暂无可连接的节点'}</p>}</div>
+    )}{!groups.size&&<p className="muted small">{q?'没有匹配节点':'暂无可连接的节点'}</p>}</div>
   </aside>
 }
 
@@ -360,7 +412,7 @@ function TerminalSettings({onClose,onKeys}:{onClose:()=>void;onKeys:()=>void}) {
 function ShortcutDialog({onClose}:{onClose:()=>void}) {
   return <Modal title="终端快捷键" onClose={onClose}>
     <div className="shortcut-list">
-      {[['新建连接','Alt T'],['切换标签','Alt 1–9'],['上一个 / 下一个','Alt Shift ← / →'],['锁定或解锁当前输入','Alt Shift L'],['专注模式','Alt Shift F'],['SFTP 侧栏','Alt Shift E'],['复制选区','Ctrl Shift C'],['粘贴','Ctrl Shift V'],['搜索缓冲区','Ctrl Shift F'],['常用命令','Alt Shift S'],['当前节点新标签','Alt Shift T'],['当前节点右分屏','Alt Shift D'],['关闭终端','Alt Shift W'],['放大 / 缩小 / 重置','Ctrl + / - / 0'],['快速访问','Ctrl Shift K']].map(([label,keys])=><div key={label}>
+      {[['新建连接','Alt T'],['快速切换与查找','Alt Shift P'],['查找全部输出','Alt Shift G'],['切换标签','Alt 1–9'],['上一个 / 下一个','Alt Shift ← / →'],['锁定或解锁当前输入','Alt Shift L'],['专注模式','Alt Shift F'],['SFTP 侧栏','Alt Shift E'],['复制选区','Ctrl Shift C'],['粘贴','Ctrl Shift V'],['搜索缓冲区','Ctrl Shift F'],['常用命令','Alt Shift S'],['当前节点新标签','Alt Shift T'],['当前节点右分屏','Alt Shift D'],['关闭终端','Alt Shift W'],['放大 / 缩小 / 重置','Ctrl + / - / 0'],['快速访问','Ctrl Shift K']].map(([label,keys])=><div key={label}>
         <span>{label}</span><div>{keys.split(' ').map((k,i)=>k==='/'?<span key={i}>/</span>:<kbd key={i}>{k}</kbd>)}</div>
       </div>)}
     </div>

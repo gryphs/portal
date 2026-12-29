@@ -97,6 +97,34 @@ async function terminal(page:Page) {
   await page.keyboard.type('api-only')
   await expect(rows(1)).toContainText('api-only')
   await expect(rows(0)).not.toContainText('api-only')
+  await page.keyboard.press('Alt+Shift+g')
+  const history=d.getByPlaceholder('在所有终端中查找输出')
+  await history.fill('EDGE-ONLY中文')
+  await expect(d.getByRole('option')).toHaveCount(1)
+  await expect(d.locator('mark')).toHaveText('edge-only中文')
+  await button(d,'区分大小写').click()
+  await expect(d.getByText('未找到匹配输出，可刷新查找最新内容')).toBeVisible()
+  await history.fill('edge-only中文')
+  await expect(d.getByRole('option')).toHaveCount(1)
+  await history.press('Enter')
+  await expect(d).toBeHidden()
+  await expect(terminalInput(0)).toBeFocused()
+  await expect(pane.nth(0).locator('.xterm-selection div').first()).toBeVisible()
+  await page.keyboard.press('Alt+Shift+p')
+  const switchTab=d.getByPlaceholder('按标签、主机名或地址切换')
+  await switchTab.fill(api.name)
+  await expect(d.getByRole('option')).toHaveCount(1)
+  await switchTab.press('Enter')
+  await expect(terminalInput(1)).toBeFocused()
+  await expect(rows(1)).not.toContainText('EDGE-ONLY')
+  const rail=page.locator('.node-rail')
+  if(await rail.isVisible()){
+    await button(rail,'切换终端 '+edge.name).click()
+    await expect(terminalInput(0)).toBeFocused()
+    await expect(page.locator('.dock-tab')).toHaveCount(2)
+    await button(rail,'切换终端 '+api.name).click()
+    await expect(terminalInput(1)).toBeFocused()
+  }
   const first=await pane.first().boundingBox(), second=await pane.last().boundingBox()
   expect(first!.height).toBeGreaterThan(200)
   expect(first!.width).toBeGreaterThan(230)
@@ -361,11 +389,18 @@ async function modules(page:Page) {
   await button(page,'查询').click()
   await expect(page.locator('.audit-table')).toContainText('file.upload')
   await button(page,'导出日志').click()
-  await page.route('**/api/audit/export',async route=>{
-    const response=await route.fetch()
-    const lines=(await response.text()).trimEnd().split('\n')
-    await route.fulfill({response,body:lines.slice(0,-1).join('\n')+'\n'})
-  },{times:1})
+  // Keep the request on Chromium's SPKI-pinned TLS connection. Intercept
+  // only the first response in page memory, after authentication.
+  await page.evaluate(()=>{
+    const native=window.fetch
+    window.fetch=async (input,init)=>{
+      if(!String(input).endsWith('/api/audit/export'))return native(input,init)
+      window.fetch=native
+      const response=await native(input,init)
+      const lines=(await response.text()).trimEnd().split('\n')
+      return new Response(lines.slice(0,-1).join('\n')+'\n',{headers:response.headers,status:response.status})
+    }
+  })
   let downloads=0
   const onDownload=()=>downloads++
   page.on('download',onDownload)

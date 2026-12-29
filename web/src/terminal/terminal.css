@@ -18,15 +18,18 @@
 .rail-label svg.lucide { width: 13px; height: 13px }
 .rail-label[aria-expanded=false] svg { transform: rotate(-90deg) }
 .rail-label small { margin-left: auto; padding: 0 4px }
-.rail-host { min-height: 46px; padding: 8px; margin-bottom: 3px }
+.rail-entry { display: flex; align-items: center; margin-bottom: 3px; border-radius: 7px; padding-right: 3px }
+.rail-entry .icon-btn { width: 25px; height: 28px }
+.rail-host { min-height: 46px; padding: 8px 5px 8px 8px; min-width: 0; flex: 1 }
+.rail-host em { min-width: 16px; height: 17px; padding: 0 4px; background: var(--accent-bg); color: var(--blue); border-radius: 5px; font-size: 10px; font-style: normal; font-weight: 600; line-height: 17px; text-align: center }
 .rail-host svg.lucide { width: 15px; height: 15px }
 .rail-host span { display: flex; flex: 1; flex-direction: column; gap: 3px }
 .rail-host b { color: var(--body); font-weight: 520; font-size: 12px }
 .rail-host small { font-size: 10px; font-family: var(--mono) }
 .rail-host .dot { width: 6px; height: 6px; margin-right: 1px }
-.rail-host:hover,.rail-label:hover { background: var(--hover) }
-.rail-host.current { background: var(--accent-bg) }
-.rail-host.current b,.rail-host.current svg { color: var(--blue) }
+.rail-entry:hover,.rail-label:hover { background: var(--hover) }
+.rail-entry.current { background: var(--accent-bg) }
+.rail-entry.current b,.rail-entry.current svg { color: var(--blue) }
 .dock-frame { min-width: 0; min-height: 0; flex: 1; overflow: hidden }
 .term-dock { width: 100%; height: 100% }
 .dock-group { height: 100%; width: 100%; display: flex; flex-direction: column; overflow: hidden }

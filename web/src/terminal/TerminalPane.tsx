@@ -141,7 +141,7 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
       scroll:bottom=>setHasScrolled(!bottom),
     })
     engine.current=term
-    const release=register(tab.id,{focus,fill:text=>{
+    const release=register(tab.id,{focus,terminal:term.terminal,fill:text=>{
       if(!el.current?.offsetWidth||!el.current.closest('.term-pane.front')||term.terminal.options.disableStdin||unsafePaste(text)||/[\n\r\t]/.test(text))return false
       term.terminal.paste(text)
       focus()
