@@ -13,7 +13,8 @@ export type Target = Pick<NodeInfo,'id'|'name'|'address'|'user'|'port'|'revision
 export type Phase = 'connecting' | 'open' | 'closed' | 'error'
 export type TerminalAction = 'search' | 'copy' | 'paste' | 'duplicate' | 'split' | 'close' | 'zoomIn' | 'zoomOut' | 'zoomReset'
 export interface Hooks {
-  status: (state:Phase, hint?:string)=>void
+  status: (state:Phase, hint?:string, id?:string)=>void
+  latency:(value:number)=>void
   size: (data:{cols:number;rows:number})=>void
   bell: ()=>void
   action: (name:TerminalAction)=>void
@@ -248,11 +249,11 @@ export class TerminalEngine {
     const t=this.terminal
     if (gen>1) { t.reset(); t.clear() }
     let finished=false
-    const report=(state:Phase, hint?:string) => {
+    const report=(state:Phase, hint?:string,id?:string) => {
       if (gen!==this.generation || this.disposed || finished) return
       this.ready=state==='open'
       t.options.disableStdin=!this.ready
-      this.hooks.status(state,hint)
+      this.hooks.status(state,hint,id)
       if (state==='error'||state==='closed') finished=true
     }
     try {
@@ -279,9 +280,10 @@ export class TerminalEngine {
         try {
           const v=JSON.parse(event.data)
           if (v.type==='ready') {
-            report('open')
+            report('open',undefined,v.id)
             this.control({type:'resize',rows:t.rows,cols:t.cols})
-          } else if (v.type==='error') report('error',v.message || 'SSH 连接未成功建立')
+          } else if (v.type==='latency'&&Number.isFinite(v.ms)) this.hooks.latency(v.ms)
+          else if (v.type==='error') report('error',v.message || 'SSH 连接未成功建立')
           else if (v.type==='exit') report('closed',v.code===0?'远程会话已结束':'远程进程已退出，状态码 '+v.code)
         } catch { report('error','收到无效的终端消息');ws.close() }
       }

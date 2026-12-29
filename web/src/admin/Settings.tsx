@@ -4,6 +4,7 @@ import { Fingerprint, KeyRound, Laptop, LockKeyhole, LogOut, Monitor, RefreshCw,
 import { toast } from 'sonner'
 import { api, message, post, remove } from '../api'
 import { PasswordForm } from '../auth'
+import { LiveTerminals } from './LiveTerminals'
 import { clock, dateTime, duration } from '../format'
 import { roleNames, type Device } from '../model'
 import { Flag, Result } from '../operations/shared'
@@ -188,6 +189,7 @@ export default function Settings(){
           </dl>
         </section>}
       </div>
+      {me.profile.role!=='viewer'&&<LiveTerminals/>}
       <Sessions/>
     </div>
   </>

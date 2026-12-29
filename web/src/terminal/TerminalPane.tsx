@@ -32,6 +32,8 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
   const [phase,setPhase]=useState<Phase>('connecting')
   const [hint,setHint]=useState('')
   const [gpu,setGPU]=useState(false)
+  const [latency,setLatency]=useState(0)
+  const [sessionID,setSessionID]=useState('')
   const [bell,setBell]=useState(false)
   const [size,setSize]=useState({cols:80,rows:24})
   const [hasScrolled,setHasScrolled]=useState(false)
@@ -89,10 +91,13 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
     if (!el.current) return
     let bellTimer=0
     const term=new TerminalEngine(el.current,target,prefs,{
-      status:(value,detail)=>{
+      latency:setLatency,
+      status:(value,detail,id)=>{
+        setSessionID(id||'')
+        if(value!=='open')setLatency(0)
         setPhase(value)
         setHint(detail || '')
-        status(tab.id,value)
+        status(tab.id,value,id)
       },
       size:setSize,
       bell:()=>{setBell(true);clearTimeout(bellTimer);bellTimer=window.setTimeout(()=>setBell(false),300)},
@@ -194,10 +199,11 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
       <button aria-label="向上" onClick={()=>key('\x1b[A')}><ArrowUp/></button><button aria-label="向右" onClick={()=>key('\x1b[C')}>→</button>
     </div>}
     <div className="term-foot">
-      <span className="connection-label" title={connection(target)}>
+      <span className="connection-label" title={connection(target)+(sessionID?' · 会话 '+sessionID.slice(0,8):'')}>
         <LockKeyhole className={'phase-'+phase}/><b className="truncate">{connection(target)}</b>
       </span>
       <span className="term-dim">{size.cols} × {size.rows}</span>
+      {!!latency&&<span className="term-latency" title="浏览器到平台的 WSS 往返延迟">{latency} ms</span>}
       {gpu&&<span className="gpu-badge">WebGL</span>}
       <div className="grow"/>
       <IconButton size="sm" label="搜索终端输出" icon={Search} onClick={showSearch}/>

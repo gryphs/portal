@@ -78,6 +78,7 @@
 .connection-label b { font-weight: 400 }
 .connection-label .lucide { width: 13px; height: 13px }
 .term-dim { padding-left: 12px; border-left: 1px solid var(--line); flex-shrink: 0 }
+.term-latency { margin-left: 12px; color: var(--muted) }
 .gpu-badge { margin-left: 14px; color: var(--blue) }
 .term-foot .btn-sm .lucide { width: 14px; height: 14px }
 .term-pane.front .term-foot { background: var(--surface) }
@@ -119,7 +120,7 @@
 .snippet-list b { font-weight: 500 }
 .snippet-list code { margin-left: auto; color: var(--blue); font-size: 12px }
 @container pane (max-width: 510px) {
-  .term-dim,.gpu-badge { display: none }
+  .term-dim,.gpu-badge,.term-latency { display: none }
   .xterm-root { left: 8px; top: 8px }
   .term-foot { padding-left: 8px }
   .term-find { right: 4px; max-width: calc(100% - 8px) }

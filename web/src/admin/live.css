@@ -1,0 +1,29 @@
+.live-terminals { container: live-list / inline-size }
+.live-terminals:not(.card) .card-heading,.live-terminals:not(.card) .live-filter { padding-inline: 0 }
+.live-terminals:not(.card) .card-heading { padding-top: 0 }
+.live-filter { padding: 0 20px 14px; flex-wrap: wrap }
+.live-filter .search-box { width: min(220px,100%); min-height: 34px }
+.live-rows { max-height: min(490px,55vh); overflow-y: auto }
+.live-row { display: grid; grid-template-columns: minmax(0,1.3fr) minmax(0,1fr) 108px auto; align-items: center; padding: 13px 20px; font-size: 13px; gap: 16px; border-top: 1px solid var(--hairline) }
+.live-row > div:not(.right-actions) { display: grid; gap: 5px }
+.live-summary,.live-account { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.live-summary small { color: var(--blue); background: var(--accent-bg); padding: 1px 5px; border-radius: 4px; white-space: nowrap }
+.live-summary .mono { font-size: 10px; color: var(--subtle) }
+.live-account .mono,.live-row code { font-size: 12px; color: var(--muted) }
+.live-measure .lucide { height: 13px; width: 13px }
+.live-row .disconnect:hover { color: var(--red); background: var(--red-bg) }
+@container live-list (max-width:760px) {
+  .live-row { grid-template-columns: minmax(0,1fr) max-content; column-gap: 8px; row-gap: 9px; padding: 13px 15px }
+  .live-row .live-measure { grid-area: 1 / 2; justify-self: end; text-align: right }
+  .live-row .live-measure .inline { justify-content: flex-end }
+  .live-terminals:not(.card) .live-row { padding-inline: 0 }
+  .live-terminals .card-heading { flex-wrap: wrap; gap: 10px }
+}
+@container live-list (max-width:405px) {
+  .live-summary small { display: none }
+  .live-summary { gap: 5px }
+  .live-row .right-actions .btn { padding-inline: 6px }
+  .live-row .right-actions .btn > svg { width: 13px }
+  .live-filter > span.small { display: none }
+  .live-filter .search-box { width: 100% }
+}

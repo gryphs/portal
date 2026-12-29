@@ -1,17 +1,18 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Workspace as Dock, Separator, useWorkspaceRef, TabsetMaximizeButton, type TabNode, type WorkspaceNode } from 'react-resizable-panels'
 import {
-  Check, ChevronDown, Columns2, CornerDownLeft, FolderOpen, Keyboard, LayoutPanelLeft, Maximize, Minimize,
+  Check, ChevronDown, Columns2, CornerDownLeft, FolderOpen, Keyboard, LayoutPanelLeft, ListTree, Maximize, Minimize,
   PanelLeft, Plus, Rows2, Server, Settings2, SquareTerminal, X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { canManage } from '../model'
 import { useWorkspace, nodeSearch, type TermRequest } from '../workspace'
-import { Button, Field, IconButton, Item, Menu, Modal, SearchBox, Segments, Select, TextInput, Toggle, Actions, useConfirm } from '../ui'
+import { Button, Field, IconButton, Item, Menu, MenuDivider, Modal, SearchBox, Segments, Select, TextInput, Toggle, Actions, useConfirm } from '../ui'
 import { address, connection, cx, remember, setting } from '../format'
 import { preferences, savePreferences, type TerminalPrefs, type Phase, type Target } from './engine'
 import { TerminalPane } from './TerminalPane'
 import { Layouts } from './Layouts'
+import { LiveTerminals } from '../admin/LiveTerminals'
 import './terminal.css'
 
 interface Props {
@@ -30,7 +31,7 @@ interface TerminalContext {
   prefs:TerminalPrefs
   change:(changes:Partial<TerminalPrefs>)=>void
   select:(id:string)=>void
-  status:(id:string,phase:Phase)=>void
+  status:(id:string,phase:Phase,session?:string)=>void
   close:(tab:Tab)=>void
   rename:(tab:Tab)=>void
 }
@@ -64,6 +65,8 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
   const [config,setConfig]=useState(false)
   const [keys,setKeys]=useState(false)
   const [layouts,setLayouts]=useState(false)
+  const [connections,setConnections]=useState(false)
+  const sessions=useRef(new Map<string,string>())
   const [renaming,setRenaming]=useState<Tab | null>(null)
   const [newName,setNewName]=useState('')
   const requestId = useRef('')
@@ -102,7 +105,11 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
   useEffect(()=>{
     if (active && node) choose(node)
   },[active,current?.id,node?.id])
-  const status=useCallback((id:string,phase:Phase)=>setPhases(old=>old[id]===phase?old:{...old,[id]:phase}),[])
+  const status=useCallback((id:string,phase:Phase,session?:string)=>{
+    if(session)sessions.current.set(id,session)
+    else sessions.current.delete(id)
+    setPhases(old=>old[id]===phase?old:{...old,[id]:phase})
+  },[])
   const close=useCallback(async (tab:Tab)=>{
     if (phases[tab.id]==='open' && !await confirm({title:'关闭 SSH 会话？',description:<>即将断开 <b>{tab.title}</b> 与 <code>{connection(tab.data)}</code> 的连接。未保存的工作可能丢失。</>,danger:true,confirm:'关闭会话'})) return
     ref.current?.closeTab(tab.id)
@@ -147,6 +154,7 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
   },[active,tabs,pick])
   useEffect(()=>{
     onCount(tabs.length)
+    for (const id of sessions.current.keys())if(!tabs.some(t=>t.id===id))sessions.current.delete(id)
     setPhases(p=>Object.fromEntries(tabs.filter(t=>p[t.id]).map(t=>[t.id,p[t.id]])))
   },[tabs,onCount])
 
@@ -157,10 +165,12 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
           {!full && <IconButton icon={PanelLeft} label={rail?'收起节点列表':'显示节点列表'} className={cx('term-rail-toggle',rail&&'active')}
             onClick={()=>{remember('term.rail',rail?'no':'yes');setRail(!rail)}}/>}
           <Button icon={Plus} size="sm" variant="primary" onClick={add}>新建连接</Button>
-          {tabs.length>0 && <Menu align="start" trigger={<Button size="sm" variant="ghost" icon={SquareTerminal} className="session-chooser">{openCount}/{tabs.length}<ChevronDown/></Button>}>
+          {tabs.length>0 && <Menu align="start" trigger={<Button size="sm" variant="ghost" icon={SquareTerminal} className="session-chooser" aria-label="切换终端">{openCount}/{tabs.length}<ChevronDown/></Button>}>
             {tabs.map((tab,i)=><Item key={tab.id} icon={current?.id===tab.id?Check:SquareTerminal} onClick={()=>activate(tab.id)}>
               <span className="truncate">{tab.title}</span>{i<9&&<kbd>Alt {i+1}</kbd>}
             </Item>)}
+            <MenuDivider/>
+            <Item icon={ListTree} onClick={()=>setConnections(true)}>管理在线终端</Item>
           </Menu>}
         </div>
         <div className="inline workbar-right">
@@ -210,6 +220,13 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
           />
         </div>
       </div>
+      {connections&&<Modal wide title="终端管理" description="仅展示连接信息，管理员可以单独断开指定的终端。" onClose={()=>setConnections(false)}>
+        <LiveTerminals switchTo={id=>{
+          const tab=tabs.find(t=>sessions.current.get(t.id)===id)
+          if(!tab){toast.info('此终端在其他浏览器窗口中，或连接已结束');return}
+          setConnections(false);activate(tab.id)
+        }}/>
+      </Modal>}
       {layouts&&ref.current&&<Layouts current={ref.current.getModel().root} close={()=>setLayouts(false)} restore={restore}/>}
       {config&&<TerminalSettings onClose={()=>setConfig(false)} onKeys={()=>{setConfig(false);setKeys(true)}}/>}
       {keys&&<ShortcutDialog onClose={()=>setKeys(false)}/>}

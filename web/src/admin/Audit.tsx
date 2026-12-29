@@ -14,7 +14,7 @@ const labels:Record<string,string>={
   'user.create':'创建成员','user.access':'修改权限','user.delete':'删除成员','user.disable':'停用成员','user.password':'修改密码','user.password.local':'本机重设密码','user.recover.local':'本机恢复账号',
   'mfa.enable':'开启两步验证','mfa.disable':'关闭两步验证','host.probe':'获取指纹','host.create':'添加节点','host.update':'更新节点','host.rotate':'更换凭据','host.delete':'移除节点',
   'workspace.save':'保存工作区','workspace.delete':'删除工作区',
-  'terminal.open':'打开 SSH 终端','terminal.close':'关闭 SSH 终端','service.start':'启动服务','service.stop':'停止服务','service.restart':'重启服务','service.reload':'重载配置',
+  'terminal.open':'打开 SSH 终端','terminal.close':'关闭 SSH 终端','terminal.disconnect':'单独断开终端','service.start':'启动服务','service.stop':'停止服务','service.restart':'重启服务','service.reload':'重载配置',
   'service.enable':'启用自启','service.disable':'禁用自启','logs.read':'读取日志','disk.usage':'目录分析','disk.large':'查找大文件',
   'file.create':'创建文件','file.edit':'编辑文件','file.read':'读取文本','file.rename':'移动文件','file.mkdir':'新建目录','file.chmod':'修改文件权限','file.delete':'删除文件',
   'file.relay':'跨节点复制','file.download':'下载文件','file.upload':'上传文件','jail.banip':'封禁 IP','jail.unbanip':'解除封禁','jail.maxretry':'调整失败阈值','jail.bantime':'调整封禁时长',

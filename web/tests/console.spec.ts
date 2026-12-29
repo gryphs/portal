@@ -132,6 +132,17 @@ async function terminal(page:Page) {
   await button(d,'删除工作区 运维双屏').click()
   await button(page,'删除工作区').click()
   await expect(page.getByText('还没有工作区')).toBeVisible()
+  await button(d,'关闭').last().click()
+  await button(page,'切换终端').click()
+  await page.getByRole('menuitem',{name:'管理在线终端'}).click()
+  const item=d.locator('.live-row').filter({hasText:edge.name})
+  await expect(item).toBeVisible()
+  await item.getByRole('button',{name:/断开/}).click()
+  await button(page,'断开终端').click()
+  await expect(item).toHaveCount(0)
+  await button(d,'关闭').click()
+  await expect(button(page,'重新连接')).toBeVisible()
+  await expect(rows(1)).toContainText('fixture$')
 }
 
 async function compact(page:Page, selector:string) {
