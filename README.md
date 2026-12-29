@@ -47,6 +47,6 @@ sudo /usr/local/bin/portal health --ip=10.60.0.10
 
 - [部署、更新和入口诊断](docs/DEPLOYMENT.md) · [账号、凭据和访问控制](docs/ACCESS.md) · [备份、主密钥和审计](docs/RECOVERY.md)
 - [SSH 工作台与快捷键](docs/TERMINAL.md) · [文件与校验](docs/FILES.md) · [节点运维和兼容条件](docs/OPERATIONS.md)
-- [架构与安全边界](docs/ARCHITECTURE.md) · [构建与测试](docs/BUILD.md) · [开发准则](AGENTS.md) · [逐次迭代记录](docs/CHANGELOG.md)
+- [架构与安全边界](docs/ARCHITECTURE.md) · [构建与测试](docs/BUILD.md) · [验收记录](docs/VERIFICATION.md) · [开发准则](AGENTS.md) · [逐次迭代记录](docs/CHANGELOG.md)
 
 源码构建在项目根目录执行 `make build VERSION=1.0.0`。发布程序可直接运行 `./portal --help`，各命令可单独追加 `--help`。
