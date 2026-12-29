@@ -1,0 +1,197 @@
+package linux
+
+import (
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+type SSHPolicy struct {
+	PermitRootLogin              string `json:"permitRootLogin"`
+	PasswordAuthentication       string `json:"passwordAuthentication"`
+	PubkeyAuthentication         string `json:"pubkeyAuthentication"`
+	PermitEmptyPasswords         string `json:"permitEmptyPasswords"`
+	MaxAuthTries                 int    `json:"maxAuthTries"`
+	X11Forwarding                string `json:"x11Forwarding"`
+	KbdInteractiveAuthentication string `json:"kbdInteractiveAuthentication"`
+}
+
+type Jail struct {
+	Active      bool     `json:"active"`
+	Banned      []string `json:"banned"`
+	TotalFailed uint64   `json:"totalFailed"`
+	TotalBanned uint64   `json:"totalBanned"`
+	BanTime     int      `json:"banTime"`
+	MaxRetry    int      `json:"maxRetry"`
+}
+
+type Listener struct {
+	Protocol string `json:"protocol"`
+	Address  string `json:"address"`
+}
+
+type SecurityReport struct {
+	SSH       SSHPolicy  `json:"ssh"`
+	Fail2Ban  Jail       `json:"fail2ban"`
+	Peer      string     `json:"peer"`
+	Listeners []Listener `json:"listeners"`
+	Who       []string   `json:"who"`
+	MAC       string     `json:"mac"`
+	HasSS     bool       `json:"hasSS"`
+}
+
+const securityScript = `# portal:security
+sep() { printf '\000'; }
+printf '%s' "${SSH_CONNECTION%% *}"
+sep
+if command -v sshd >/dev/null 2>&1; then
+  sshd -T 2>/dev/null | grep -E '^(permitrootlogin|passwordauthentication|pubkeyauthentication|permitemptypasswords|maxauthtries|x11forwarding|kbdinteractiveauthentication) '
+fi
+sep
+if command -v fail2ban-client >/dev/null 2>&1 && jail=$(fail2ban-client status sshd 2>/dev/null); then
+  printf '%s\n' "$jail"
+  printf 'bantime: '
+  fail2ban-client get sshd bantime
+  printf 'maxretry: '
+  fail2ban-client get sshd maxretry
+fi
+sep
+if command -v ss >/dev/null 2>&1; then printf 'ss\n'; ss -H -lntu; fi
+sep
+who 2>/dev/null | head -n 50
+sep
+if command -v getenforce >/dev/null 2>&1; then
+  printf 'SELinux '; getenforce
+elif [ -r /sys/module/apparmor/parameters/enabled ]; then
+  printf 'AppArmor '; cat /sys/module/apparmor/parameters/enabled
+fi
+exit 0`
+
+func Security(r Runner) (SecurityReport, error) {
+	data, err := r.Run(command(securityScript), nil, 512<<10)
+	if err != nil {
+		return SecurityReport{}, moduleError(err)
+	}
+	fields := strings.Split(string(data), "\x00")
+	if len(fields) != 6 {
+		return SecurityReport{}, ErrFormat
+	}
+	s := SecurityReport{Peer: strings.TrimSpace(fields[0]), Fail2Ban: Jail{Banned: []string{}}, Listeners: []Listener{}, Who: []string{}, MAC: strings.TrimSpace(fields[5])}
+	for _, line := range strings.Split(fields[1], "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 {
+			continue
+		}
+		switch f[0] {
+		case "permitrootlogin":
+			s.SSH.PermitRootLogin = f[1]
+		case "passwordauthentication":
+			s.SSH.PasswordAuthentication = f[1]
+		case "pubkeyauthentication":
+			s.SSH.PubkeyAuthentication = f[1]
+		case "permitemptypasswords":
+			s.SSH.PermitEmptyPasswords = f[1]
+		case "maxauthtries":
+			s.SSH.MaxAuthTries = int(number(f[1]))
+		case "x11forwarding":
+			s.SSH.X11Forwarding = f[1]
+		case "kbdinteractiveauthentication":
+			s.SSH.KbdInteractiveAuthentication = f[1]
+		}
+	}
+	j := &s.Fail2Ban
+	j.Active = strings.Contains(fields[2], "Status for the jail: sshd")
+	for _, line := range strings.Split(fields[2], "\n") {
+		label, v, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		switch {
+		case strings.HasSuffix(label, "Total failed"):
+			j.TotalFailed = number(v)
+		case strings.HasSuffix(label, "Total banned"):
+			j.TotalBanned = number(v)
+		case strings.HasSuffix(label, "Banned IP list"):
+			for _, ip := range strings.Fields(v) {
+				if addr, err := netip.ParseAddr(ip); err == nil {
+					j.Banned = append(j.Banned, addr.Unmap().String())
+				}
+			}
+		case label == "bantime":
+			j.BanTime, _ = strconv.Atoi(strings.TrimSpace(v))
+		case label == "maxretry":
+			j.MaxRetry = int(number(v))
+		}
+	}
+	s.HasSS = strings.HasPrefix(fields[3], "ss\n")
+	for _, line := range strings.Split(fields[3], "\n") {
+		f := strings.Fields(line)
+		if len(f) < 5 || (f[0] != "tcp" && f[0] != "udp") {
+			continue
+		}
+		s.Listeners = append(s.Listeners, Listener{Protocol: f[0], Address: f[4]})
+	}
+	for _, line := range strings.Split(fields[4], "\n") {
+		if line != "" {
+			s.Who = append(s.Who, line)
+		}
+	}
+	return s, nil
+}
+
+type JailChange struct {
+	Action string `json:"action"`
+	Value  string `json:"value"`
+}
+
+func (a JailChange) Validate() error {
+	switch a.Action {
+	case "bantime":
+		if slices.Contains([]string{"600", "1800", "3600", "21600", "86400"}, a.Value) {
+			return nil
+		}
+	case "maxretry":
+		if slices.Contains([]string{"3", "5", "8", "10"}, a.Value) {
+			return nil
+		}
+	case "unbanip", "banip":
+		ip, err := netip.ParseAddr(a.Value)
+		if err == nil && ip.Zone() == "" && ip.IsGlobalUnicast() && ip.Unmap().String() == a.Value {
+			return nil
+		}
+	}
+	return ErrInput
+}
+
+func ChangeJail(r Runner, a JailChange, clientIP string) error {
+	if err := a.Validate(); err != nil {
+		return err
+	}
+	state, err := Security(r)
+	if err != nil {
+		return err
+	}
+	j := state.Fail2Ban
+	if !j.Active {
+		return ErrUnsupported
+	}
+	switch a.Action {
+	case "banip":
+		peer, err := netip.ParseAddr(state.Peer)
+		client, _ := netip.ParseAddr(clientIP)
+		if err != nil || peer.Unmap().String() == a.Value || client.Unmap().String() == a.Value {
+			return ErrProtected
+		}
+		if slices.Contains(j.Banned, a.Value) {
+			return ErrExists
+		}
+	case "unbanip":
+		if !slices.Contains(j.Banned, a.Value) {
+			return ErrChanged
+		}
+	}
+	_, err = r.Run(command(`# portal:fail2ban-change
+fail2ban-client set sshd "$1" "$2"`, a.Action, a.Value), nil, 4096)
+	return moduleError(err)
+}

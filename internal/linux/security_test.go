@@ -1,0 +1,138 @@
+package linux
+
+import (
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"portal/internal/remote"
+)
+
+type fakeOps struct {
+	t        *testing.T
+	response string
+	dir      string
+}
+
+func (f fakeOps) Run(script string, in io.Reader, limit int) ([]byte, error) {
+	if strings.Contains(script, "portal:firewall\n") || strings.Contains(script, "portal:security\n") {
+		return []byte(f.response), nil
+	}
+	// The operation can see only temporary stand-ins for firewall tools.
+	replaced := strings.Replace(script, "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "PATH="+f.dir, 1)
+	if replaced == script {
+		f.t.Fatal("unisolated script")
+	}
+	cmd := exec.CommandContext(f.t.Context(), "/bin/sh", "-c", replaced)
+	output, err := cmd.Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return nil, &remote.ExecError{Status: exit.ExitCode()}
+		}
+	}
+	return output, err
+}
+
+func (f fakeOps) record(t *testing.T, tool string, simulateFailure bool) {
+	body := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + quote(filepath.Join(f.dir, "calls")) + "\n"
+	if simulateFailure {
+		body += "if [ \"$1\" = --permanent ]; then exit 1; fi\n"
+	}
+	if err := os.WriteFile(filepath.Join(f.dir, tool), []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+}
+func (f fakeOps) calls() string {
+	b, err := os.ReadFile(filepath.Join(f.dir, "calls"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestUFWChange(t *testing.T) {
+	f := fakeOps{t: t, dir: t.TempDir(), response: "2222\x00ufw\x00Status: active\n22/tcp ALLOW IN Anywhere\n22/tcp (v6) ALLOW IN Anywhere (v6)\n443/tcp ALLOW IN 10.1.0.0/16\n100:120/tcp DENY IN Anywhere\nOpenSSH ALLOW IN Anywhere\n"}
+	f.record(t, "ufw", false)
+	state, err := Firewall(f)
+	if err != nil || len(state.Rules) != 2 || !state.Active || state.SSHPort != 2222 {
+		t.Fatal(state, err)
+	}
+	action := FirewallChange{Backend: "ufw", Action: "remove", Version: state.Version, FirewallRule: state.Rules[0]}
+	if err := ChangeFirewall(f, action, 10022); !errors.Is(err, ErrProtected) {
+		t.Fatal(err)
+	}
+	action.Port = 2222
+	if err := ChangeFirewall(f, action, 10022); !errors.Is(err, ErrProtected) {
+		t.Fatal(err)
+	}
+	action.Port = 10022
+	if err := ChangeFirewall(f, action, 10022); !errors.Is(err, ErrProtected) {
+		t.Fatal(err)
+	}
+	action.FirewallRule = state.Rules[1]
+	if err := ChangeFirewall(f, action, 10022); err != nil {
+		t.Fatal(err)
+	}
+	calls := f.calls()
+	want := "delete allow from 10.1.0.0/16 to any port 443 proto tcp\n"
+	if calls != "--dry-run "+want+want {
+		t.Fatal(calls)
+	}
+	f.response += "443/udp ALLOW IN Anywhere\n"
+	if err := ChangeFirewall(f, action, 10022); !errors.Is(err, ErrChanged) {
+		t.Fatal(err)
+	}
+	if calls != f.calls() {
+		t.Fatal("applied stale rules")
+	}
+}
+
+func TestFirewalldRollback(t *testing.T) {
+	f := fakeOps{t: t, dir: t.TempDir(), response: "22\x00firewalld\x00public\x0080/tcp 443/tcp\x00443/tcp\x00public (active)"}
+	f.record(t, "firewall-cmd", true)
+	s, err := Firewall(f)
+	if err != nil || len(s.Rules) != 2 || s.Rules[0].Permanent || !s.Rules[1].Permanent {
+		t.Fatal(s, err)
+	}
+	a := FirewallChange{Backend: s.Backend, Action: "add", Version: s.Version, FirewallRule: FirewallRule{Port: 8443, Protocol: "tcp", Source: "any", Policy: "allow"}}
+	if err := ChangeFirewall(f, a, 22); !errors.Is(err, ErrChanged) {
+		t.Fatal(err)
+	}
+	want := "--zone=public --add-port=8443/tcp\n--permanent --zone=public --add-port=8443/tcp\n--zone=public --remove-port=8443/tcp\n"
+	if calls := f.calls(); calls != want {
+		t.Fatal(calls)
+	}
+	for _, src := range []string{"any;bad", "10.0.0.1/24", "not-a-host", "0.0.0.0/0", "-bad", "::/0"} {
+		if _, err := normalizeSource(src); !errors.Is(err, ErrInput) {
+			t.Fatal(src, err)
+		}
+	}
+}
+
+func TestSecurityReport(t *testing.T) {
+	f := fakeOps{t: t, dir: t.TempDir(), response: "192.0.2.1\x00permitrootlogin prohibit-password\npasswordauthentication no\nmaxauthtries 3\n\x00Status for the jail: sshd\n|- Total failed: 10\n|- Total banned: 5\n`- Banned IP list: 198.51.100.1 2001:db8::1\nbantime: 3600\nmaxretry: 3\n\x00ss\ntcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\n\x00user pts/1\n\x00SELinux Enforcing"}
+	f.record(t, "fail2ban-client", false)
+	s, err := Security(f)
+	if err != nil || s.SSH.PermitRootLogin != "prohibit-password" || s.SSH.MaxAuthTries != 3 || len(s.Listeners) != 1 || !s.Fail2Ban.Active || s.Fail2Ban.BanTime != 3600 || s.Fail2Ban.TotalFailed != 10 || len(s.Fail2Ban.Banned) != 2 {
+		t.Fatal(s, err)
+	}
+	for _, addr := range []string{"192.0.2.1", "192.0.2.2"} {
+		if err := ChangeJail(f, JailChange{"banip", addr}, "192.0.2.2"); !errors.Is(err, ErrProtected) {
+			t.Fatal(err)
+		}
+	}
+	if err := ChangeJail(f, JailChange{"unbanip", "198.51.100.1"}, "192.0.2.2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ChangeJail(f, JailChange{"bantime", "3600"}, "192.0.2.2"); err != nil {
+		t.Fatal(err)
+	}
+	if f.calls() != "set sshd unbanip 198.51.100.1\nset sshd bantime 3600\n" {
+		t.Fatal(f.calls())
+	}
+}

@@ -67,3 +67,11 @@
 - 使用临时文件、摘要和元数据旧版本检查、权限复制与 POSIX 原子替换。上传不覆盖同名条目。限制协议流量，阻止递归删除和最终符号链接编辑。
 - 上游内存 SFTP 测试实现不能修改目录权限。改用进程内 SFTP 管道连接真实临时目录验收权限、编辑、改名及非空目录保护，另以真实 SSH 传输验证不完整数据流、清理、二进制和链接拒绝。竞态与静态检查通过。
 - 已知边界是 SFTP v3 无跨客户端原子比较替换，替换可能改变 ACL、扩展属性及硬链接关系，断网可留下临时文件。下一步实现防火墙与安全检查。
+
+## 10 · 节点防火墙与安全状态
+
+- 解析 UFW 常见入站规则和 firewalld 默认区域端口。区分运行时、永久配置，保留复杂规则原文。nftables 与 iptables 只读展示。不自动启用防火墙或更改默认策略。
+- 操作绑定读到的配置版本，并保护 SSH 配置端口、远程 SSH 连接实际端口、22 和 11888。UFW 先执行 dry run，firewalld 永久变更失败会尝试撤回本次运行时修改。
+- 新增 SSH 有效全局策略、监听地址、登录用户、系统强制访问控制和 Fail2ban sshd 监狱状态。支持运行时封禁、解封、封禁时间和最大尝试次数调整，阻止封禁平台连接来源。
+- 用隔离的命令替身验证参数、版本冲突、端口保护与失败回滚，未改动开发机的安全策略。参考 [UFW 手册](https://manpages.ubuntu.com/manpages/noble/man8/ufw.8.html)、[firewalld 文档](https://firewalld.org/documentation/man-pages/firewall-cmd.html)、[fail2ban 客户端手册](https://manpages.debian.org/bookworm/fail2ban/fail2ban-client.1.en.html)。
+- 下一步为浏览器入口接入 HTTPS、同源会话、权限中间件、终端单次票据和错误码。
