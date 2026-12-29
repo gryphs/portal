@@ -28,6 +28,7 @@ const usage = `Portal · Linux 多节点运维平台
   init               本地创建管理员、主密钥、数据库和自签名证书
   serve              在前台运行已初始化实例
   cert               显示证书、SHA-256 指纹和覆盖地址
+  health             校验证书、HTTPS 首页和会话访问控制
   version            查看版本及运行平台
   sbom               输出内嵌 CycloneDX 组件清单
   notices            输出第三方许可证和声明
@@ -55,6 +56,8 @@ Linux 系统服务
 每个命令可加 --help 查看选项。没有默认密码。`
 
 type options struct {
+	ip, certFile                                       string
+	asJSON                                             bool
 	action, admin, out, from                           string
 	passwordIn, adminSet, resetMFA, renew, pem, resume bool
 	paths                                              platform.Paths
@@ -88,7 +91,7 @@ func (c cli) parse(args []string) (cfg options, err error) {
 			}
 		}
 	}
-	if !slices.Contains([]string{"run", "init", "serve", "cert", "version", "sbom", "notices", "install", "upgrade", "configure", "rollback", "status", "start", "stop", "restart", "uninstall", "unit", "backup", "restore", "verify", "rotate-key", "reset-password"}, action) {
+	if !slices.Contains([]string{"run", "init", "serve", "cert", "health", "version", "sbom", "notices", "install", "upgrade", "configure", "rollback", "status", "start", "stop", "restart", "uninstall", "unit", "backup", "restore", "verify", "rotate-key", "reset-password"}, action) {
 		return cfg, errors.New("未知命令，请使用 portal --help")
 	}
 	fs := flag.NewFlagSet(action, flag.ContinueOnError)
@@ -96,10 +99,12 @@ func (c cli) parse(args []string) (cfg options, err error) {
 	fs.Usage = func() {}
 	var dir, key, san string
 	var system bool
-	maintenance := slices.Contains([]string{"cert", "backup", "restore", "verify", "rotate-key", "reset-password"}, action)
+	maintenance := slices.Contains([]string{"cert", "health", "backup", "restore", "verify", "rotate-key", "reset-password"}, action)
 	if maintenance || action == "run" || action == "serve" || action == "init" {
 		fs.StringVar(&dir, "data-dir", "", "实例数据目录，独立运行默认为 .portal")
-		fs.StringVar(&key, "key-file", "", "主密钥路径，默认为数据目录下的 master.key")
+		if action != "health" {
+			fs.StringVar(&key, "key-file", "", "主密钥路径，默认为数据目录下的 master.key")
+		}
 	}
 	if maintenance {
 		fs.BoolVar(&system, "system", false, "使用系统服务的数据和主密钥路径")
@@ -117,6 +122,10 @@ func (c cli) parse(args []string) (cfg options, err error) {
 		fs.StringVar(&cfg.unit.Networks, "ssh-cidr", "", "只允许 SSH 访问指定网段，多个 CIDR 用逗号分隔")
 	}
 	switch action {
+	case "health":
+		fs.StringVar(&cfg.ip, "ip", "127.0.0.1", "平台入口 IPv4 或 IPv6 地址，不含协议和端口")
+		fs.StringVar(&cfg.certFile, "cert-file", "", "独立核对过的公共 PEM 证书，用于在另一台机器检查入口")
+		fs.BoolVar(&cfg.asJSON, "json", false, "成功时输出 JSON")
 	case "rotate-key":
 		fs.StringVar(&cfg.out, "old-key-out", "", "旧主密钥的备份路径，指定数据目录外私有目录中的新文件")
 		fs.BoolVar(&cfg.resume, "resume", false, "继续未完成的轮换")
@@ -143,6 +152,10 @@ func (c cli) parse(args []string) (cfg options, err error) {
 	}
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "cert-file":
+			if strings.TrimSpace(cfg.certFile) == "" {
+				err = errors.New("请指定公共 PEM 证书路径")
+			}
 		case "checkpoint", "save-checkpoint":
 			if strings.TrimSpace(f.Value.String()) == "" {
 				err = errors.New("请指定检查点文件路径")
@@ -165,6 +178,14 @@ func (c cli) parse(args []string) (cfg options, err error) {
 	}
 	if action == "configure" && cfg.changes.Bind == nil && cfg.changes.Networks == nil && cfg.changes.Clients == nil {
 		return cfg, errors.New("请用 --bind、--web-cidr 或 --ssh-cidr 指定修改项，未指定的设置会保留")
+	}
+	if action == "health" {
+		if cfg.certFile != "" && (system || dir != "") {
+			return cfg, errors.New("--cert-file 与 --system 或 --data-dir 不可同时使用")
+		}
+		if _, err = transport.HealthIP(cfg.ip); err != nil {
+			return cfg, err
+		}
 	}
 	if system && (dir != "" || key != "") {
 		return cfg, errors.New("--system 与自定义路径不可同时使用")

@@ -115,6 +115,13 @@ func TestBrowser(t *testing.T) {
 		}
 		time.Sleep(80 * time.Millisecond)
 	}
+	for _, source := range []string{"--data-dir=" + root, "--cert-file=" + filepath.Join(root, "portal.crt")} {
+		b, err := exec.CommandContext(t.Context(), binary, "health", "--json", source).CombinedOutput()
+		var check struct{ URL, TLS, Fingerprint string }
+		if err != nil || json.Unmarshal(b, &check) != nil || check.URL != base || check.TLS != "TLS 1.3" || len(check.Fingerprint) != 64 {
+			t.Fatalf("portal health failed: %v %s", err, b)
+		}
+	}
 	stateFile := filepath.Join(root, "browser.json")
 	hold := os.Getenv("PORTAL_E2E_HOLD")
 	if hold != "" {

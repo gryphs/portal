@@ -139,6 +139,8 @@ func (c cli) run(args []string) error {
 	paths := cfg.paths
 	ctx := context.Background()
 	switch cfg.action {
+	case "health":
+		return c.health(ctx, cfg)
 	case "install":
 		if _, err := web.Handler(); err != nil {
 			return err
