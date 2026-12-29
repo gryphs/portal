@@ -31,6 +31,7 @@ type Server struct {
 	Connections  atomic.Int64
 	Shells       atomic.Int64
 	Resizes      atomic.Int64
+	prompt       string
 	exec         ExecFunc
 	files        sftp.Handlers
 	mu           sync.Mutex
@@ -53,6 +54,11 @@ func Signer(t testing.TB) (ssh.Signer, ed25519.PrivateKey) {
 
 func New(t testing.TB, exec ExecFunc) *Server {
 	t.Helper()
+	return WithPrompt(t, exec, "fixture$ ")
+}
+
+func WithPrompt(t testing.TB, exec ExecFunc, prompt string) *Server {
+	t.Helper()
 	host, _ := Signer(t)
 	user, key := Signer(t)
 	private, err := ssh.MarshalPrivateKey(key, "fixture")
@@ -71,7 +77,7 @@ func New(t testing.TB, exec ExecFunc) *Server {
 		Port:        listener.Addr().(*net.TCPAddr).Port,
 		Fingerprint: ssh.FingerprintSHA256(host.PublicKey()),
 		PrivateKey:  string(pem.EncodeToMemory(private)), EncryptedKey: string(pem.EncodeToMemory(encrypted)),
-		exec: exec, files: sftp.InMemHandler(), conns: map[net.Conn]bool{},
+		prompt: prompt, exec: exec, files: sftp.InMemHandler(), conns: map[net.Conn]bool{},
 	}
 	config := &ssh.ServerConfig{
 		PasswordCallback: func(m ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
@@ -157,7 +163,7 @@ func (s *Server) serve(ch ssh.Channel, reqs <-chan *ssh.Request) {
 			s.wg.Go(func() {
 				defer s.Shells.Add(-1)
 				defer ch.Close()
-				io.WriteString(ch, "fixture$ ")
+				io.WriteString(ch, s.prompt)
 				io.Copy(ch, ch)
 			})
 		case "exec":

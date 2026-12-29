@@ -4,6 +4,7 @@ import { SearchAddon } from '@xterm/addon-search'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import type { WebglAddon } from '@xterm/addon-webgl'
 import { toast } from 'sonner'
+import { reportedDirectory, safeDirectory, type DirectoryHints } from './directory'
 import { validCommand } from './commandText'
 import { TerminalLink } from './connection'
 import { download, remember, setting } from '../format'
@@ -108,6 +109,7 @@ export class TerminalEngine {
   private readonly element: HTMLDivElement
   private readonly target: Target
   private gpu?: WebglAddon
+  private directoryURI=''
   private gpuRequested = false
   private link?:TerminalLink
   private protect=true
@@ -134,6 +136,7 @@ export class TerminalEngine {
     t.unicode.activeVersion='11'
     // Remote programs have no implicit access to the browser clipboard.
     t.parser.registerOscHandler(52,()=>true)
+    t.parser.registerOscHandler(7,uri=>{this.directoryURI=uri.length<=12600?uri:'';return true})
     t.open(element)
     t.onData(value=>this.link?.send(encoder.encode(value)))
     t.onBinary(value=>this.link?.send(Uint8Array.from(value,c=>c.charCodeAt(0)&255)))
@@ -217,6 +220,7 @@ export class TerminalEngine {
     }
   }
   connect(){
+    this.directoryURI=''
     this.link?.stop()
     this.fitNow()
     if(this.link){this.terminal.reset();this.terminal.clear()}
@@ -227,6 +231,10 @@ export class TerminalEngine {
   setLocked(value:boolean){
     this.locked=value
     this.link?.setLocked(value)
+  }
+  directories(hostname?:string):DirectoryHints{
+    const value=this.terminal.getSelection()
+    return {selection:safeDirectory(value)?value:undefined,reported:reportedDirectory(this.directoryURI,this.target.address,hostname)}
   }
   // A preview is local and inert. It becomes invalid on transport change,
   // input, new output, resize, input lock, or switching to a TUI buffer.

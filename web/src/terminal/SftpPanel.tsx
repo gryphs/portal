@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from 'react'
-import { ArrowDownToLine, ArrowRightToLine, ArrowUp, ChevronRight, Copy, Ellipsis, Eye, EyeOff, FilePlus2, FolderInput, FolderOpen, FolderPlus, RefreshCw, Shield, Upload, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowRightToLine, ArrowUp, ChevronRight, Copy, Ellipsis, LocateFixed, Eye, EyeOff, FilePlus2, FolderInput, FolderOpen, FolderPlus, RefreshCw, Shield, Upload, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { bytes, connection, cx, dirname } from '../format'
 import { Button, IconButton, Item, Loading, Menu, MenuDivider, SearchBox, useConfirm } from '../ui'
@@ -9,23 +9,26 @@ import { maxEdit, maxTransfer, protectedPath, type Entry, type Directory } from 
 import { Breadcrumbs, Details, FileIcon, useFilePick } from '../operations/files/Widgets'
 import { ActionDialog } from '../operations/files/Actions'
 import { Transfer } from '../operations/files/Transfer'
+import type { DirectoryHints } from './directory'
+import { JumpDirectory } from './JumpDirectory'
 import { unsafePaste } from './commandText'
 import '../operations/operations.css'
 import '../operations/files/files.css'
 import './sftp.css'
 
 const Editor=lazy(()=>import('../operations/files/Editor'))
-type Sheet={type:'editor';entry?:Entry}|{type:'mkdir'}|{type:'transfer';entry?:Entry;files?:File[]}|{type:'info';entry:Entry}
+type Sheet={type:'jump';hints:DirectoryHints}|{type:'editor';entry?:Entry}|{type:'mkdir'}|{type:'transfer';entry?:Entry;files?:File[]}|{type:'info';entry:Entry}
 
 type Props=Target&{
   directory:string
+  hints:()=>DirectoryHints
   editable:boolean
   remember:(path:string)=>void
   close:()=>void
   insert:(value:string)=>boolean
 }
 
-export default function SftpPanel({node,directory,editable,remember,close,insert}:Props) {
+export default function SftpPanel({node,directory,hints,editable,remember,close,insert}:Props) {
   const {go}=useWorkspace()
   const confirm=useConfirm()
   const [path,setPath]=useState(directory)
@@ -105,9 +108,11 @@ export default function SftpPanel({node,directory,editable,remember,close,insert
     </div>
     {pagination}
     <div className="sftp-foot">
-      <span>{disabled?'目录不可用':visible.length+' 项'}</span>
+      <span>{disabled?'不可用':visible.length+' 项'}</span>
+      <IconButton icon={LocateFixed} label="从终端定位目录" size="sm" onClick={()=>setSheet({type:'jump',hints:hints()})}/>
       <Button icon={FolderInput} disabled={disabled||!editable} variant="ghost" size="sm" onClick={()=>fill(path,true)}>填入 cd 命令</Button>
     </div>
+    {sheet?.type==='jump'&&<JumpDirectory node={node} hints={sheet.hints} close={done} navigate={navigate}/>}
     {sheet?.type==='info'&&<Details node={node} entry={sheet.entry} close={done}/>}
     {sheet?.type==='transfer'&&<Transfer files={sheet.files} entry={sheet.entry} path={path} node={node} close={done}/>}
     {sheet?.type==='mkdir'&&<ActionDialog action="mkdir" node={node} path={path} close={done} saved={saved}/>}

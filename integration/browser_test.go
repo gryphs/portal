@@ -60,7 +60,11 @@ func TestBrowser(t *testing.T) {
 	base := "https://127.0.0.1:11888"
 	state := testState{Origin: base, Admin: "admin", Login: rand.Text(), SSH: sshtest.Password}
 	for i, name := range []string{"edge-sfo-01", "api-tokyo-02", "db-sg-01", "cache-hk-01", "staging-01", "worker-eu-03"} {
-		server := sshtest.New(t, commands(i, name))
+		directory := "file://127.0.0.1/var/%E6%B5%8B%E8%AF%95"
+		if i == 1 {
+			directory = "file://other.invalid/private"
+		}
+		server := sshtest.WithPrompt(t, commands(i, name), "\x1b]7;"+directory+"\x07fixture$ ")
 		state.Nodes = append(state.Nodes, testNode{name, server.Port, server.Fingerprint, server.PrivateKey})
 	}
 	init := exec.Command(binary, "init", "--password-stdin", "--data-dir", root)

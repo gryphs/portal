@@ -36,3 +36,9 @@
   .term-split:has(.sftp-panel) .dock-frame { visibility: hidden }
   .sftp-panel { width: 100%; padding: 10px 12px 0; border: 0 }
 }
+.jump-options { display: grid; grid-template-columns: minmax(0,1fr); gap: 7px }
+.jump-options button { display: flex; padding: 11px 12px; text-align: left; gap: 10px; align-items: flex-start; font-size: 12px; border: 1px solid var(--line); border-radius: 9px; color: var(--muted) }
+.jump-options button[aria-pressed=true] { border-color: var(--blue); background: var(--accent-bg); color: var(--blue) }
+.jump-options code { display: block; color: var(--fg); margin-top: 5px; overflow-wrap: anywhere; max-height: 100px; overflow: auto; white-space: pre-wrap }
+.jump-options span { min-width: 0 }
+.sftp-foot > .icon-btn { margin-left: auto }

@@ -11,6 +11,7 @@ import { Button, Field, Loading, IconButton, Item, Menu, MenuDivider, Modal, Sea
 import { address, connection, cx, remember, setting } from '../format'
 import { preferences, savePreferences, type TerminalPrefs, type Phase, type Target } from './engine'
 import { TerminalPane } from './TerminalPane'
+import type { DirectoryHints } from './directory'
 import { MultiFill, type Review } from './MultiFill'
 import { QuickTerm, type QuickMode } from './QuickTerm'
 import type { Terminal } from '@xterm/xterm'
@@ -31,7 +32,7 @@ interface Props {
 }
 type Tab = TabNode<Target>
 interface Flags {locked?:boolean;activity?:'output'|'bell'|''}
-interface PaneControls {terminal:Terminal;review:()=>Review|undefined;fill:(text:string)=>boolean;focus:()=>void}
+interface PaneControls {terminal:Terminal;directories:(hostname?:string)=>DirectoryHints;review:()=>Review|undefined;fill:(text:string)=>boolean;focus:()=>void}
 interface TerminalContext {
   toggleFiles:()=>void
   register:(id:string,controls:PaneControls)=>()=>void
@@ -303,6 +304,7 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
         </div>
         {filesOpen&&node&&current&&active&&<Suspense fallback={<Loading/>}>
           <SftpPanel key={current.id} node={node} directory={directories.current.get(current.id)||'/'}
+            hints={()=>controls.current.get(current.id)?.directories(node.state.current?.hostname)??{}}
             close={closeFiles} remember={path=>directories.current.set(current.id,path)}
             editable={phases[current.id]==='open'&&!flags[current.id]?.locked&&focused===current.id}
             insert={text=>{
