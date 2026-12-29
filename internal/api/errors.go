@@ -1,0 +1,160 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"portal/internal/identity"
+	"portal/internal/inventory"
+	"portal/internal/linux"
+	"portal/internal/remote"
+	"portal/internal/store"
+)
+
+var (
+	errInput  = errors.New("invalid request")
+	errOrigin = errors.New("origin rejected")
+	errCSRF   = errors.New("CSRF rejected")
+	errTicket = errors.New("invalid ticket")
+	errChange = errors.New("password change required")
+)
+
+type problem struct {
+	Status  int    `json:"-"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func describe(err error) problem {
+	is := func(e error) bool { return errors.Is(err, e) }
+	var exit *remote.ExecError
+	switch {
+	case is(identity.ErrAuth):
+		return problem{401, "login_failed", "账号、密码或动态口令不正确"}
+	case is(identity.ErrMFA):
+		return problem{401, "mfa_required", "请输入动态口令或一次性恢复码"}
+	case is(identity.ErrExpired):
+		return problem{401, "expired", "会话已结束，请重新登录"}
+	case is(identity.ErrDenied):
+		return problem{403, "denied", "没有执行此操作的权限"}
+	case is(identity.ErrProof):
+		return problem{403, "verify", "请再次验证身份后继续"}
+	case is(errChange):
+		return problem{403, "change_password", "首次登录需要修改临时密码"}
+	case is(errOrigin):
+		return problem{403, "origin", "仅允许从 Portal 的 HTTPS 入口访问"}
+	case is(errCSRF):
+		return problem{403, "csrf", "请求校验失败，请刷新页面重试"}
+	case is(errTicket):
+		return problem{403, "ticket", "终端连接凭据已过期或已使用"}
+	case is(identity.ErrBusy):
+		return problem{429, "rate_limited", "尝试过于频繁，请稍后再试"}
+	case is(identity.ErrPassword):
+		return problem{400, "password", "请设置至少 15 个字符的新密码，避免重复字符或沿用旧密码"}
+	case is(identity.ErrProfile):
+		return problem{400, "profile", "请检查账号格式、角色和节点授权范围"}
+	case is(identity.ErrEnrollment):
+		return problem{400, "enrollment", "动态口令错误或绑定已过期，请检查设备时间"}
+	case is(identity.ErrSelf):
+		return problem{400, "self", "不能修改自己的角色或停用自己"}
+	case is(store.ErrNotFound):
+		return problem{404, "not_found", "记录不存在或已被移除"}
+	case is(store.ErrConflict), is(linux.ErrChanged):
+		return problem{409, "conflict", "记录已存在或内容已变化，请刷新后重试"}
+	case is(inventory.ErrDetails):
+		return problem{400, "host_details", "请检查节点名称、分组、标签和备注"}
+	case is(inventory.ErrRebind):
+		return problem{400, "rebind", "目标或主机指纹已更改，必须重新提供 SSH 凭据"}
+	case is(inventory.ErrDuplicate):
+		return problem{409, "duplicate", "节点名称或 SSH 连接地址与账号组合已存在"}
+	case is(inventory.ErrMaxHosts):
+		return problem{409, "inventory_limit", "已达到节点数量上限"}
+	case is(inventory.ErrDisabled):
+		return problem{409, "disabled", "节点已暂停，请先恢复连接"}
+	case is(remote.ErrTarget):
+		return problem{400, "target", "请检查 SSH 地址、端口与登录用户"}
+	case is(remote.ErrForbidden):
+		return problem{403, "network_policy", "目标地址不在平台允许的 SSH 网段内"}
+	case is(remote.ErrCredential):
+		return problem{400, "credential", "SSH 凭据格式或私钥口令无效"}
+	case is(remote.ErrKey):
+		return problem{409, "host_key", "主机指纹不匹配。已阻止连接，请通过独立渠道核实"}
+	case is(remote.ErrWeakKey):
+		return problem{422, "weak_key", "密钥类型或强度不受支持，请换用现代 SSH 密钥"}
+	case is(remote.ErrAuth):
+		return problem{422, "ssh_auth", "SSH 认证失败，请检查账号、凭据和登录策略"}
+	case is(remote.ErrConnect):
+		return problem{502, "connect", "SSH 连接失败，请检查网络、端口和服务状态"}
+	case is(remote.ErrSFTP):
+		return problem{422, "sftp", "节点未启用 SFTP 子系统或拒绝访问"}
+	case is(remote.ErrBusy):
+		return problem{429, "busy", "当前任务较多，请稍后再试"}
+	case is(remote.ErrTimeout), is(context.DeadlineExceeded), is(linux.ErrTimeout):
+		return problem{504, "timeout", "操作超时，请核实节点实际状态后再试"}
+	case is(context.Canceled):
+		return problem{409, "canceled", "操作已取消或连接已关闭"}
+	case is(remote.ErrLimit):
+		return problem{413, "output_limit", "返回的数据过多，请缩小查询范围"}
+	case is(linux.ErrTooLarge):
+		return problem{413, "size", "超出文件、目录条目或请求大小限制"}
+	case is(linux.ErrMissing):
+		return problem{404, "missing", "节点上的目标文件或目录不存在"}
+	case is(linux.ErrProtected):
+		return problem{403, "protected", "为保护系统或管理连接，已阻止此操作"}
+	case is(linux.ErrPermission):
+		return problem{403, "permission", "SSH 账号缺少所需的系统权限"}
+	case is(linux.ErrUnsupported):
+		return problem{422, "unsupported", "节点缺少此功能需要的系统工具或服务"}
+	case is(linux.ErrFormat):
+		return problem{422, "format", "节点返回的系统数据格式无法识别"}
+	case is(linux.ErrPartial):
+		return problem{502, "partial", "操作未完全生效，请手动核对远程配置"}
+	case is(linux.ErrBinary):
+		return problem{422, "binary", "仅支持 UTF-8 文本，请下载此文件查看"}
+	case is(linux.ErrExists):
+		return problem{409, "exists", "目标已存在，请更换名称或检查现有规则"}
+	case is(linux.ErrFileOperation):
+		return problem{422, "file", "文件操作失败，请检查目录、权限、空间或文件占用"}
+	case is(linux.ErrInput), is(errInput):
+		return problem{400, "invalid", "参数无效，请检查输入内容"}
+	case errors.As(err, &exit):
+		return problem{422, "command", "节点未能完成操作，请检查系统状态和权限"}
+	default:
+		return problem{500, "internal", "平台内部错误，请检查平台主机日志"}
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	body, err := json.Marshal(value)
+	if err != nil {
+		http.Error(w, "response encoding failed", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	w.Write(body)
+}
+
+func reject(w http.ResponseWriter, err error) {
+	p := describe(err)
+	if p.Status == 500 {
+		slog.Error("request failed", "category", p.Code, "error", safeError(err))
+	}
+	if p.Status == 429 {
+		w.Header().Set("Retry-After", "30")
+	}
+	writeJSON(w, p.Status, p)
+}
+
+func safeError(err error) string {
+	if errors.Is(err, store.ErrChain) {
+		return "audit_integrity"
+	}
+	if errors.Is(err, store.ErrSchema) {
+		return "invalid_state"
+	}
+	return "internal"
+}

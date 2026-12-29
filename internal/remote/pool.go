@@ -152,6 +152,7 @@ func (p *Pool) Use(ctx context.Context, id string, dedicated bool, work Work) (e
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	conn.Revision = target.Revision
 	err = work(ctx, conn)
 	if ctx.Err() != nil {
 		return ctx.Err()

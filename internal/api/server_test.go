@@ -1,0 +1,350 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"portal/internal/identity"
+	"portal/internal/inventory"
+	"portal/internal/remote"
+	"portal/internal/sshtest"
+	"portal/internal/store"
+	"portal/internal/transport"
+	"portal/internal/vault"
+)
+
+const (
+	testURL       = "https://127.0.0.1:11888"
+	loginPassword = "correct horse for account testing"
+)
+
+type testClient struct {
+	t      *testing.T
+	server *Server
+	http   *http.Client
+	cookie *http.Cookie
+	csrf   string
+	origin string
+	rev    string
+}
+
+func fixture(t *testing.T) *testClient {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "state", "portal.db")
+	k := vault.RandomKey()
+	seed, err := identity.Owner("admin", loginPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Init(p, k, seed); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(p, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	cert, err := transport.Ensure(db, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := transport.NewManager(cert)
+	policy, _ := remote.ParsePolicy("127.0.0.1/32")
+	api, err := New(t.Context(), Config{DB: db, TLS: manager, SSH: policy, Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(api.Close)
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: api, ReadHeaderTimeout: 5 * time.Second}
+	go srv.Serve(tls.NewListener(l, manager.TLSConfig()))
+	t.Cleanup(func() { srv.Close() })
+	trusted := x509.NewCertPool()
+	if !trusted.AppendCertsFromPEM(cert.Public) {
+		t.Fatal("certificate")
+	}
+	tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: trusted}, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp4", l.Addr().String())
+	}}
+	t.Cleanup(tr.CloseIdleConnections)
+	return &testClient{t: t, server: api, http: &http.Client{Transport: tr}, origin: testURL, rev: "1"}
+}
+
+func (c *testClient) call(method, path string, data any, status int) []byte {
+	c.t.Helper()
+	var body io.Reader
+	if data != nil {
+		b, err := json.Marshal(data)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		body = bytes.NewReader(b)
+	}
+	ctx, cancel := context.WithTimeout(c.t.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, testURL+"/api/"+path, body)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if c.origin != "" {
+		req.Header.Set("Origin", c.origin)
+	}
+	req.Header.Set("X-Portal-CSRF", c.csrf)
+	req.Header.Set("X-Portal-Revision", c.rev)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Forwarded-For", "192.0.2.99")
+	if c.cookie != nil {
+		req.AddCookie(c.cookie)
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(res.Body)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if res.StatusCode != status {
+		c.t.Fatalf("%s %s got %d expected %d: %s", method, path, res.StatusCode, status, b)
+	}
+	if res.TLS == nil || res.TLS.Version != tls.VersionTLS13 || res.Header.Get("Cache-Control") != "no-store" || !strings.Contains(res.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		c.t.Fatal("security headers")
+	}
+	for _, cookie := range res.Cookies() {
+		if cookie.Name == cookieName {
+			c.cookie = cookie
+		}
+	}
+	return b
+}
+
+func (c *testClient) login(name, pass string) identity.Session {
+	c.t.Helper()
+	b := c.call("POST", "login", map[string]string{"name": name, "password": pass}, 200)
+	var a identity.Session
+	if err := json.Unmarshal(b, &a); err != nil {
+		c.t.Fatal(err)
+	}
+	if a.CSRF == "" || a.IP != "127.0.0.1" || !c.cookie.HttpOnly || !c.cookie.Secure || c.cookie.SameSite != http.SameSiteStrictMode || c.cookie.Domain != "" || c.cookie.Path != "/" {
+		c.t.Fatal("cookie or origin IP")
+	}
+	c.csrf = a.CSRF
+	return a
+}
+
+func TestAuthBoundary(t *testing.T) {
+	c := fixture(t)
+	r := httptest.NewRequest("GET", "http://127.0.0.1:11888/api/session", nil)
+	w := httptest.NewRecorder()
+	c.server.ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Fatal("http accepted")
+	}
+	c.call("GET", "session", nil, 401)
+	c.origin = ""
+	c.call("POST", "login", nil, 403)
+	c.origin = "https://bad.example"
+	c.call("POST", "login", nil, 403)
+	c.origin = testURL
+	c.call("POST", "login", map[string]any{"name": "admin", "password": "bad"}, 401)
+	c.call("POST", "login", map[string]any{"name": "admin", "password": loginPassword, "role": "admin"}, 400)
+	s := c.login("admin", loginPassword)
+	c.csrf = ""
+	c.call("POST", "session/touch", nil, 403)
+	c.csrf = s.CSRF
+	c.call("POST", "session/touch", nil, 200)
+	c.call("POST", "session/verify", map[string]string{"password": loginPassword}, 200)
+	c.call("GET", "sessions", nil, 200)
+	c.call("GET", "members", nil, 200)
+	c.call("GET", "system", nil, 200)
+	c.call("GET", "audit?before=bad", nil, 400)
+	c.call("POST", "audit/verify", nil, 204)
+	c.call("POST", "logout", nil, 204)
+	c.call("GET", "session", nil, 401)
+}
+
+func fixtureCommand(cmd string, in io.Reader, out, stderr io.Writer) uint32 {
+	switch {
+	case strings.Contains(cmd, "portal:metrics"):
+		io.WriteString(out, strings.Join([]string{
+			"cpu 1 1 1 10", "100 80", "MemTotal: 1024 kB\nMemAvailable: 512 kB", "1 2 3 2/80 142", "node\n6.8\nx86_64", "PRETTY_NAME=Portal", "2\nmodel name : CPU", "/dev/vda 100 30 70 30% /", "boot", "cpu 2 2 1 18",
+		}, "\x00"))
+	case strings.Contains(cmd, "portal:services"):
+		io.WriteString(out, "nginx.service loaded active running Web server\n\x00nginx.service enabled enabled\n")
+	case strings.Contains(cmd, "portal:service-change"):
+	case strings.Contains(cmd, "portal:system-log"):
+		io.WriteString(out, "log line\n")
+	case strings.Contains(cmd, "portal:firewall"):
+		io.WriteString(out, "22\x00ufw\x00Status: active\n443/tcp ALLOW IN Anywhere\n")
+	case strings.Contains(cmd, "portal:disk"):
+		io.WriteString(out, "2048\t/var\x004096\t/\x00\x00portal-status=0\x00")
+	default:
+		return 127
+	}
+	return 0
+}
+
+func (c *testClient) addHost(node *sshtest.Server) inventory.Host {
+	c.t.Helper()
+	input := inventory.Input{
+		Details:     inventory.Details{Name: "web-01"},
+		Endpoint:    remote.Endpoint{Address: "127.0.0.1", Port: node.Port, User: "root"},
+		Fingerprint: node.Fingerprint,
+		Credential:  &remote.Credential{Mode: "password", Password: sshtest.Password},
+	}
+	c.call("POST", "hosts/probe", input.Endpoint, 200)
+	b := c.call("POST", "hosts", input, 200)
+	if bytes.Contains(b, []byte(sshtest.Password)) {
+		c.t.Fatal("credential leaked")
+	}
+	var h inventory.Host
+	if err := json.Unmarshal(b, &h); err != nil {
+		c.t.Fatal(err)
+	}
+	c.call("POST", "hosts/"+h.ID+"/refresh", nil, 200)
+	return h
+}
+
+func TestHostRouting(t *testing.T) {
+	node := sshtest.New(t, fixtureCommand)
+	c := fixture(t)
+	c.login("admin", loginPassword)
+	h := c.addHost(node)
+	base := "hosts/" + h.ID
+	for _, p := range []string{"hosts", base, base + "/services", base + "/logs?source=system&limit=10&priority=7", base + "/firewall", base + "/files?path=/"} {
+		data := c.call("GET", p, nil, 200)
+		if bytes.Contains(data, []byte(sshtest.Password)) {
+			t.Fatal("credential in API")
+		}
+	}
+	c.call("POST", base+"/disk", map[string]any{"path": "/", "kind": "usage"}, 200)
+	c.call("POST", base+"/services", map[string]any{"name": "ssh.service", "action": "stop"}, 403)
+	restart := map[string]any{"name": "nginx.service", "action": "restart"}
+	c.rev = "2"
+	c.call("POST", base+"/services", restart, 409)
+	c.rev = "1"
+	c.call("POST", base+"/services", restart, 204)
+	c.call("POST", base+"/files", map[string]any{"action": "create", "path": "/tmpfile", "content": "no audit file body"}, 204)
+	if b := c.call("GET", base+"/files/download?path=/tmpfile", nil, 200); string(b) != "no audit file body" {
+		t.Fatal("download failed")
+	}
+	if b := c.call("GET", "audit", nil, 200); bytes.Contains(b, []byte("no audit file body")) {
+		t.Fatal("file body in audit")
+	}
+	c.call("DELETE", base, map[string]int{"revision": 1}, 204)
+	c.call("GET", base, nil, 404)
+}
+
+func TestViewerCannotOperate(t *testing.T) {
+	node := sshtest.New(t, fixtureCommand)
+	admin := fixture(t)
+	admin.login("admin", loginPassword)
+	h := admin.addHost(node)
+	admin.call("POST", "members", map[string]any{"name": "view", "role": "viewer", "password": loginPassword, "hosts": []string{h.ID}}, 200)
+	c := *admin
+	c.cookie = nil
+	c.login("view", loginPassword)
+	c.call("GET", "hosts", nil, 403)
+	c.call("PUT", "password", map[string]string{"oldPassword": loginPassword, "newPassword": loginPassword + "!"}, 204)
+	c.login("view", loginPassword+"!")
+	base := "hosts/" + h.ID
+	c.call("GET", "hosts", nil, 200)
+	c.call("GET", base, nil, 200)
+	for _, p := range []string{"members", "system", "audit", "hosts/unknown", base + "/files?path=/", base + "/security", base + "/services", base + "/logs", base + "/terminal"} {
+		c.call("GET", p, nil, 403)
+	}
+	for _, p := range []string{"hosts", "hosts/probe", base + "/firewall", base + "/terminal/ticket"} {
+		c.call("POST", p, nil, 403)
+	}
+}
+
+func (c *testClient) ws(ctx context.Context, base, token, origin string, status int) *websocket.Conn {
+	c.t.Helper()
+	h := http.Header{}
+	h.Set("Origin", origin)
+	h.Set("Cookie", c.cookie.Name+"="+c.cookie.Value)
+	ws, res, err := websocket.Dial(ctx, "wss://127.0.0.1:11888/api/"+base+"/terminal", &websocket.DialOptions{
+		HTTPClient: c.http, HTTPHeader: h, Subprotocols: []string{terminalProtocol, "ticket." + token},
+	})
+	if res == nil || res.StatusCode != status || status == 101 && err != nil {
+		c.t.Fatalf("handshake %d: %v %v", status, res, err)
+	}
+	return ws
+}
+
+func TestTerminalOriginReplayAndRevocation(t *testing.T) {
+	node := sshtest.New(t, fixtureCommand)
+	c := fixture(t)
+	c.login("admin", loginPassword)
+	h := c.addHost(node)
+	base := "hosts/" + h.ID
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	b := c.call("POST", base+"/terminal/ticket", map[string]int{"cols": 80, "rows": 24, "revision": 1}, 200)
+	var v struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	c.ws(ctx, base, v.Ticket, "https://other.example", 403)
+	ws := c.ws(ctx, base, v.Ticket, testURL, 101)
+	defer ws.CloseNow()
+	c.ws(ctx, base, v.Ticket, testURL, 403)
+	for {
+		kind, data, err := ws.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kind == websocket.MessageText && bytes.Contains(data, []byte("ready")) {
+			break
+		}
+	}
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"resize","cols":100,"rows":42}`)); err != nil {
+		t.Fatal(err)
+	}
+	const sentinel = "interactive-password-not-for-logs"
+	if err := ws.Write(ctx, websocket.MessageBinary, []byte(sentinel)); err != nil {
+		t.Fatal(err)
+	}
+	var echo string
+	for !strings.Contains(echo, sentinel) {
+		_, data, err := ws.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		echo += string(data)
+	}
+	if node.Resizes.Load() != 1 {
+		t.Fatal("resize missing")
+	}
+	c.call("POST", "logout", nil, 204)
+	if _, _, err := ws.Read(ctx); err == nil || ctx.Err() != nil {
+		t.Fatal("logout did not close WebSocket", err)
+	}
+	if events, err := c.server.cfg.DB.Events(0, 100, nil); err != nil {
+		t.Fatal(err)
+	} else {
+		b, _ := json.Marshal(events)
+		if bytes.Contains(b, []byte(sentinel)) || bytes.Contains(b, []byte(v.Ticket)) {
+			t.Fatal("terminal data in audit")
+		}
+	}
+}

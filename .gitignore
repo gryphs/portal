@@ -15,7 +15,7 @@ coverage.*
 *.backup
 *.enc
 /portal
-node_modules/
+node_modules
 web/dist/
 web/test-results/
 web/playwright-report/

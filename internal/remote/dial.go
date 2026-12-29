@@ -28,6 +28,7 @@ type KeyInfo struct {
 }
 
 type Connection struct {
+	Revision uint64
 	*ssh.Client
 	Socket net.Conn
 }

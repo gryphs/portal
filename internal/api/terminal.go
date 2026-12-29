@@ -1,0 +1,329 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"golang.org/x/crypto/ssh"
+
+	"portal/internal/inventory"
+	"portal/internal/remote"
+	"portal/internal/store"
+)
+
+const terminalProtocol = "portal.v1"
+
+type dimensions struct {
+	Cols int `json:"cols"`
+	Rows int `json:"rows"`
+}
+
+func (d dimensions) valid() bool { return d.Cols >= 2 && d.Cols <= 500 && d.Rows >= 1 && d.Rows <= 250 }
+
+type ticket struct {
+	session  string
+	host     string
+	revision uint64
+	size     dimensions
+	expires  time.Time
+}
+
+type ticketStore struct {
+	mu     sync.Mutex
+	values map[[32]byte]ticket
+}
+
+func (t *ticketStore) issue(v ticket) (string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.values == nil {
+		t.values = make(map[[32]byte]ticket)
+	}
+	if len(t.values) >= 512 {
+		return "", remote.ErrBusy
+	}
+	n := 0
+	for _, existing := range t.values {
+		if existing.session == v.session {
+			n++
+		}
+	}
+	if n >= 8 {
+		return "", remote.ErrBusy
+	}
+	token := rand.Text() + rand.Text()
+	v.expires = time.Now().Add(25 * time.Second)
+	t.values[sha256.Sum256([]byte(token))] = v
+	return token, nil
+}
+
+func (t *ticketStore) consume(token, session, host string) (ticket, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	key := sha256.Sum256([]byte(token))
+	v, ok := t.values[key]
+	if !ok || v.session != session || v.host != host || !time.Now().Before(v.expires) {
+		return ticket{}, errTicket
+	}
+	delete(t.values, key)
+	return v, nil
+}
+
+func (t *ticketStore) clean() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := time.Now()
+	for k, v := range t.values {
+		if !now.Before(v.expires) {
+			delete(t.values, k)
+		}
+	}
+}
+
+func (s *Server) terminalRoutes() {
+	s.route("POST /api/hosts/{host}/terminal/ticket", hostOperate, true, short, func(q *request) (any, error) {
+		in, err := decode[struct {
+			dimensions
+			Revision uint64 `json:"revision"`
+		}](q)
+		if err != nil || !in.valid() {
+			return nil, errInput
+		}
+		h, err := s.nodes.Host(q.hostID())
+		if err != nil {
+			return nil, err
+		}
+		if h.Disabled {
+			return nil, inventory.ErrDisabled
+		}
+		if h.Revision != in.Revision {
+			return nil, store.ErrConflict
+		}
+		token, err := s.tickets.issue(ticket{session: q.session.ID, host: h.ID, revision: h.Revision, size: in.dimensions})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"ticket": token}, nil
+	})
+	s.route("GET /api/hosts/{host}/terminal", hostOperate, false, 0, s.terminal)
+}
+
+func protocolToken(r *http.Request) string {
+	if r.URL.RawQuery != "" || r.Method != http.MethodGet || r.Header.Get("Origin") == "" {
+		return ""
+	}
+	fields := strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",")
+	if len(fields) != 2 || strings.TrimSpace(fields[0]) != terminalProtocol {
+		return ""
+	}
+	token, ok := strings.CutPrefix(strings.TrimSpace(fields[1]), "ticket.")
+	if !ok || len(token) > 128 {
+		return ""
+	}
+	return token
+}
+
+func (s *Server) terminal(q *request) (any, error) {
+	v, err := s.tickets.consume(protocolToken(q.r), q.session.ID, q.hostID())
+	if err != nil {
+		return nil, err
+	}
+	h, err := s.nodes.Host(v.host)
+	if err != nil {
+		return nil, err
+	}
+	if h.Revision != v.revision {
+		return nil, store.ErrConflict
+	}
+	if h.Disabled {
+		return nil, inventory.ErrDisabled
+	}
+	target := h.Name + " · " + h.Network()
+	if err := s.cfg.DB.Audit(q.actor(), "terminal.open", target, "started"); err != nil {
+		return nil, err
+	}
+	q.sent = true
+	ws, err := websocket.Accept(q.w, q.r, &websocket.AcceptOptions{Subprotocols: []string{terminalProtocol}})
+	if err != nil {
+		s.cfg.DB.Audit(q.actor(), "terminal.open", target, "failed")
+		return nil, nil
+	}
+	defer ws.CloseNow()
+	ws.SetReadLimit(32 << 10)
+	ctx, cancel := context.WithCancel(q.ctx())
+	defer cancel()
+	opened := false
+	err = s.nodes.Use(ctx, h.ID, true, func(live context.Context, conn *remote.Connection) error {
+		if conn.Revision != v.revision {
+			return store.ErrConflict
+		}
+		if err := conn.Socket.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+			return remote.ErrConnect
+		}
+		shell, err := conn.NewSession()
+		if err != nil {
+			return remote.ErrConnect
+		}
+		defer shell.Close()
+		stdin, err := shell.StdinPipe()
+		if err != nil {
+			return remote.ErrConnect
+		}
+		output := &terminalOutput{ctx: live, ws: ws, cancel: cancel}
+		shell.Stdout = output
+		shell.Stderr = output
+		if err := shell.RequestPty("xterm-256color", v.size.Rows, v.size.Cols, ssh.TerminalModes{
+			ssh.ECHO: 1, ssh.TTY_OP_ISPEED: 38400, ssh.TTY_OP_OSPEED: 38400,
+		}); err != nil {
+			return remote.ErrConnect
+		}
+		if err := shell.Shell(); err != nil {
+			return remote.ErrConnect
+		}
+		if err := conn.Socket.SetDeadline(time.Time{}); err != nil {
+			return remote.ErrConnect
+		}
+		if err := s.cfg.DB.Audit(q.actor(), "terminal.open", target, "ok"); err != nil {
+			return err
+		}
+		opened = true
+		if err := sendControl(live, ws, map[string]string{"type": "ready"}); err != nil {
+			return err
+		}
+		go func() {
+			defer cancel()
+			s.readTerminal(live, ws, shell, stdin, q.session.ID)
+		}()
+		go keepTerminal(live, ws, cancel)
+		err = shell.Wait()
+		if live.Err() != nil {
+			return live.Err()
+		}
+		exit := 0
+		if err != nil {
+			var e *ssh.ExitError
+			if errors.As(err, &e) {
+				exit = e.ExitStatus()
+			} else {
+				exit = -1
+			}
+		}
+		sendControl(live, ws, map[string]any{"type": "exit", "code": exit})
+		return nil
+	})
+	if !opened {
+		s.cfg.DB.Audit(q.actor(), "terminal.open", target, "failed")
+		if err != nil && ctx.Err() == nil {
+			p := describe(err)
+			sendControl(ctx, ws, map[string]string{"type": "error", "code": p.Code, "message": p.Message})
+		}
+	} else {
+		s.cfg.DB.Audit(q.actor(), "terminal.close", target, "ok")
+	}
+	return nil, nil
+}
+
+func sendControl(ctx context.Context, ws *websocket.Conn, value any) error {
+	deadline, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	b, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	return ws.Write(deadline, websocket.MessageText, b)
+}
+
+type terminalOutput struct {
+	ctx    context.Context
+	ws     *websocket.Conn
+	cancel context.CancelFunc
+}
+
+func (out *terminalOutput) Write(b []byte) (int, error) {
+	ctx, cancel := context.WithTimeout(out.ctx, 10*time.Second)
+	defer cancel()
+	if err := out.ws.Write(ctx, websocket.MessageBinary, b); err != nil {
+		out.cancel()
+		return 0, err
+	}
+	return len(b), nil
+}
+
+func keepTerminal(ctx context.Context, ws *websocket.Conn, cancel context.CancelFunc) {
+	ticker := time.NewTicker(20 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			ping, stop := context.WithTimeout(ctx, 8*time.Second)
+			err := ws.Ping(ping)
+			stop()
+			if err != nil {
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+// Binary frames contain PTY bytes. Text frames are bounded resize messages,
+// never shell commands. Only real input extends the idle timeout.
+func (s *Server) readTerminal(ctx context.Context, ws *websocket.Conn, shell *ssh.Session, stdin io.Writer, session string) {
+	start := time.Now()
+	var touched time.Time
+	frames, n := 0, 0
+	for {
+		kind, b, err := ws.Read(ctx)
+		if err != nil {
+			return
+		}
+		now := time.Now()
+		if now.Sub(start) >= time.Second {
+			start = now
+			frames = 0
+			n = 0
+		}
+		frames++
+		n += len(b)
+		if frames > 300 || n > 1<<20 {
+			return
+		}
+		switch kind {
+		case websocket.MessageBinary:
+			if len(b) == 0 {
+				continue
+			}
+			if now.Sub(touched) > 5*time.Second {
+				if err := s.auth.Touch(session); err != nil {
+					return
+				}
+				touched = now
+			}
+			if _, err := stdin.Write(b); err != nil {
+				return
+			}
+		case websocket.MessageText:
+			var v struct {
+				dimensions
+				Type string `json:"type"`
+			}
+			if len(b) > 256 || json.Unmarshal(b, &v) != nil || v.Type != "resize" || !v.valid() {
+				return
+			}
+			if err := shell.WindowChange(v.Rows, v.Cols); err != nil {
+				return
+			}
+		}
+	}
+}

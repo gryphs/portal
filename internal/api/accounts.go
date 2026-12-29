@@ -1,0 +1,240 @@
+package api
+
+import (
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"portal/internal/identity"
+	"portal/internal/monitor"
+	"portal/internal/remote"
+	"portal/internal/store"
+)
+
+func cookie(w http.ResponseWriter, value string) {
+	age := int(identity.AbsoluteTimeout.Seconds())
+	if value == "" {
+		age = -1
+	}
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: value, Path: "/", MaxAge: age,
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+}
+
+func (s *Server) sessionInfo(a identity.Session) any {
+	return struct {
+		identity.Session
+		Expires      time.Time `json:"expires"`
+		ProofExpires time.Time `json:"proofExpires"`
+		Version      string    `json:"version"`
+	}{a, a.Deadline(), a.VerifiedAt.Add(identity.ProofTimeout), s.cfg.Version}
+}
+
+type proofInput struct {
+	Password string `json:"password"`
+	Code     string `json:"code"`
+}
+
+const short = 15 * time.Second
+
+func (s *Server) accounts() {
+	s.route("POST /api/login", public, false, short, func(q *request) (any, error) {
+		in, err := decode[struct {
+			Name string `json:"name"`
+			proofInput
+		}](q)
+		if err != nil {
+			return nil, err
+		}
+		a, token, err := s.auth.Login(in.Name, in.Password, in.Code, q.ip, q.r.UserAgent())
+		if err != nil {
+			return nil, err
+		}
+		if old, err := q.r.Cookie(cookieName); err == nil {
+			if prev, err := s.auth.Lookup(old.Value); err == nil {
+				s.auth.Revoke(prev, prev.ID, q.ip)
+			}
+		}
+		cookie(q.w, token)
+		return s.sessionInfo(a), nil
+	})
+	s.route("GET /api/session", account, false, short, func(q *request) (any, error) {
+		return s.sessionInfo(q.session), nil
+	})
+	s.route("POST /api/logout", account, false, short, func(q *request) (any, error) {
+		cookie(q.w, "")
+		return nil, s.auth.Revoke(q.session, q.session.ID, q.ip)
+	})
+	s.route("POST /api/session/touch", account, false, short, func(q *request) (any, error) {
+		if err := s.auth.Touch(q.session.ID); err != nil {
+			return nil, err
+		}
+		q.session.LastActive = time.Now().UTC()
+		return s.sessionInfo(q.session), nil
+	})
+	s.route("POST /api/session/verify", account, false, short, func(q *request) (any, error) {
+		v, err := decode[proofInput](q)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.auth.Reauthenticate(q.session, v.Password, v.Code, q.ip); err != nil {
+			return nil, err
+		}
+		q.session.VerifiedAt = time.Now().UTC()
+		q.session.LastActive = q.session.VerifiedAt
+		return s.sessionInfo(q.session), nil
+	})
+	s.route("GET /api/sessions", signedIn, false, short, func(q *request) (any, error) {
+		return s.auth.Devices(q.session, q.r.URL.Query().Get("all") == "1"), nil
+	})
+	s.route("DELETE /api/sessions/{id}", signedIn, false, short, func(q *request) (any, error) {
+		id := q.r.PathValue("id")
+		if id == q.session.ID {
+			cookie(q.w, "")
+		}
+		return nil, s.auth.Revoke(q.session, id, q.ip)
+	})
+	s.route("PUT /api/password", account, true, short, func(q *request) (any, error) {
+		in, err := decode[struct {
+			Old string `json:"oldPassword"`
+			New string `json:"newPassword"`
+		}](q)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.auth.ChangePassword(q.session, q.ip, in.Old, in.New); err != nil {
+			return nil, err
+		}
+		cookie(q.w, "")
+		return nil, nil
+	})
+	s.route("POST /api/mfa/begin", signedIn, false, short, func(q *request) (any, error) {
+		in, err := decode[struct {
+			Password string `json:"password"`
+		}](q)
+		if err != nil {
+			return nil, err
+		}
+		return s.auth.BeginMFA(q.session, q.ip, in.Password)
+	})
+	s.route("POST /api/mfa/confirm", signedIn, false, short, func(q *request) (any, error) {
+		in, err := decode[struct {
+			Code string `json:"code"`
+		}](q)
+		if err != nil {
+			return nil, err
+		}
+		codes, err := s.auth.FinishMFA(q.session, q.ip, in.Code)
+		if err != nil {
+			return nil, err
+		}
+		cookie(q.w, "")
+		return map[string]any{"codes": codes}, nil
+	})
+	s.route("DELETE /api/mfa", signedIn, false, short, func(q *request) (any, error) {
+		v, err := decode[proofInput](q)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.auth.DisableMFA(q.session, q.ip, v.Password, v.Code); err != nil {
+			return nil, err
+		}
+		cookie(q.w, "")
+		return nil, nil
+	})
+	s.route("GET /api/members", admin, false, short, func(q *request) (any, error) {
+		return s.auth.Accounts(q.session)
+	})
+	s.route("POST /api/members", admin, true, short, func(q *request) (any, error) {
+		in, err := decode[struct {
+			Name     string `json:"name"`
+			Password string `json:"password"`
+			identity.Access
+		}](q)
+		if err != nil {
+			return nil, err
+		}
+		return s.auth.Create(q.session, q.ip, in.Name, in.Password, in.Access)
+	})
+	s.route("PUT /api/members/{id}", admin, true, short, func(q *request) (any, error) {
+		in, err := decode[struct {
+			Revision uint64 `json:"revision"`
+			identity.Access
+		}](q)
+		if err != nil {
+			return nil, err
+		}
+		return nil, s.auth.Edit(q.session, q.ip, q.r.PathValue("id"), in.Revision, &in.Access)
+	})
+	s.route("DELETE /api/members/{id}", admin, true, short, func(q *request) (any, error) {
+		in, err := decode[revisionInput](q)
+		if err != nil {
+			return nil, err
+		}
+		return nil, s.auth.Edit(q.session, q.ip, q.r.PathValue("id"), in.Revision, nil)
+	})
+	s.route("GET /api/audit", admin, false, short, s.audit)
+	s.route("POST /api/audit/verify", admin, true, 2*time.Minute, func(q *request) (any, error) {
+		err := s.exclusive("audit", func() error { return s.cfg.DB.Verify() })
+		if err != nil {
+			return nil, err
+		}
+		return nil, s.cfg.DB.Audit(q.actor(), "audit.verify", "", "ok")
+	})
+	s.route("GET /api/system", admin, false, short, func(q *request) (any, error) {
+		return map[string]any{
+			"version": s.cfg.Version, "certificate": s.cfg.TLS.Info(), "sshNetworks": s.cfg.SSH.Networks,
+			"eventLimit": store.RetainedEvents, "idleSeconds": identity.IdleTimeout.Seconds(),
+			"sessionSeconds": identity.AbsoluteTimeout.Seconds(), "sampleSeconds": monitor.Interval.Seconds(),
+			"maxConnections": remote.MaxActive,
+		}, nil
+	})
+}
+
+func (s *Server) audit(q *request) (any, error) {
+	params := q.r.URL.Query()
+	var before uint64
+	if v := params.Get("before"); v != "" {
+		n, err := strconv.ParseUint(v, 10, 64)
+		if err != nil {
+			return nil, errInput
+		}
+		before = n
+	}
+	limit := 50
+	if v := params.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 500 {
+			return nil, errInput
+		}
+		limit = n
+	}
+	text := strings.ToLower(strings.TrimSpace(params.Get("q")))
+	result := params.Get("result")
+	if len(text) > 200 || len(result) > 24 {
+		return nil, errInput
+	}
+	var match func(store.Event) bool
+	if text != "" || result != "" {
+		match = func(e store.Event) bool {
+			if result != "" && e.Result != result {
+				return false
+			}
+			return strings.Contains(strings.ToLower(e.Name+" "+e.IP+" "+e.Action+" "+e.Target), text)
+		}
+	}
+	var events []store.Event
+	err := s.exclusive("audit:"+q.session.ID, func() error {
+		var err error
+		events, err = s.cfg.DB.Events(before, limit+1, match)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	more := len(events) > limit
+	if more {
+		events = events[:limit]
+	}
+	return map[string]any{"events": events, "more": more}, nil
+}
