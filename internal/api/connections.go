@@ -24,16 +24,17 @@ const (
 )
 
 type terminalInfo struct {
-	ID        string    `json:"id"`
-	Account   string    `json:"account"`
-	IP        string    `json:"ip"`
-	HostID    string    `json:"hostID"`
-	Host      string    `json:"host"`
-	Target    string    `json:"target"`
-	Started   time.Time `json:"started"`
-	Connected bool      `json:"connected"`
-	Current   bool      `json:"current"`
-	LatencyMS int64     `json:"latencyMs"`
+	ID            string     `json:"id"`
+	Account       string     `json:"account"`
+	IP            string     `json:"ip"`
+	HostID        string     `json:"hostID"`
+	Host          string     `json:"host"`
+	Target        string     `json:"target"`
+	Started       time.Time  `json:"started"`
+	DetachedUntil *time.Time `json:"detachedUntil,omitempty"`
+	Connected     bool       `json:"connected"`
+	Current       bool       `json:"current"`
+	LatencyMS     int64      `json:"latencyMs"`
 	dimensions
 }
 
@@ -43,6 +44,8 @@ type activeTerminal struct {
 	userID, sessionID string
 	cancel            context.CancelFunc
 	online            atomic.Bool
+	protected         atomic.Pointer[protectedPTY]
+	detachedUntil     atomic.Int64
 	latency           atomic.Int64
 	size              atomic.Pointer[dimensions]
 }
@@ -116,6 +119,10 @@ func (r *terminalRegistry) list(who identity.Session) []terminalInfo {
 		v := c.info
 		v.Current = c.sessionID == who.ID
 		v.Connected = c.online.Load()
+		if until := c.detachedUntil.Load(); until > 0 {
+			at := time.UnixMilli(until).UTC()
+			v.DetachedUntil = &at
+		}
 		v.LatencyMS = c.latency.Load()
 		v.dimensions = *c.size.Load()
 		out = append(out, v)

@@ -31,12 +31,15 @@ type dimensions struct {
 func (d dimensions) valid() bool { return d.Cols >= 2 && d.Cols <= 500 && d.Rows >= 1 && d.Rows <= 250 }
 
 type ticket struct {
-	session  string
-	host     string
-	revision uint64
-	size     dimensions
-	flow     bool
-	expires  time.Time
+	session       string
+	host          string
+	revision      uint64
+	size          dimensions
+	flow          bool
+	protected     bool
+	resumeID      string
+	epoch, offset uint64
+	expires       time.Time
 }
 
 type ticketStore struct {
@@ -92,6 +95,8 @@ func (t *ticketStore) clean() {
 }
 
 func (s *Server) terminalRoutes() {
+	s.route("POST /api/hosts/{host}/terminal/resume", hostOperate, false, short, s.recoverTerminal)
+	s.route("DELETE /api/hosts/{host}/terminal/resume", hostOperate, false, short, s.recoverTerminal)
 	s.route("GET /api/workspaces", signedIn, false, short, func(q *request) (any, error) {
 		return s.auth.Workspaces(q.session)
 	})
@@ -110,8 +115,9 @@ func (s *Server) terminalRoutes() {
 			dimensions
 			Revision uint64 `json:"revision"`
 			Flow     bool   `json:"flow"`
+			Resume   bool   `json:"resume"`
 		}](q)
-		if err != nil || !in.valid() {
+		if err != nil || !in.valid() || in.Resume && !in.Flow {
 			return nil, errInput
 		}
 		h, err := s.nodes.Host(q.hostID())
@@ -127,7 +133,7 @@ func (s *Server) terminalRoutes() {
 		if !s.terminals.available(q.session, h.ID) {
 			return nil, remote.ErrBusy
 		}
-		token, err := s.tickets.issue(ticket{session: q.session.ID, host: h.ID, revision: h.Revision, size: in.dimensions, flow: in.Flow})
+		token, err := s.tickets.issue(ticket{session: q.session.ID, host: h.ID, revision: h.Revision, size: in.dimensions, flow: in.Flow, protected: in.Resume})
 		if err != nil {
 			return nil, err
 		}
@@ -166,7 +172,16 @@ func (s *Server) terminal(q *request) (any, error) {
 	if h.Disabled {
 		return nil, inventory.ErrDisabled
 	}
-	ctx, cancel := context.WithCancel(q.ctx())
+	if v.resumeID != "" {
+		return s.resumeTerminal(q, v, h)
+	}
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if v.protected {
+		ctx, cancel = protectedContext(s, q.session)
+	} else {
+		ctx, cancel = context.WithCancel(q.ctx())
+	}
 	defer cancel()
 	record, err := s.terminals.reserve(q.session, h, q.ip, v.size, cancel)
 	if err != nil {
@@ -202,12 +217,21 @@ func (s *Server) terminal(q *request) (any, error) {
 		if err != nil {
 			return remote.ErrConnect
 		}
-		output := &terminalOutput{ctx: live, ws: ws, cancel: cancel}
-		if v.flow {
-			output.window = &outputWindow{}
+		var stream *streamOutput
+		var ack func(int) bool
+		if v.protected {
+			stream = &streamOutput{ctx: live}
+			shell.Stdout = stream
+			shell.Stderr = stream
+		} else {
+			output := &terminalOutput{ctx: live, ws: ws, cancel: cancel}
+			if v.flow {
+				output.window = &outputWindow{}
+				ack = output.window.acknowledge
+			}
+			shell.Stdout = output
+			shell.Stderr = output
 		}
-		shell.Stdout = output
-		shell.Stderr = output
 		if err := shell.RequestPty("xterm-256color", v.size.Rows, v.size.Cols, ssh.TerminalModes{
 			ssh.ECHO: 1, ssh.TTY_OP_ISPEED: 38400, ssh.TTY_OP_OSPEED: 38400,
 		}); err != nil {
@@ -224,27 +248,22 @@ func (s *Server) terminal(q *request) (any, error) {
 		}
 		opened = true
 		record.online.Store(true)
+		if stream != nil {
+			return s.runProtected(live, cancel, ws, record, shell, stdin, stream, v.revision)
+		}
 		if err := sendControl(live, ws, map[string]string{"type": "ready", "id": record.info.ID}); err != nil {
 			return err
 		}
 		go func() {
 			defer cancel()
-			s.readTerminal(live, ws, shell, stdin, record, output.window)
+			s.readTerminal(live, ws, shell, stdin, record, ack)
 		}()
 		go keepTerminal(live, ws, cancel, record)
 		err = shell.Wait()
 		if live.Err() != nil {
 			return live.Err()
 		}
-		exit := 0
-		if err != nil {
-			var e *ssh.ExitError
-			if errors.As(err, &e) {
-				exit = e.ExitStatus()
-			} else {
-				exit = -1
-			}
-		}
+		exit := exitCode(err)
 		sendControl(live, ws, map[string]any{"type": "exit", "code": exit})
 		return nil
 	})
@@ -258,6 +277,17 @@ func (s *Server) terminal(q *request) (any, error) {
 		s.cfg.DB.Audit(q.actor(), "terminal.close", target, "ok")
 	}
 	return nil, nil
+}
+
+func exitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var exit *ssh.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitStatus()
+	}
+	return -1
 }
 
 func sendControl(ctx context.Context, ws *websocket.Conn, value any) error {
@@ -320,14 +350,15 @@ func keepTerminal(ctx context.Context, ws *websocket.Conn, cancel context.Cancel
 
 // Binary frames contain PTY bytes. Text frames are resize or flow control,
 // never shell commands. Only real input extends the idle timeout.
-func (s *Server) readTerminal(ctx context.Context, ws *websocket.Conn, shell *ssh.Session, stdin io.Writer, record *activeTerminal, window *outputWindow) {
+func (s *Server) readTerminal(ctx context.Context, ws *websocket.Conn, shell *ssh.Session, stdin io.Writer, record *activeTerminal, ack func(int) bool) bool {
 	start := time.Now()
 	var touched time.Time
 	frames, n := 0, 0
 	for {
 		kind, b, err := ws.Read(ctx)
 		if err != nil {
-			return
+			status := websocket.CloseStatus(err)
+			return status != -1 && status != websocket.StatusAbnormalClosure
 		}
 		now := time.Now()
 		if now.Sub(start) >= time.Second {
@@ -338,7 +369,7 @@ func (s *Server) readTerminal(ctx context.Context, ws *websocket.Conn, shell *ss
 		frames++
 		n += len(b)
 		if frames > 300 || n > 1<<20 {
-			return
+			return true
 		}
 		switch kind {
 		case websocket.MessageBinary:
@@ -347,12 +378,12 @@ func (s *Server) readTerminal(ctx context.Context, ws *websocket.Conn, shell *ss
 			}
 			if now.Sub(touched) > 5*time.Second {
 				if err := s.auth.Touch(record.sessionID); err != nil {
-					return
+					return true
 				}
 				touched = now
 			}
 			if _, err := stdin.Write(b); err != nil {
-				return
+				return true
 			}
 		case websocket.MessageText:
 			var v struct {
@@ -361,19 +392,19 @@ func (s *Server) readTerminal(ctx context.Context, ws *websocket.Conn, shell *ss
 				Bytes int    `json:"bytes"`
 			}
 			if len(b) > 256 || json.Unmarshal(b, &v) != nil {
-				return
+				return true
 			}
-			if v.Type == "ack" && window != nil {
-				if !window.acknowledge(v.Bytes) {
-					return
+			if v.Type == "ack" && ack != nil {
+				if !ack(v.Bytes) {
+					return true
 				}
 				continue
 			}
 			if v.Type != "resize" || !v.valid() {
-				return
+				return true
 			}
 			if err := shell.WindowChange(v.Rows, v.Cols); err != nil {
-				return
+				return true
 			}
 			record.size.Store(&v.dimensions)
 		}

@@ -59,6 +59,10 @@ func describe(err error) problem {
 		return problem{403, "origin", "仅允许从 Portal 的 HTTPS 入口访问"}
 	case is(errCSRF):
 		return problem{403, "csrf", "请求校验失败，请刷新页面重试"}
+	case is(errResumeWait):
+		return problem{409, "resume_wait", "上一条终端连接正在断开，请稍后重试"}
+	case is(errResumeGone):
+		return problem{410, "resume_gone", "无法恢复原终端，会话已结束或断线保护已过期"}
 	case is(errTicket):
 		return problem{403, "ticket", "终端连接凭据已过期或已使用"}
 	case is(identity.ErrBusy):
