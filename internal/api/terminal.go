@@ -124,6 +124,9 @@ func (s *Server) terminalRoutes() {
 		if h.Revision != in.Revision {
 			return nil, store.ErrConflict
 		}
+		if !s.terminals.available(q.session, h.ID) {
+			return nil, remote.ErrBusy
+		}
 		token, err := s.tickets.issue(ticket{session: q.session.ID, host: h.ID, revision: h.Revision, size: in.dimensions, flow: in.Flow})
 		if err != nil {
 			return nil, err
@@ -163,7 +166,14 @@ func (s *Server) terminal(q *request) (any, error) {
 	if h.Disabled {
 		return nil, inventory.ErrDisabled
 	}
-	target := h.Name + " · " + h.Network()
+	ctx, cancel := context.WithCancel(q.ctx())
+	defer cancel()
+	record, err := s.terminals.reserve(q.session, h, q.ip, v.size, cancel)
+	if err != nil {
+		return nil, err
+	}
+	defer s.terminals.release(record.info.ID)
+	target := h.Name + " · " + record.info.Target + " · " + record.info.ID
 	if err := s.cfg.DB.Audit(q.actor(), "terminal.open", target, "started"); err != nil {
 		return nil, err
 	}
@@ -175,8 +185,6 @@ func (s *Server) terminal(q *request) (any, error) {
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(32 << 10)
-	ctx, cancel := context.WithCancel(q.ctx())
-	defer cancel()
 	opened := false
 	err = s.nodes.Use(ctx, h.ID, true, func(live context.Context, conn *remote.Connection) error {
 		if conn.Revision != v.revision {
@@ -215,14 +223,15 @@ func (s *Server) terminal(q *request) (any, error) {
 			return err
 		}
 		opened = true
-		if err := sendControl(live, ws, map[string]string{"type": "ready"}); err != nil {
+		record.online.Store(true)
+		if err := sendControl(live, ws, map[string]string{"type": "ready", "id": record.info.ID}); err != nil {
 			return err
 		}
 		go func() {
 			defer cancel()
-			s.readTerminal(live, ws, shell, stdin, q.session.ID, output.window)
+			s.readTerminal(live, ws, shell, stdin, record, output.window)
 		}()
-		go keepTerminal(live, ws, cancel)
+		go keepTerminal(live, ws, cancel, record)
 		err = shell.Wait()
 		if live.Err() != nil {
 			return live.Err()
@@ -283,7 +292,7 @@ func (out *terminalOutput) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-func keepTerminal(ctx context.Context, ws *websocket.Conn, cancel context.CancelFunc) {
+func keepTerminal(ctx context.Context, ws *websocket.Conn, cancel context.CancelFunc, record *activeTerminal) {
 	ticker := time.NewTicker(20 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -292,9 +301,16 @@ func keepTerminal(ctx context.Context, ws *websocket.Conn, cancel context.Cancel
 			return
 		case <-ticker.C:
 			ping, stop := context.WithTimeout(ctx, 8*time.Second)
+			start := time.Now()
 			err := ws.Ping(ping)
 			stop()
 			if err != nil {
+				cancel()
+				return
+			}
+			ms := max(1, time.Since(start).Milliseconds())
+			record.latency.Store(ms)
+			if sendControl(ctx, ws, map[string]any{"type": "latency", "ms": ms}) != nil {
 				cancel()
 				return
 			}
@@ -304,7 +320,7 @@ func keepTerminal(ctx context.Context, ws *websocket.Conn, cancel context.Cancel
 
 // Binary frames contain PTY bytes. Text frames are resize or flow control,
 // never shell commands. Only real input extends the idle timeout.
-func (s *Server) readTerminal(ctx context.Context, ws *websocket.Conn, shell *ssh.Session, stdin io.Writer, session string, window *outputWindow) {
+func (s *Server) readTerminal(ctx context.Context, ws *websocket.Conn, shell *ssh.Session, stdin io.Writer, record *activeTerminal, window *outputWindow) {
 	start := time.Now()
 	var touched time.Time
 	frames, n := 0, 0
@@ -330,7 +346,7 @@ func (s *Server) readTerminal(ctx context.Context, ws *websocket.Conn, shell *ss
 				continue
 			}
 			if now.Sub(touched) > 5*time.Second {
-				if err := s.auth.Touch(session); err != nil {
+				if err := s.auth.Touch(record.sessionID); err != nil {
 					return
 				}
 				touched = now
@@ -359,6 +375,7 @@ func (s *Server) readTerminal(ctx context.Context, ws *websocket.Conn, shell *ss
 			if err := shell.WindowChange(v.Rows, v.Cols); err != nil {
 				return
 			}
+			record.size.Store(&v.dimensions)
 		}
 	}
 }

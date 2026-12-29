@@ -33,19 +33,20 @@ type Config struct {
 }
 
 type Server struct {
-	cfg     Config
-	auth    *identity.Service
-	nodes   *inventory.Service
-	sampler *monitor.Monitor
-	mux     *http.ServeMux
-	ctx     context.Context
-	cancel  context.CancelFunc
-	mu      sync.Mutex
-	closed  bool
-	wg      sync.WaitGroup
-	slots   chan struct{}
-	tickets ticketStore
-	locks   map[string]bool
+	cfg       Config
+	auth      *identity.Service
+	nodes     *inventory.Service
+	sampler   *monitor.Monitor
+	mux       *http.ServeMux
+	ctx       context.Context
+	cancel    context.CancelFunc
+	mu        sync.Mutex
+	closed    bool
+	wg        sync.WaitGroup
+	slots     chan struct{}
+	tickets   ticketStore
+	terminals terminalRegistry
+	locks     map[string]bool
 }
 
 func New(parent context.Context, cfg Config) (*Server, error) {
@@ -64,6 +65,7 @@ func New(parent context.Context, cfg Config) (*Server, error) {
 	s.hosts()
 	s.modules()
 	s.terminalRoutes()
+	s.connectionRoutes()
 	s.wg.Go(s.sweep)
 	return s, nil
 }
