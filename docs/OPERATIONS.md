@@ -9,6 +9,7 @@ Portal 使用登记节点的 SSH 登录身份执行固定模块。模块不会�
 - 点击「服务日志」进入按该单元过滤的系统日志。点击「查看进程」按主 PID 精确筛选。主进程可能在切换页面时退出或变更，操作前应再次核实。单元文件路径打开文件所在目录。
 - 详情读取固定的 `systemctl show` 属性。不会请求完整命令行、环境变量、凭据文件和服务自由文本状态。服务名和描述本身也可能涉及业务信息。依赖关系来自当前管理器，不能代替完整的停机影响分析。
 - 操作前显示节点和动作，再由服务端验证权限、节点版本、服务主名称和别名。不能通过别名修改主服务。关键服务禁止停止、重启、重载和禁用自启。服务依赖和并发变更仍可能导致中断，重要节点应保留独立控制台。
+- 触发来源来自 `TriggeredBy`，可能包含套接字、计时器和路径监视单元。例如 `ssh.socket` 可在新连接到达时激活 `ssh.service`。该关系不能证明触发源当前正在监听，也不能说明哪次事件启动了此进程。应单独核对其状态。
 - 启用或禁用自启不更改当前运行状态。重载要求单元支持 reload。对含特殊转义的单元名和未实例化的模板，界面限制操作。
 
 参考 [systemctl](https://man7.org/linux/man-pages/man1/systemctl.1.html)、[服务单元与别名](https://man7.org/linux/man-pages/man5/systemd.unit.5.html)及 [systemd 管理接口](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.systemd1.html)。

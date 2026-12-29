@@ -14,7 +14,7 @@ systemctl --no-ask-password --no-pager --all show \
   -p Type -p User -p DynamicUser -p MainPID -p Restart -p NRestarts -p CanReload \
   -p Result -p ExecMainCode -p ExecMainStatus -p ActiveEnterTimestamp -p StateChangeTimestamp \
   -p TasksCurrent -p MemoryCurrent -p MemoryPeak -p CPUUsageNSec \
-  -p Requires -p Wants -p PartOf -p RequiredBy -p WantedBy -- "$1" || {
+  -p Requires -p Wants -p PartOf -p RequiredBy -p WantedBy -p TriggeredBy -- "$1" || {
     code=$?
     [ "$code" = 4 ] && exit 66
     exit "$code"
@@ -22,36 +22,37 @@ systemctl --no-ask-password --no-pager --all show \
 `
 
 type UnitDetails struct {
-	Name       string   `json:"name"`
-	Aliases    []string `json:"aliases"`
-	Protected  bool     `json:"protected"`
-	Load       string   `json:"load"`
-	Active     string   `json:"active"`
-	Sub        string   `json:"sub"`
-	Enabled    string   `json:"enabled"`
-	Fragment   string   `json:"fragment"`
-	Type       string   `json:"type"`
-	User       string   `json:"user"`
-	Dynamic    bool     `json:"dynamic"`
-	MainPID    uint64   `json:"mainPid"`
-	Restart    string   `json:"restart"`
-	Restarts   *uint64  `json:"restarts,omitempty"`
-	CanReload  bool     `json:"canReload"`
-	Result     string   `json:"result"`
-	ExitCode   string   `json:"exitCode"`
-	ExitStatus string   `json:"exitStatus"`
-	Started    string   `json:"started"`
-	Changed    string   `json:"changed"`
-	Tasks      *uint64  `json:"tasks,omitempty"`
-	Memory     *uint64  `json:"memory,omitempty"`
-	MemoryPeak *uint64  `json:"memoryPeak,omitempty"`
-	CPUSeconds *float64 `json:"cpuSeconds,omitempty"`
-	Requires   []string `json:"requires"`
-	Wants      []string `json:"wants"`
-	PartOf     []string `json:"partOf"`
-	RequiredBy []string `json:"requiredBy"`
-	WantedBy   []string `json:"wantedBy"`
-	Truncated  bool     `json:"truncated"`
+	Name        string   `json:"name"`
+	Aliases     []string `json:"aliases"`
+	Protected   bool     `json:"protected"`
+	Load        string   `json:"load"`
+	Active      string   `json:"active"`
+	Sub         string   `json:"sub"`
+	Enabled     string   `json:"enabled"`
+	Fragment    string   `json:"fragment"`
+	Type        string   `json:"type"`
+	User        string   `json:"user"`
+	Dynamic     bool     `json:"dynamic"`
+	MainPID     uint64   `json:"mainPid"`
+	Restart     string   `json:"restart"`
+	Restarts    *uint64  `json:"restarts,omitempty"`
+	CanReload   bool     `json:"canReload"`
+	Result      string   `json:"result"`
+	ExitCode    string   `json:"exitCode"`
+	ExitStatus  string   `json:"exitStatus"`
+	Started     string   `json:"started"`
+	Changed     string   `json:"changed"`
+	Tasks       *uint64  `json:"tasks,omitempty"`
+	Memory      *uint64  `json:"memory,omitempty"`
+	MemoryPeak  *uint64  `json:"memoryPeak,omitempty"`
+	CPUSeconds  *float64 `json:"cpuSeconds,omitempty"`
+	Requires    []string `json:"requires"`
+	Wants       []string `json:"wants"`
+	PartOf      []string `json:"partOf"`
+	RequiredBy  []string `json:"requiredBy"`
+	WantedBy    []string `json:"wantedBy"`
+	TriggeredBy []string `json:"triggeredBy"`
+	Truncated   bool     `json:"truncated"`
 }
 
 func serviceName(name string) bool {
@@ -142,5 +143,6 @@ func InspectService(r Runner, name string) (UnitDetails, error) {
 	d.PartOf = group("PartOf")
 	d.RequiredBy = group("RequiredBy")
 	d.WantedBy = group("WantedBy")
+	d.TriggeredBy = group("TriggeredBy")
 	return d, nil
 }

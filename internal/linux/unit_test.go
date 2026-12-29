@@ -27,6 +27,7 @@ CPUUsageNSec=15237000000
 CanReload=yes
 Requires=system.slice network.target
 WantedBy=multi-user.target
+TriggeredBy=app.timer app.socket
 Environment=SECRET=never-include
 ExecStart=never-include
 `
@@ -39,6 +40,9 @@ func TestInspectService(t *testing.T) {
 	}
 	if d.Restarts == nil || *d.Restarts != 0 || d.Memory == nil || *d.Memory != 362144 || d.CPUSeconds == nil || *d.CPUSeconds != 15.237 || d.MemoryPeak != nil || d.Tasks != nil {
 		t.Fatal(d)
+	}
+	if len(d.TriggeredBy) != 2 || d.TriggeredBy[0] != "app.socket" || !strings.Contains(r.script, "-p TriggeredBy") {
+		t.Fatal(d.TriggeredBy)
 	}
 	raw, _ := json.Marshal(d)
 	if strings.Contains(string(raw), "never-include") || strings.Contains(r.script, "ExecStart") || strings.Contains(r.script, "Environment") || strings.Contains(string(raw), ":null") {

@@ -275,7 +275,8 @@ StateChangeTimestamp=Tue 2026-12-29 12:05:11 UTC
 Requires=sysinit.target system.slice
 Wants=network-online.target
 WantedBy=multi-user.target
-`, unit, unit, state, unit)
+TriggeredBy=%s.socket
+`, unit, unit, state, unit, strings.TrimSuffix(unit, ".service"))
 		case strings.Contains(cmd, "portal:service-change"):
 			if strings.Contains(cmd, "'stop'") {
 				active.Store(false)

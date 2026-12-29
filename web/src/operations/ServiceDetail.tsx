@@ -14,11 +14,11 @@ type Details={
   type:string;user:string;dynamic:boolean;mainPid:number;restart:string;restarts?:number;canReload:boolean
   result:string;exitCode:string;exitStatus:string;started:string;changed:string
   tasks?:number;memory?:number;memoryPeak?:number;cpuSeconds?:number
-  requires:string[];wants:string[];partOf:string[];requiredBy:string[];wantedBy:string[];truncated:boolean
+  requires:string[];wants:string[];partOf:string[];requiredBy:string[];wantedBy:string[];triggeredBy:string[];truncated:boolean
 }
 const groups=[
   ['requires','强依赖','Requires'],['wants','弱依赖','Wants'],['partOf','隶属于','PartOf'],
-  ['requiredBy','被强依赖','RequiredBy'],['wantedBy','被弱依赖','WantedBy'],
+  ['requiredBy','被强依赖','RequiredBy'],['wantedBy','被弱依赖','WantedBy'],['triggeredBy','触发来源','TriggeredBy'],
 ] as const
 const restart:Record<string,string>={no:'不自动重启',always:'总是重启','on-failure':'失败时重启','on-success':'成功时重启','on-abnormal':'异常时重启','on-abort':'中止时重启','on-watchdog':'看门狗超时'}
 const exits:Record<string,string>={'1':'退出码','2':'终止信号','3':'崩溃信号'}
@@ -60,6 +60,10 @@ export function ServiceDetail({node,initial,close}:Target&{initial:string;close:
         <dl className="inspect-grid">
           <div><dt>开机自启</dt><dd>{enabled[d.enabled]||d.enabled||'—'}</dd></div>
           <div><dt>服务类型</dt><dd>{d.type||'—'} · {d.load}</dd></div>
+          {!!d.triggeredBy.length&&<div className="long"><dt>触发来源</dt><dd>
+            <span className="mono">{d.triggeredBy.join(' · ')}</span>
+            <p className="ops-caption">这些单元可按需启动服务。即使禁用服务自启，也要单独检查触发来源的状态。</p>
+          </dd></div>}
           <div><dt>运行用户</dt><dd>{d.user||(d.dynamic?'动态用户':'系统默认')}{d.dynamic&&d.user?' · 动态':''}</dd></div>
           <div><dt>重启策略</dt><dd>{restart[d.restart]||d.restart||'—'}</dd></div>
           <div><dt>任务数</dt><dd>{d.tasks??'—'}</dd></div>
