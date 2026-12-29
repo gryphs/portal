@@ -23,6 +23,7 @@ const (
 type Config struct {
 	Bind     string `json:"bind"`
 	Networks string `json:"networks"`
+	Clients  string `json:"clients,omitempty"`
 }
 
 func UnitContent(cfg Config) (string, error) {
@@ -37,9 +38,16 @@ func UnitContent(cfg Config) (string, error) {
 	for i, p := range networks.Networks {
 		values[i] = p.String()
 	}
+	web, err := transport.ParseIngress(cfg.Clients)
+	if err != nil {
+		return "", err
+	}
 	flags := ""
 	if cfg.Bind != "" {
 		flags += " --bind=" + cfg.Bind
+	}
+	if prefixes := web.Prefixes(); len(prefixes) > 0 {
+		flags += " --web-cidr=" + strings.Join(prefixes, ",")
 	}
 	if len(values) > 0 {
 		flags += " --ssh-cidr=" + strings.Join(values, ",")

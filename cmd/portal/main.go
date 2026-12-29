@@ -62,6 +62,8 @@ func protect() error {
 func explain(err error) error {
 	var hint string
 	switch {
+	case errors.Is(err, transport.ErrIngress):
+		hint = "请检查 --web-cidr，使用网络地址或单台主机的 /32、/128 前缀，最多 64 个网段"
 	case errors.Is(err, identity.ErrPassword):
 		hint = "密码应至少含 15 个字符，不超过 512 字节，请使用独特的长口令"
 	case errors.Is(err, identity.ErrProfile):
@@ -244,7 +246,7 @@ func (c cli) run(args []string) error {
 		}
 		serving, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return platform.Serve(serving, platform.ServeConfig{Paths: paths, Bind: cfg.unit.Bind, Extra: cfg.extra, Policy: cfg.policy, Version: version, Web: handler})
+		return platform.Serve(serving, platform.ServeConfig{Paths: paths, Bind: cfg.unit.Bind, Extra: cfg.extra, Policy: cfg.policy, Ingress: cfg.ingress, Version: version, Web: handler})
 	case "cert":
 		if !cfg.renew {
 			return c.printPublic(paths, cfg.pem)

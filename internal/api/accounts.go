@@ -213,6 +213,7 @@ func (s *Server) accounts() {
 	s.route("GET /api/system", admin, false, short, func(q *request) (any, error) {
 		return map[string]any{
 			"version": s.cfg.Version, "certificate": s.cfg.TLS.Info(), "sshNetworks": s.cfg.SSH.Networks,
+			"webNetworks": s.cfg.Ingress.Prefixes(), "clientIP": q.ip,
 			"eventLimit": store.RetainedEvents, "idleSeconds": identity.IdleTimeout.Seconds(),
 			"sessionSeconds": identity.AbsoluteTimeout.Seconds(), "sampleSeconds": monitor.Interval.Seconds(),
 			"maxConnections": remote.MaxActive, "historyWriteFailed": s.sampler.PersistenceFailed(),

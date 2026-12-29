@@ -22,6 +22,11 @@ func loopback(t *testing.T) Dialer {
 }
 
 func TestPolicy(t *testing.T) {
+	for _, raw := range []string{" ", "10.1.1.1/8", "127.0.0.1/0", "10.0.0.0/8\n", "::ffff:10.0.0.0/104"} {
+		if _, err := ParsePolicy(raw); !errors.Is(err, ErrTarget) {
+			t.Fatal("unexpected SSH network expansion", raw)
+		}
+	}
 	p, err := ParsePolicy("192.0.2.0/24, 2001:db8::/32")
 	if err != nil {
 		t.Fatal(err)

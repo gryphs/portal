@@ -1,0 +1,81 @@
+package transport
+
+import (
+	"errors"
+	"net"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestIngressBoundaries(t *testing.T) {
+	p, err := ParseIngress("192.0.2.0/24, ::1/128,2001:db8::/32,192.0.2.0/24")
+	if err != nil || !slices.Equal(p.Prefixes(), []string{"192.0.2.0/24", "::1/128", "2001:db8::/32"}) {
+		t.Fatal(p, err)
+	}
+	for ip, allowed := range map[string]bool{
+		"192.0.2.1:4821": true, "192.0.3.1:4821": false, "127.0.0.1:1": false,
+		"[::ffff:192.0.2.1]:8": true, "[::ffff:192.0.3.1]:8": false,
+		"[::1]:11888": true, "[2001:db8:31::5]:89": true, "[2001:db9::1]:59": false,
+		"unknown": false, "localhost:80": false, "192.0.2.8": false,
+	} {
+		if p.Allows(ip) != allowed {
+			t.Errorf("%s policy mismatch", ip)
+		}
+	}
+	for _, raw := range []string{" ", "127.0.0.1", "127.0.0.1/8", "10.0.0.1/0", "::ffff:192.0.2.1/128", "::1/129", "10.0.0.0/8,", "0.0.0.0/0\nUser=root", strings.Repeat("10.0.0.0/8,", 64) + "::/0"} {
+		if _, err := ParseIngress(raw); !errors.Is(err, ErrIngress) {
+			t.Fatalf("invalid prefix accepted: %q", raw)
+		}
+	}
+	unrestricted, err := ParseIngress("")
+	if err != nil || len(unrestricted.Prefixes()) != 0 || !unrestricted.Allows("127.0.0.1:42518") {
+		t.Fatal(err)
+	}
+}
+
+func TestIngressFiltersBeforeTLS(t *testing.T) {
+	raw, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, _ := ParseIngress("127.0.0.2/32")
+	listener := policy.Filter(raw)
+	defer listener.Close()
+	result := make(chan string, 1)
+	go func() {
+		c, err := listener.Accept()
+		if err != nil {
+			result <- ""
+			return
+		}
+		defer c.Close()
+		result <- c.RemoteAddr().String()
+	}()
+	client, err := net.DialTimeout("tcp4", listener.Addr().String(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	client.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if n, err := client.Read(make([]byte, 1)); err == nil || n != 0 {
+		t.Fatal("untrusted peer received a response")
+	} else if ne, ok := err.(net.Error); ok && ne.Timeout() {
+		t.Fatal("deny left open socket")
+	}
+	dial := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 2)}, Timeout: time.Second}
+	trusted, err := dial.Dial("tcp4", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer trusted.Close()
+	select {
+	case addr := <-result:
+		if addr != trusted.LocalAddr().String() {
+			t.Fatal("listener admitted wrong peer")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("trusted client could not connect")
+	}
+}

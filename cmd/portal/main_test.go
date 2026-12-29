@@ -148,3 +148,20 @@ func TestManagedFlagsPreserveUnspecifiedPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestClientNetworkFlags(t *testing.T) {
+	c, _ := testCLI(t, "")
+	for _, action := range []string{"unit", "install", "upgrade", "configure", "run", "serve"} {
+		cfg, err := c.parse([]string{action, "--web-cidr=10.0.0.0/8"})
+		if err != nil || cfg.changes.Clients == nil || !cfg.ingress.Allows("10.1.1.1:24133") || cfg.ingress.Allows("192.0.2.1:211") {
+			t.Fatal(action, err)
+		}
+	}
+	cfg, err := c.parse([]string{"configure", "--web-cidr="})
+	if err != nil || cfg.changes.Clients == nil || *cfg.changes.Clients != "" || cfg.changes.Networks != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.parse([]string{"configure", "--web-cidr=192.0.2.4/0"}); err == nil {
+		t.Fatal("unexpected widening")
+	}
+}

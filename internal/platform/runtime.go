@@ -22,6 +22,7 @@ type ServeConfig struct {
 	Bind    string
 	Extra   []string
 	Policy  remote.Policy
+	Ingress transport.Ingress
 	Version string
 	Web     http.Handler
 }
@@ -48,10 +49,11 @@ func Serve(parent context.Context, cfg ServeConfig) error {
 	if err != nil {
 		return err
 	}
+	listener = cfg.Ingress.Filter(listener)
 	defer listener.Close()
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	handler, err := api.New(ctx, api.Config{DB: db, TLS: tlsManager, Web: cfg.Web, Version: cfg.Version, SSH: cfg.Policy})
+	handler, err := api.New(ctx, api.Config{DB: db, TLS: tlsManager, Web: cfg.Web, Version: cfg.Version, SSH: cfg.Policy, Ingress: cfg.Ingress})
 	if err != nil {
 		return err
 	}

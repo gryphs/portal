@@ -369,3 +369,24 @@ func TestTerminalOriginReplayAndRevocation(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectPeerPolicy(t *testing.T) {
+	c := fixture(t)
+	p, err := transport.ParseIngress("192.0.2.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Use a private handler, avoiding changes to the running fixture.
+	restricted := Server{cfg: Config{Ingress: p, TLS: c.server.cfg.TLS, Web: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })}}
+	for peer, want := range map[string]int{"192.0.2.1:5555": 204, "127.0.0.1:32323": 403, "test": 403} {
+		r := httptest.NewRequest("GET", testURL+"/", nil)
+		r.RemoteAddr = peer
+		r.Header.Set("X-Forwarded-For", "192.0.2.1")
+		r.Header.Set("Forwarded", "for=192.0.2.5")
+		w := httptest.NewRecorder()
+		restricted.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatal(peer, w.Code)
+		}
+	}
+}

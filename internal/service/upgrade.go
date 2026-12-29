@@ -32,7 +32,7 @@ var (
 // A nil field preserves the existing setting. An explicitly empty value
 // requests the documented default. Upgrade never changes settings implicitly.
 type Changes struct {
-	Bind, Networks *string
+	Bind, Networks, Clients *string
 }
 
 type ChangeResult struct {
@@ -230,6 +230,9 @@ func (m Manager) Upgrade(ctx context.Context, executable, version string, change
 	}
 	if changes.Networks != nil {
 		next.Config.Networks = *changes.Networks
+	}
+	if changes.Clients != nil {
+		next.Config.Clients = *changes.Clients
 	}
 	unit, err := UnitContent(next.Config)
 	if err != nil {

@@ -70,15 +70,18 @@ type Policy struct {
 
 func ParsePolicy(cidrs string) (Policy, error) {
 	var p Policy
-	if strings.TrimSpace(cidrs) == "" {
+	if cidrs == "" {
 		return p, nil
+	}
+	if len(cidrs) > 4096 || strings.ContainsAny(cidrs, "\r\n\x00") || strings.Count(cidrs, ",") >= 64 {
+		return Policy{}, ErrTarget
 	}
 	for _, s := range strings.Split(cidrs, ",") {
 		prefix, err := netip.ParsePrefix(strings.TrimSpace(s))
-		if err != nil || prefix.Addr().Is4In6() {
+		if err != nil || prefix.Addr().Is4In6() || prefix.Masked() != prefix {
 			return Policy{}, ErrTarget
 		}
-		p.Networks = append(p.Networks, prefix.Masked())
+		p.Networks = append(p.Networks, prefix)
 	}
 	return p, nil
 }

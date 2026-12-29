@@ -235,3 +235,31 @@ func TestInterruptedPublicationRecoveredOnlyWithKnownDigests(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Policy changes must not clear the other direction's network constraints.
+func TestWebNetworkChanges(t *testing.T) {
+	m, next, _, old := installedFixture(t)
+	ctx := t.Context()
+	clients := "127.0.0.1/32, 2001:db8::/48"
+	a, err := m.Upgrade(ctx, "", "", Changes{Clients: &clients})
+	if err != nil || a.Config.Clients != clients || a.Config.Networks != old.Config.Networks {
+		t.Fatal(a, err)
+	}
+	data, err := os.ReadFile(m.path(Unit))
+	if err != nil || !strings.Contains(string(data), " --web-cidr=127.0.0.1/32,2001:db8::/48 --ssh-cidr=10.0.0.0/8") {
+		t.Fatal(string(data), err)
+	}
+	b, err := m.Upgrade(ctx, next, "second", Changes{})
+	if err != nil || b.Config != a.Config {
+		t.Fatal(b, err)
+	}
+	clearWeb := ""
+	d, err := m.Upgrade(ctx, "", "", Changes{Clients: &clearWeb})
+	if err != nil || d.Config.Clients != "" || d.Config.Networks != old.Config.Networks {
+		t.Fatal(d, err)
+	}
+	restored, err := m.Rollback(ctx)
+	if err != nil || restored.Config != b.Config {
+		t.Fatal(restored, err)
+	}
+}

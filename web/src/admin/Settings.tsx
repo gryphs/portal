@@ -135,7 +135,7 @@ function Sessions(){
   </section>
 }
 type SystemInfo={
-  historyWriteFailed:boolean;version:string;certificate:{fingerprint:string;expires:string;names:string[]};sshNetworks:string[]|null
+  historyWriteFailed:boolean;version:string;certificate:{fingerprint:string;expires:string;names:string[]};sshNetworks:string[]|null;webNetworks:string[];clientIP:string
   eventLimit:number;idleSeconds:number;sessionSeconds:number;sampleSeconds:number;maxConnections:number
 }
 function System(){
@@ -150,6 +150,8 @@ function System(){
         <div><dt>SSH 并发上限</dt><dd>{s.maxConnections} 条连接</dd></div>
         <div><dt>空闲超时 / 最长会话</dt><dd>{duration(s.idleSeconds)} / {duration(s.sessionSeconds)}</dd></div>
         <div><dt>保留审计事件</dt><dd>{s.eventLimit.toLocaleString()} 条</dd></div>
+        <div><dt>当前访问来源</dt><dd className="mono">{s.clientIP}</dd></div>
+        <div><dt>Web 入口网段</dt><dd>{s.webNetworks?.join('、')||'应用未限制来源，建议配合管理网或 VPN'}</dd></div>
         <div><dt>SSH 允许网段</dt><dd>{s.sshNetworks?.join('、')||'默认策略，未配置网段白名单'}</dd></div>
       </dl>
     </section>

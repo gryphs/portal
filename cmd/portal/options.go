@@ -33,7 +33,7 @@ const usage = `Portal · Linux 多节点运维平台
 Linux 系统服务
   install            安装为 systemd 服务并启动，保留已有状态
   upgrade            从当前程序升级受管服务，未指定的设置保持不变
-  configure          更新受管服务的 --bind 或 --ssh-cidr
+  configure          更新服务监听地址、入口或 SSH 网段
   rollback           恢复上一版程序与受管配置，不回退数据库
   status             查看服务状态
   start / stop       启动或停止服务
@@ -57,6 +57,7 @@ type options struct {
 	passwordIn, adminSet, resetMFA, renew, pem, resume bool
 	paths                                              platform.Paths
 	policy                                             remote.Policy
+	ingress                                            transport.Ingress
 	extra                                              []string
 	unit                                               service.Config
 	changes                                            service.Changes
@@ -110,6 +111,7 @@ func (c cli) parse(args []string) (cfg options, err error) {
 	}
 	if slices.Contains([]string{"run", "serve", "install", "unit", "upgrade", "configure"}, action) {
 		fs.StringVar(&cfg.unit.Bind, "bind", "", "监听的本机 IP，默认监听全部接口，端口固定 11888")
+		fs.StringVar(&cfg.unit.Clients, "web-cidr", "", "只允许指定网段直连 HTTPS 和 WSS，多个 CIDR 用逗号分隔")
 		fs.StringVar(&cfg.unit.Networks, "ssh-cidr", "", "只允许 SSH 访问指定网段，多个 CIDR 用逗号分隔")
 	}
 	switch action {
@@ -140,6 +142,8 @@ func (c cli) parse(args []string) (cfg options, err error) {
 			cfg.adminSet = true
 		case "bind":
 			cfg.changes.Bind = &cfg.unit.Bind
+		case "web-cidr":
+			cfg.changes.Clients = &cfg.unit.Clients
 		case "ssh-cidr":
 			cfg.changes.Networks = &cfg.unit.Networks
 		}
@@ -147,8 +151,8 @@ func (c cli) parse(args []string) (cfg options, err error) {
 	if action == "rotate-key" && cfg.resume != (cfg.out == "") {
 		return cfg, errors.New("请指定 --old-key-out 备份旧密钥，或使用 --resume 继续未完成的轮换")
 	}
-	if action == "configure" && cfg.changes.Bind == nil && cfg.changes.Networks == nil {
-		return cfg, errors.New("请用 --bind 或 --ssh-cidr 指定修改项，未指定的设置会保留")
+	if action == "configure" && cfg.changes.Bind == nil && cfg.changes.Networks == nil && cfg.changes.Clients == nil {
+		return cfg, errors.New("请用 --bind、--web-cidr 或 --ssh-cidr 指定修改项，未指定的设置会保留")
 	}
 	if system && (dir != "" || key != "") {
 		return cfg, errors.New("--system 与自定义路径不可同时使用")
@@ -185,8 +189,11 @@ func (c cli) parse(args []string) (cfg options, err error) {
 	if _, err = transport.Address(cfg.unit.Bind); err != nil {
 		return cfg, err
 	}
-	if cfg.policy, err = remote.ParsePolicy(cfg.unit.Networks); err != nil {
+	if cfg.ingress, err = transport.ParseIngress(cfg.unit.Clients); err != nil {
 		return cfg, err
+	}
+	if cfg.policy, err = remote.ParsePolicy(cfg.unit.Networks); err != nil {
+		return cfg, errors.New("请检查 --ssh-cidr，使用网络地址或单台主机的 /32、/128 前缀，最多 64 个网段")
 	}
 	if cfg.admin != "" && (strings.ContainsAny(cfg.admin, "\r\n\t\x1b") || len(cfg.admin) > 40) {
 		return cfg, identity.ErrProfile

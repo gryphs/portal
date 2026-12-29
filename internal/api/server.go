@@ -28,6 +28,7 @@ type Config struct {
 	DB      *store.DB
 	TLS     *transport.Manager
 	SSH     remote.Policy
+	Ingress transport.Ingress
 	Web     http.Handler
 	Version string
 }
@@ -120,7 +121,7 @@ func headers(h http.Header, host string) {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.TLS == nil || !s.cfg.TLS.AcceptHost(r.Host) {
+	if r.TLS == nil || !s.cfg.Ingress.Allows(r.RemoteAddr) || !s.cfg.TLS.AcceptHost(r.Host) {
 		reject(w, errOrigin)
 		return
 	}
