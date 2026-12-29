@@ -1,5 +1,6 @@
 // Build an offline runtime inventory. Never inspect ambient npm packages or
 // emit absolute build paths. Missing notices must fail a release build.
+import { checkEmbeds } from './embedded.mjs'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -14,6 +15,7 @@ const read=path=>readFileSync(path,'utf8').replace(/\r\n/g,'\n').trimEnd()
 const go=(...args)=>execFileSync(process.env.GO||'go',args,{encoding:'utf8'}).trim()
 const property=(name,value)=>({name:'portal:'+name,value})
 const sha256=path=>createHash('sha256').update(readFileSync(path)).digest('hex')
+const frontend=checkEmbeds()
 const components=new Map()
 const noticeBlocks=new Map()
 
@@ -111,6 +113,7 @@ const bom={
   metadata:{
     component:{type:'application',name:'Portal',version,'bom-ref':'portal',properties:[
       property('target','linux/'+arch),property('toolchain',toolchain),
+      property('frontend:sha256',frontend.digest),property('frontend:files',String(frontend.count)),
       property('go.sum:sha256',sha256('go.sum')),property('web/package-lock.json:sha256',sha256('web/package-lock.json')),
       property('inventory','Go runtime, imported modules and production npm lockfile including dependencies eligible for tree shaking'),
     ]},

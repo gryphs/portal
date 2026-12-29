@@ -43,6 +43,7 @@ e2e-only:
 	PORTAL_E2E_BINARY="$(abspath $(OUT))" $(GO) test -tags=e2e -count=1 -timeout=4m -v ./integration
 
 check:
+	$(NODE) --test web/scripts/embedded.test.mjs
 	cd web && $(NPM) run check
 	$(GO) vet ./...
 	$(MAKE) test

@@ -50,3 +50,9 @@ CGO_ENABLED=0 govulncheck ./...
 - 前端按 npm 生产依赖锁文件保守列出，包含可能经 tree shaking 移除的组件。SHA-512 对应 npm 分发归档。用于测试、字体子集生成和编译的开发依赖在完整锁文件中另行管理。
 - 第三方声明来自实际模块和包的许可文件。`@uiw/react-codemirror` 和 `@uiw/codemirror-extensions-basic-setup` 4.25.19 的 npm 归档缺少许可正文，使用同一 gitHead 关联的 [上游 MIT 许可](https://github.com/uiwjs/react-codemirror/blob/c810d0d7065f66d21a185b34d4bc9fe41e21873c/LICENSE) 并核对散列。另收录 hash-wasm SHA-256 C 实现的声明。Portal SC 是从 Noto Sans SC 生成的本地字体子集，沿用 SIL OFL 1.1。
 - 清单外的 `SHA256SUMS` 描述最终交付文件的实际字节。通过可信渠道校验，避免同时信任从未知位置取得的二进制和散列文件。清单没有提供独立的发布者签名。
+
+## 嵌入目录保护
+
+`make binary` 在编译前检查 `web/static` 和 `internal/provenance/release` 的目录、文件名和类型。意外放入的隐藏文件、源代码映射、数据库、密钥、链接和非预期文件会使构建失败。前端必须包含入口、样式、图标、终端、校验 Worker 和登录字体。`make check` 包含相应负面测试。单独调用 `go build` 不执行这些发布检查。
+
+SBOM 根组件属性中 `portal:frontend:files` 表示前端文件数。`portal:frontend:sha256` 对内嵌资源中排序的路径和字节摘要清单进行 SHA-256。生成规则见 `web/scripts/embedded.mjs`，预压缩的资源按实际嵌入字节统计。目录检查只约束允许嵌入的文件类别，不能识别合法文件中人为写入的秘密。建议始终使用干净的源码树和锁文件构建。
