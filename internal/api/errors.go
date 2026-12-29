@@ -32,6 +32,10 @@ func describe(err error) problem {
 	is := func(e error) bool { return errors.Is(err, e) }
 	var exit *remote.ExecError
 	switch {
+	case is(identity.ErrWorkspace):
+		return problem{400, "layout", "请检查工作区名称和布局，最多 8 个标签、同一节点最多 4 个"}
+	case is(identity.ErrLayoutCount):
+		return problem{409, "layout_limit", "每个账号最多保存 12 个工作区"}
 	case is(identity.ErrAuth):
 		return problem{401, "login_failed", "账号、密码或动态口令不正确"}
 	case is(identity.ErrMFA):

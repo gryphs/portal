@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 
+	"portal/internal/identity"
 	"portal/internal/inventory"
 	"portal/internal/remote"
 	"portal/internal/store"
@@ -91,6 +92,19 @@ func (t *ticketStore) clean() {
 }
 
 func (s *Server) terminalRoutes() {
+	s.route("GET /api/workspaces", signedIn, false, short, func(q *request) (any, error) {
+		return s.auth.Workspaces(q.session)
+	})
+	s.route("POST /api/workspaces", signedIn, false, short, func(q *request) (any, error) {
+		in, err := decode[identity.Layout](q)
+		if err != nil {
+			return nil, err
+		}
+		return s.auth.SaveWorkspace(q.session, q.ip, in)
+	})
+	s.route("DELETE /api/workspaces/{layout}", signedIn, false, short, func(q *request) (any, error) {
+		return nil, s.auth.DeleteWorkspace(q.session, q.ip, q.r.PathValue("layout"))
+	})
 	s.route("POST /api/hosts/{host}/terminal/ticket", hostOperate, true, short, func(q *request) (any, error) {
 		in, err := decode[struct {
 			dimensions

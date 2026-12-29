@@ -306,6 +306,11 @@ func (s *Service) Edit(who Session, ip, id string, revision uint64, access *Acce
 		}
 		action := "user.delete"
 		if access == nil {
+			if key := layoutsKey(id); tx.Has(store.Settings, key) {
+				if err := tx.Delete(store.Settings, key); err != nil {
+					return err
+				}
+			}
 			if err := tx.Delete(store.Users, id); err != nil {
 				return err
 			}

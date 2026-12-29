@@ -285,6 +285,8 @@ func (s *Server) route(pattern string, p permission, proof bool, timeout time.Du
 		q.r = r.WithContext(ctx)
 		limit := int64(128 << 10)
 		switch pattern {
+		case "POST /api/workspaces":
+			limit = 16 << 10
 		case "POST /api/hosts/{host}/files":
 			limit = 7 << 20
 		case "POST /api/hosts/{host}/files/upload":
