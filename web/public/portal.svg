@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40" fill="none">
+<defs>
+<linearGradient id="frame" x1="4" y1="34" x2="34" y2="6" gradientUnits="userSpaceOnUse"><stop stop-color="#4262f6"/><stop offset=".54" stop-color="#769aff"/><stop offset="1" stop-color="#66e5ff"/></linearGradient>
+<linearGradient id="door" x1="14" y1="35" x2="29" y2="12" gradientUnits="userSpaceOnUse"><stop stop-color="#745aff"/><stop offset="1" stop-color="#a1bfff"/></linearGradient>
+</defs>
+<path d="M3 32V13a6 6 0 0 1 4.3-5.8l17-5.1A5.9 5.9 0 0 1 32 7.8v19.7L26 30V9.2c0-.7-.6-1.1-1.2-.9L10 12.8c-.6.2-1 .7-1 1.3v20.3L3 32Z" fill="url(#frame)"/>
+<path d="m13 36 0-19.4a2 2 0 0 1 1.4-1.9l7.9-2.4v19.9L13 36Z" fill="url(#door)"/>
+<path d="m35 9 2 1.7v15l-2 .9V9Z" fill="#85d6ff"/>
+</svg>

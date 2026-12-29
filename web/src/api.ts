@@ -1,0 +1,114 @@
+import { QueryClient } from '@tanstack/react-query'
+import type { NodeInfo, Session } from './model'
+
+export const queries = new QueryClient({
+  defaultOptions: {
+    queries: { staleTime: 10_000, gcTime: 120_000, refetchOnWindowFocus: false, retry: false },
+    mutations: { retry: false, gcTime: 0 },
+  },
+})
+
+export class APIError extends Error {
+  code: string
+  status: number
+  constructor(code: string, message: string, status = 0) {
+    super(message)
+    this.code = code
+    this.status = status
+  }
+}
+let csrf = ''
+let promptForProof: (() => Promise<boolean>) | null = null
+export function configureSession(session: Session | null) { csrf = session?.csrf || '' }
+export function registerProofPrompt(fn: (() => Promise<boolean>) | null) { promptForProof = fn }
+export function message(error: unknown) {
+  return error instanceof Error ? error.message : '操作未完成，请稍后再试'
+}
+
+interface Options {
+  method?: string
+  body?: unknown
+  signal?: AbortSignal
+  revision?: number
+  verify?: boolean
+  quiet?: boolean
+}
+
+function failure(raw: unknown, status: number, quiet?: boolean) {
+  const err = raw as {code?: string; message?: string} | undefined
+  if (!quiet && (err?.code === 'expired' || err?.code === 'csrf')) {
+    document.dispatchEvent(new CustomEvent('portal:expired'))
+  }
+  return new APIError(err?.code || 'http', err?.message || `服务请求失败（${status}）`, status)
+}
+
+export async function api<T = void>(path: string, opts: Options = {}): Promise<T> {
+  const method = opts.method || 'GET'
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  const sessionAtStart = csrf
+  if (method !== 'GET') {
+    headers['X-Portal-CSRF'] = csrf
+    headers['Content-Type'] = 'application/json'
+  }
+  if (opts.revision != null) headers['X-Portal-Revision'] = String(opts.revision)
+  let res: Response
+  try {
+    res = await fetch('/api/' + path, {
+      method, headers, signal: opts.signal, credentials: 'same-origin',
+      cache: 'no-store', redirect: 'error',
+      body: method !== 'GET' ? JSON.stringify(opts.body ?? {}) : undefined,
+    })
+  } catch (error) {
+    if (opts.signal?.aborted) throw error
+    throw new APIError('network', '无法连接 Portal，请检查网络和 HTTPS 证书')
+  }
+  if (res.status === 204) return undefined as T
+  const body = await res.json().catch(() => undefined)
+  if (!res.ok) {
+    const err = failure(body, res.status, opts.quiet || sessionAtStart !== csrf)
+    // Only the pre-operation proof gate can cause a repeat. A transport
+    // failure never triggers replay of an SSH operation.
+    if (err.code === 'verify' && opts.verify !== false && promptForProof && await promptForProof()) {
+      if (sessionAtStart !== csrf) throw new APIError('expired', '会话已切换，请重新确认')
+      return api<T>(path, { ...opts, verify: false })
+    }
+    throw err
+  }
+  if (body === undefined) throw new APIError('format', '平台返回了无效的数据')
+  return body as T
+}
+export const post = <T = void>(path: string, body?: unknown, opts?: Options) =>
+  api<T>(path, { ...opts, body, method: 'POST' })
+export const put = <T = void>(path: string, body: unknown) => api<T>(path, { body, method: 'PUT' })
+export const remove = (path: string, body?: unknown) => api(path, { body, method: 'DELETE' })
+export const nodePath = (node: NodeInfo, feature: string) => 'hosts/' + node.id + '/' + feature
+export const nodePost = <T = void>(node: NodeInfo, feature: string, body: unknown, signal?: AbortSignal) =>
+  post<T>(nodePath(node, feature), body, { revision: node.revision, signal })
+
+export async function upload(node: NodeInfo, path: string, file: File, progress: (fraction: number) => void, signal: AbortSignal, retry = true): Promise<void> {
+  const original = csrf
+  try {
+    await new Promise<void>((resolve, reject) => {
+      if (signal.aborted) { reject(new Error('上传已取消')); return }
+      const req = new XMLHttpRequest()
+      const abort = () => req.abort()
+      signal.addEventListener('abort', abort, { once: true })
+      req.open('POST', '/api/' + nodePath(node, 'files/upload') + '?path=' + encodeURIComponent(path))
+      req.setRequestHeader('X-Portal-CSRF', csrf)
+      req.setRequestHeader('X-Portal-Revision', String(node.revision))
+      req.setRequestHeader('Content-Type', 'application/octet-stream')
+      req.responseType = 'json'
+      req.upload.onprogress = e => { if (e.lengthComputable) progress(e.loaded / e.total) }
+      req.onload = () => req.status === 204 ? resolve() : reject(failure(req.response, req.status, original !== csrf))
+      req.onerror = () => reject(new APIError('network', '上传中断，请核对远程文件状态'))
+      req.onabort = () => reject(new Error('上传已取消'))
+      req.onloadend = () => signal.removeEventListener('abort', abort)
+      req.send(file)
+    })
+  } catch (err) {
+    if (retry && err instanceof APIError && err.code === 'verify' && promptForProof && await promptForProof() && original === csrf) {
+      return upload(node, path, file, progress, signal, false)
+    }
+    throw err
+  }
+}
