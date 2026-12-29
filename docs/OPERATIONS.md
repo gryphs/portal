@@ -12,3 +12,13 @@ Portal 使用登记节点的 SSH 登录身份执行固定模块。模块不会�
 - 启用或禁用自启不更改当前运行状态。重载要求单元支持 reload。对含特殊转义的单元名和未实例化的模板，界面限制操作。
 
 参考 [systemctl](https://man7.org/linux/man-pages/man1/systemctl.1.html)、[服务单元与别名](https://man7.org/linux/man-pages/man5/systemd.unit.5.html)及 [systemd 管理接口](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.systemd1.html)。
+
+## 进程监控
+
+列表使用 procps 兼容的 `ps`，按生命周期平均 CPU 排序选取前 2,000 项，支持筛选和排序。点击名称打开详情，可沿父进程查看并回退，在系统服务 cgroup 下也可返回对应单元。由服务跳转到进程列表时，点击 PID 筛选标记可恢复全部结果。
+
+- 详情读取 `/proc/<pid>` 的进程名、有效 UID/GID、状态和统计字段。在一次读取开始和结束时核对启动时钟计数，后续刷新比对 PID、启动时钟和可用的系统启动标识所生成的版本。进程退出或 PID 标识变化后停止跟踪，重新选择前需核实。首次打开时与列表之间仍可能有变化。
+- 可每 5 秒跟踪。两次采样间用浏览器测得的间隔估算 CPU 和存储 I/O 速率，受 SSH 延时影响。CPU 超过 100% 可表示并行使用多核。RSS 与峰值为内核估计值。I/O 使用 read_bytes 和 write_bytes，表示存储层记账，可能含已等待的子进程，与应用系统调用的字节数不同。权限受限、缺少 getconf 或内核不提供指标时显示横线。
+- 详情不读取环境、命令参数、文件描述符链接或进程内存。此视图不发送信号。需终止服务时先确认其身份、依赖和业务影响。
+
+参考 Linux [进程状态](https://man7.org/linux/man-pages/man5/proc_pid_status.5.html)、[启动时钟](https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html)与 [I/O 计数](https://man7.org/linux/man-pages/man5/proc_pid_io.5.html)。

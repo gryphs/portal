@@ -119,6 +119,15 @@ func (s *Server) modules() {
 			return linux.Processes(c)
 		})
 	})
+	s.route("GET "+base+"processes/detail", hostOperate, false, 15*time.Second, func(q *request) (any, error) {
+		v := q.r.URL.Query()
+		if len(v["pid"]) != 1 || len(v["version"]) > 1 || len(v) != 1+len(v["version"]) {
+			return nil, errInput
+		}
+		return s.execute(q, operation{}, func(_ context.Context, c *remote.Connection, _ inventory.Host) (any, error) {
+			return linux.InspectProcess(c, v.Get("pid"), v.Get("version"))
+		})
+	})
 	s.route("GET "+base+"logs", hostOperate, false, 30*time.Second, func(q *request) (any, error) {
 		v := q.r.URL.Query()
 		limit, err := strconv.Atoi(v.Get("limit"))

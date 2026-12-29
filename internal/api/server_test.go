@@ -307,7 +307,7 @@ func TestViewerCannotOperate(t *testing.T) {
 	base := "hosts/" + h.ID
 	c.call("GET", "hosts", nil, 200)
 	c.call("GET", base, nil, 200)
-	for _, p := range []string{"members", "system", "audit", "hosts/unknown", "hosts/unknown/metrics?range=7d", base + "/files?path=/", base + "/security", base + "/services", base + "/services/detail?name=nginx.service", base + "/logs", base + "/terminal"} {
+	for _, p := range []string{"members", "system", "audit", "hosts/unknown", "hosts/unknown/metrics?range=7d", base + "/files?path=/", base + "/security", base + "/services", base + "/services/detail?name=nginx.service", base + "/processes/detail?pid=1", base + "/logs", base + "/terminal"} {
 		c.call("GET", p, nil, 403)
 	}
 	for _, p := range []string{"hosts", "hosts/probe", base + "/firewall", base + "/terminal/ticket"} {

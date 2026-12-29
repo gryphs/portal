@@ -131,6 +131,8 @@ func describe(err error) problem {
 		return problem{413, "output_limit", "返回的数据过多，请缩小查询范围"}
 	case is(linux.ErrTooLarge):
 		return problem{413, "size", "超出文件、目录条目或请求大小限制"}
+	case is(linux.ErrProcessChanged):
+		return problem{409, "process_changed", "进程已退出或 PID 已被复用，请返回列表重新选择"}
 	case is(linux.ErrMissing):
 		return problem{404, "missing", "节点上的目标资源不存在"}
 	case is(linux.ErrProtected):
