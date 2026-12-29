@@ -207,6 +207,7 @@ func (s *Server) modules() {
 			return nil, linux.ChangeFile(c, a)
 		})
 	})
+	s.route("POST "+base+"files/relay", hostOperate, true, 15*time.Minute, s.relay)
 	s.route("POST "+base+"files/upload", hostOperate, true, 10*time.Minute, s.upload)
 	s.route("GET "+base+"files/download", hostOperate, false, 10*time.Minute, s.download)
 }

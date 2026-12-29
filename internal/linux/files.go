@@ -327,6 +327,20 @@ func Upload(c *sftp.Client, p string, r io.Reader, size int64) error {
 }
 
 func publish(c *sftp.Client, p string, r io.Reader, size int64, previous *FileInfo, expect string) error {
+	return publishVerified(c, p, previous, expect, func(f *sftp.File) error {
+		n, err := io.Copy(f, io.LimitReader(r, size+1))
+		if err != nil || n != size {
+			return ErrFileOperation
+		}
+		return nil
+	}, nil)
+}
+
+// The writer must finish before the temporary file can be verified. No
+// data is written before mode 0600 is set. Only an explicit edit is allowed
+// to replace an existing target. Failures remove the unpublished name while
+// the transport is still available.
+func publishVerified(c *sftp.Client, p string, previous *FileInfo, expect string, write func(*sftp.File) error, verify func(string) error) error {
 	tmp := path.Join(path.Dir(p), ".portal-"+rand.Text()+".tmp")
 	f, err := c.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL)
 	if err != nil {
@@ -342,9 +356,8 @@ func publish(c *sftp.Client, p string, r io.Reader, size int64, previous *FileIn
 	if err := f.Chmod(0600); err != nil {
 		return fileErr(err)
 	}
-	n, err := io.Copy(f, io.LimitReader(r, size+1))
-	if err != nil || n != size {
-		return ErrFileOperation
+	if err := write(f); err != nil {
+		return err
 	}
 	if previous != nil {
 		cur, err := ReadText(c, p)
@@ -376,6 +389,11 @@ func publish(c *sftp.Client, p string, r io.Reader, size int64, previous *FileIn
 	}
 	if err := f.Close(); err != nil {
 		return fileErr(err)
+	}
+	if verify != nil {
+		if err := verify(tmp); err != nil {
+			return err
+		}
 	}
 	if previous != nil {
 		err = c.PosixRename(tmp, p)

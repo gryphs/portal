@@ -203,8 +203,13 @@ func fixtureCommand(cmd string, in io.Reader, out, stderr io.Writer) uint32 {
 
 func (c *testClient) addHost(node *sshtest.Server) inventory.Host {
 	c.t.Helper()
+	return c.addNamedHost("web-01", node)
+}
+
+func (c *testClient) addNamedHost(name string, node *sshtest.Server) inventory.Host {
+	c.t.Helper()
 	input := inventory.Input{
-		Details:     inventory.Details{Name: "web-01"},
+		Details:     inventory.Details{Name: name},
 		Endpoint:    remote.Endpoint{Address: "127.0.0.1", Port: node.Port, User: "root"},
 		Fingerprint: node.Fingerprint,
 		Credential:  &remote.Credential{Mode: "password", Password: sshtest.Password},

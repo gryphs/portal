@@ -26,7 +26,7 @@ func (c *Connection) SFTP(protocolLimit int64, fn func(*sftp.Client) error) erro
 	if err := session.RequestSubsystem("sftp"); err != nil {
 		return ErrSFTP
 	}
-	client, err := sftp.NewClientPipe(io.LimitReader(output, protocolLimit), input, sftp.MaxConcurrentRequestsPerFile(8))
+	client, err := sftp.NewClientPipe(io.LimitReader(output, protocolLimit), input, sftp.MaxConcurrentRequestsPerFile(8), sftp.UseConcurrentWrites(true))
 	if err != nil {
 		return ErrSFTP
 	}

@@ -116,6 +116,8 @@ func describe(err error) problem {
 		return problem{422, "binary", "仅支持 UTF-8 文本，请下载此文件查看"}
 	case is(linux.ErrExists):
 		return problem{409, "exists", "目标已存在，请更换名称或检查现有规则"}
+	case is(linux.ErrVerification):
+		return problem{409, "verification", "目标文件回读核验失败，未发布文件"}
 	case is(linux.ErrFileOperation):
 		return problem{422, "file", "文件操作失败，请检查目录、权限、空间或文件占用"}
 	case is(linux.ErrInput), is(errInput):
