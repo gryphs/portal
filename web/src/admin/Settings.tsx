@@ -5,69 +5,53 @@ import { toast } from 'sonner'
 import { api, message, post, remove } from '../api'
 import { PasswordForm } from '../auth'
 import { LiveTerminals } from './LiveTerminals'
-import { clock, dateTime, duration } from '../format'
+import { Enrollment, FactorFields } from './Enrollment'
+import { dateTime, duration } from '../format'
 import { roleNames, type Device } from '../model'
 import { Flag, Result } from '../operations/shared'
 import { useWorkspace } from '../workspace'
-import { Actions, Button, CardHeading, CopyButton, Field, Heading, IconButton, Modal, Notice, SecretInput, Segments, TextInput, useConfirm } from '../ui'
+import { Actions, Button, CardHeading, CopyButton, Heading, IconButton, Modal, Notice, Segments, useConfirm } from '../ui'
 
-type Enrollment={secret:string;qr:string;expires:string}
-function MFA({close}:{close:()=>void}){
-  const {me,signedOut,showRecovery}=useWorkspace()
+function FactorChange({close,disable}:{close:()=>void;disable:boolean}){
+  const {signedOut,showRecovery}=useWorkspace()
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
-  const [pending,setPending]=useState<Enrollment|null>(null)
-  const [password,setPassword]=useState('')
-  const [code,setCode]=useState('')
-  const disable=me.profile.mfa
+  const [proof,setProof]=useState({password:'',code:''})
   async function submit(){
     if(busy)return
     setBusy(true);setError('')
     try{
       if(disable){
-        await remove('mfa',{password,code})
+        await remove('mfa',proof)
         toast.success('两步验证已关闭，请重新登录')
         signedOut()
-      }else if(!pending){
-        setPending(await post<Enrollment>('mfa/begin',{password}))
-        setPassword('')
       }else{
-        const {codes}=await post<{codes:string[]}>('mfa/confirm',{code})
+        const {codes}=await post<{codes:string[]}>('mfa/recovery',proof)
         showRecovery(codes)
       }
     }catch(err){setError(message(err))}finally{setBusy(false)}
   }
-  return <Modal title={disable?'关闭两步验证':pending?'绑定验证器':'启用两步验证'} onClose={close} locked={busy}
-    description={pending?'用支持 TOTP 的验证器扫描二维码，或手动输入下方密钥。':'更改后本账号的所有登录会话及关联终端会立即断开。'}>
+  return <Modal title={disable?'关闭两步验证':'重新生成恢复码'} onClose={close} locked={busy}
+    description="更改后本账号的所有登录会话及关联终端会立即断开。">
     <form onSubmit={e=>{e.preventDefault();void submit()}}>
       <div className="form-stack">
-        {disable&&<Notice tone="warning">关闭后仅凭密码即可访问此账号。所有现有恢复码也会失效。</Notice>}
-        {!pending?<Field label="平台密码">
-          <SecretInput autoFocus required icon={KeyRound} value={password} autoComplete="current-password" onChange={e=>setPassword(e.target.value)}/>
-        </Field>:<>
-          <div className="qr-box">
-            <img src={pending.qr} alt="TOTP 绑定二维码" width={204} height={204}/>
-            <div className="pin-value"><code>{pending.secret}</code><CopyButton label="复制绑定密钥" text={pending.secret}/></div>
-            <span className="small muted">请于 {clock(pending.expires)} 前完成验证</span>
-          </div>
-        </>}
-        {(disable||pending)&&<Field label={disable?'动态口令或恢复码':'验证器动态口令'}>
-          <TextInput autoFocus={!!pending} autoComplete="one-time-code" icon={Fingerprint} placeholder={disable?'输入口令或一次性恢复码':'输入 6 位动态口令'}
-            inputMode={disable?'text':'numeric'} maxLength={disable?64:6} required value={code} onChange={e=>setCode(e.target.value.trim())}/>
-        </Field>}
+        <Notice tone="warning">{disable?'关闭后仅凭密码即可访问此账号。所有现有恢复码也会失效。':'原有恢复码将立即失效。新恢复码只显示一次，请安全保存。'}</Notice>
+        <FactorFields value={proof} onChange={setProof} allowRecovery={disable}/>
         {error&&<Notice tone="error">{error}</Notice>}
       </div>
       <Actions>
         <Button onClick={close} disabled={busy}>取消</Button>
-        <Button busy={busy} type="submit" variant={disable?'danger':'primary'} disabled={!!pending&&!/^\d{6}$/.test(code)}>{disable?'确认关闭':pending?'验证并启用':'下一步'}</Button>
+        <Button busy={busy} type="submit" variant={disable?'danger':'primary'}>{disable?'确认关闭':'生成新恢复码'}</Button>
       </Actions>
     </form>
   </Modal>
 }
 
 function Account(){
-  const {me,signedOut}=useWorkspace()
-  const [panel,setPanel]=useState<'password'|'mfa'|null>(null)
+  const {me,signedOut,showRecovery}=useWorkspace()
+  const factors=useQuery({queryKey:['factors'],queryFn:({signal})=>api<{required:boolean;remaining:number}>('mfa',{signal}),enabled:me.profile.mfa,gcTime:0})
+  const mandatory=factors.data?.required??me.profile.mfaRequired
+  const [panel,setPanel]=useState<'password'|'mfa'|'recovery'|null>(null)
   const close=()=>setPanel(null)
   return <section className="card account-settings">
     <CardHeading title="账号与安全"/>
@@ -87,10 +71,19 @@ function Account(){
       <div className="setting-item">
         <ShieldCheck className={me.profile.mfa?'positive':''}/><div className="grow"><h3>两步验证</h3>
           <p>{me.profile.mfa?'已绑定 TOTP 验证器':'建议启用验证器动态口令'}</p></div>
-        <Button size="sm" onClick={()=>setPanel('mfa')} variant={me.profile.mfa?'default':'soft'}>{me.profile.mfa?'关闭两步验证':'启用两步验证'}</Button>
+        {mandatory?<Flag tone="info">策略要求</Flag>:<Button size="sm" onClick={()=>setPanel('mfa')} variant={me.profile.mfa?'default':'soft'}>{me.profile.mfa?'关闭两步验证':'启用两步验证'}</Button>}
       </div>
+      {me.profile.mfa&&<div className="setting-item">
+        <Fingerprint/>
+        <div className="grow">
+          <h3>一次性恢复码</h3>
+          <p>{factors.data?'剩余 '+factors.data.remaining+' 个'+(factors.data.remaining<3?'，建议重新生成':''):factors.isError?'无法获取剩余数量':'正在获取剩余数量…'}</p>
+        </div>
+        <Button size="sm" onClick={()=>setPanel('recovery')}>重新生成</Button>
+      </div>}
     </div>
-    {panel==='mfa'&&<MFA close={close}/>}
+    {panel==='mfa'&&!me.profile.mfa&&<Enrollment close={close} showRecovery={showRecovery}/>}
+    {(panel==='mfa'&&me.profile.mfa||panel==='recovery')&&<FactorChange close={close} disable={panel==='mfa'}/>}
     {panel==='password'&&<Modal title="修改登录密码" onClose={close}>
       <PasswordForm onClose={close} onDone={()=>{toast.success('密码已修改，请重新登录');signedOut()}}/>
     </Modal>}

@@ -256,6 +256,54 @@ async function factors(page:Page) {
   await page.getByPlaceholder('输入验证码').fill(once)
   await button(page,'验证并登录').click()
   await expect(page.getByRole('navigation')).toBeVisible()
+  await nav(page,'成员权限')
+  await button(page,'调整策略').click()
+  await d.getByText('所有成员',{exact:true}).click()
+  await d.locator('input[type=password]').fill(state.login)
+  await d.getByPlaceholder('输入 6 位动态口令').fill(new TOTP({secret}).generate({timestamp:Date.now()+30_000}))
+  await button(d,'应用策略').click()
+  await expect(d).toBeHidden()
+  await expect(page.locator('.policy-card')).toContainText('所有成员')
+  await button(page,'添加成员').click()
+  await d.getByPlaceholder('2–40 个字符').fill('reader')
+  await d.locator('input[type=password]').fill(state.login)
+  await button(d,'创建成员').click()
+  await expect(page.locator('.member-table')).toContainText('待绑定')
+  await nav(page,'平台设置')
+  await expect(page.getByText('策略要求')).toBeVisible()
+  await expect(page.getByText(/剩余 7 个/)).toBeVisible()
+  await button(page,'退出登录').click()
+  const memberLogin=async(pw:string)=>{
+    await page.getByPlaceholder('输入平台账号').fill('reader')
+    await page.getByPlaceholder('输入密码').fill(pw)
+    await button(page,'登录').click()
+  }
+  await memberLogin(state.login)
+  await expect(page.getByRole('heading',{name:'设置新密码'})).toBeVisible()
+  const inputs=page.locator('.auth-card input[type=password]')
+  const next=state.login+'r'
+  await inputs.nth(0).fill(state.login)
+  await inputs.nth(1).fill(next)
+  await inputs.nth(2).fill(next)
+  await button(page,'修改并重新登录').click()
+  await memberLogin(next)
+  await expect(page.getByRole('heading',{name:'启用两步验证'})).toBeVisible()
+  await expect(page.getByRole('navigation')).toHaveCount(0)
+  await inputs.fill(next)
+  await button(page,'下一步').click()
+  const readerSecret=await page.locator('.qr-box code').innerText()
+  await page.getByPlaceholder('输入 6 位动态口令').fill(new TOTP({secret:readerSecret}).generate())
+  await button(page,'验证并启用').click()
+  await expect(recovery).toHaveCount(8)
+  const readerCode=await recovery.first().innerText()
+  await page.getByRole('checkbox').check()
+  await button(page,'返回登录').click()
+  await memberLogin(next)
+  await page.getByPlaceholder('输入验证码').fill(readerCode)
+  await button(page,'验证并登录').click()
+  await expect(page.getByRole('navigation')).toBeVisible()
+  await expect(button(page.getByRole('navigation'),'成员权限')).toHaveCount(0)
+  await expect(button(page.getByRole('navigation'),'SSH 工作台')).toHaveCount(0)
   expect(await page.evaluate(()=>JSON.stringify(localStorage).includes('PRIVATE KEY')||JSON.stringify(sessionStorage).includes('PRIVATE KEY'))).toBeFalsy()
 }
 
@@ -274,7 +322,7 @@ test('standalone HTTPS • multi-host administration',async({page})=>{
     ['WSS, focus, split, drag, search, paste, navigation and close',terminal],
     ['SFTP file editing, compare, download, move and delete',files],
     ['systemd, journal, disk, access controls and audit',modules],
-    ['two-factor enrollment and one-time recovery login',factors],
+    ['MFA policy, one-use recovery, restricted enrollment and viewer scope',factors],
   ] as const) {
     await test.step(name,async()=>{
       const next=await page.context().newPage()

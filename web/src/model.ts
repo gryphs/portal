@@ -11,6 +11,7 @@ export interface Member extends Access {
   created: string
   lastLogin?: string
   mfa: boolean
+  mfaRequired?: boolean
   mustChange: boolean
   revision: number
 }

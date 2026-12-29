@@ -10,6 +10,7 @@ import { Actions, Button, ConfirmProvider, ErrorState, Loading, Modal } from './
 import { remember, setting, title } from './format'
 import type { Session } from './model'
 import { Console } from './Console'
+import { Enrollment } from './admin/Enrollment'
 import { Recovery } from './admin/Recovery'
 
 class Boundary extends Component<{ children: ReactNode }, {failed:boolean}> {
@@ -138,15 +139,17 @@ function Portal() {
     }
   }, [session?.id, accept, clear, touch])
 
+  const showRecovery=(values:string[])=>{clear();setCodes(values)}
+  const mustEnroll=session?.profile.mfaRequired&&!session.profile.mfa
   return <>
-    {session && !session.profile.mustChange ?
-      <Console key={session.id} session={session} light={light} toggle={toggle} logout={logout} signedOut={clear} showRecovery={values=>{clear();setCodes(values)}}/> :
+    {session && !session.profile.mustChange && !mustEnroll ?
+      <Console key={session.id} session={session} light={light} toggle={toggle} logout={logout} signedOut={clear} showRecovery={showRecovery}/> :
       <AuthFrame light={light} toggle={toggle}>
         {codes.length?<Recovery codes={codes} done={()=>setCodes([])}/>:!loaded ? <Loading label="正在连接 Portal"/> : error ? <ErrorState error={error} retry={load}/> :
-          session ? <>
+          session?.profile.mustChange ? <>
             <div className="auth-title"><h1>设置新密码</h1><p>首次登录，请先为 {session.user} 设置个人密码。</p></div>
             <PasswordForm first onClose={logout} onDone={() => { clear(); toast.success('密码已修改，请重新登录') }}/>
-          </> : <Login onLogin={accept} expired={expired}/>
+          </> : session ? <Enrollment account={session.user} close={logout} showRecovery={showRecovery}/> : <Login onLogin={accept} expired={expired}/>
         }
       </AuthFrame>}
     {proof && session && <VerifyIdentity account={session} onClose={() => finishProof(false)} onVerified={s => { accept(s); finishProof(true) }}/>}

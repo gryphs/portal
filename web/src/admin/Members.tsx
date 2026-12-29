@@ -4,6 +4,7 @@ import { Ellipsis, Eye, KeyRound, Pencil, RefreshCw, ShieldCheck, SquareTerminal
 import { toast } from 'sonner'
 import { api, message, post, put, remove } from '../api'
 import { address, cx, dateTime } from '../format'
+import { PolicyCard } from './Policy'
 import { roleNames, type Member, type Role } from '../model'
 import { Flag, Result, usePages } from '../operations/shared'
 import { Actions, Button, CardHeading, Empty, Field, Heading, Item, Menu, MenuDivider, Modal, Notice, SearchBox, SecretInput, Select, TextInput, Toggle, useConfirm } from '../ui'
@@ -123,6 +124,7 @@ export default function Members(){
       <Button icon={UserPlus} variant="primary" disabled={loading||!!hostsError} onClick={()=>setEdit({})}>添加成员</Button>
     </Heading>
     <div className="stack">
+      <PolicyCard members={query.data}/>
       {hostsError!=null&&<Notice tone="warning">节点列表加载失败，暂时无法调整授权范围。</Notice>}
       <section className="card">
         <CardHeading title={<>平台成员 <span className="count">{query.data?.length||0}</span></>}>
@@ -137,7 +139,7 @@ export default function Members(){
                 <td><span className="inline"><span className="avatar">{m.name[0].toUpperCase()}</span><strong>{m.name}</strong>{m.id===me.profile.id&&<span className="label-chip">自己</span>}</span></td>
                 <td>{roleNames[m.role]}</td>
                 <td>{m.allHosts?'全部节点':hosts.filter(h=>m.hosts.includes(h.id)).length+' 个节点'}</td>
-                <td>{m.mfa?<span className="inline positive"><ShieldCheck/>已启用</span>:<span className="muted">未启用</span>}</td>
+                <td>{m.mfa?<span className="inline positive"><ShieldCheck/>已启用</span>:m.mfaRequired?<Flag tone="warning">待绑定</Flag>:<span className="muted">未启用</span>}</td>
                 <td>{m.disabled?<Flag>已停用</Flag>:m.mustChange?<Flag tone="warning">待改密</Flag>:<Flag tone="success" dot>正常</Flag>}</td>
                 <td className="muted">{m.lastLogin?dateTime(m.lastLogin):'尚未登录'}</td>
                 <td className="align-right">{m.id!==me.profile.id?<Menu trigger={<Button variant="ghost" className="icon-btn" size="sm" busy={pending===m.id} icon={Ellipsis} aria-label={m.name+' 更多操作'}/>}>

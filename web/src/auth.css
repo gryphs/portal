@@ -64,3 +64,11 @@
 }
 .recovery-codes { background: var(--input); border-radius: 9px; border: 1px solid var(--line); padding: 13px; display: flex; flex-direction: column; gap: 8px; align-items: center }
 .recovery-codes code { font-size: clamp(10px,2.85vw,14px); user-select: all; color: var(--fg); overflow-wrap: anywhere }
+.qr-box { display: flex; gap: 9px; flex-direction: column; align-items: center }
+.qr-box img { border-radius: 10px; image-rendering: pixelated; margin-block: 4px; max-width: 100%; height: auto }
+.qr-box .pin-value { max-width: 100%; overflow-wrap: anywhere }
+.enroll-first .auth-title { margin-bottom: 20px }
+.enroll-first .pin-value code { user-select: all; font-size: 12px; min-width: 0 }
+@media (max-width: 740px) {
+  .auth-stage:has(.enroll-first,.recovery-codes) .auth-poster { display: none }
+}
