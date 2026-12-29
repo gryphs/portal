@@ -17,6 +17,7 @@ import { hostPages, nodeSearch, pageNames, Workspace, useWorkspace, type Locatio
 import { useAlertSummary } from './alerts/data'
 import { HostForm } from './nodes/HostForm'
 import { NodeList } from './nodes/NodeList'
+import '@fontsource-variable/noto-sans-sc/index.css'
 import './console.css'
 
 const Alerts=lazy(()=>import('./alerts/Alerts'))

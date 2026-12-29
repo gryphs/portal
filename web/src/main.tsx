@@ -1,5 +1,5 @@
 import './base.css'
-import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import { QueryClientProvider } from '@tanstack/react-query'
@@ -9,9 +9,10 @@ import { AuthFrame, Login, PasswordForm, VerifyIdentity } from './auth'
 import { Actions, Button, ConfirmProvider, ErrorState, Loading, Modal } from './ui'
 import { remember, setting, title } from './format'
 import type { Session } from './model'
-import { Console } from './Console'
 import { Enrollment } from './admin/Enrollment'
 import { Recovery } from './admin/Recovery'
+
+const Console=lazy(()=>import('./Console').then(module=>({default:module.Console})))
 
 class Boundary extends Component<{ children: ReactNode }, {failed:boolean}> {
   state = { failed: false }
@@ -177,7 +178,7 @@ function Portal() {
   const mustEnroll=session?.profile.mfaRequired&&!session.profile.mfa
   return <><ConfirmProvider key={session?.id??'signed-out'}>
     {session && !session.profile.mustChange && !mustEnroll ?
-      <Console key={session.id} session={session} light={light} toggle={toggle} logout={logout} signedOut={clear} showRecovery={showRecovery}/> :
+      <Suspense fallback={<Loading label="正在打开工作空间"/>}><Console key={session.id} session={session} light={light} toggle={toggle} logout={logout} signedOut={clear} showRecovery={showRecovery}/></Suspense> :
       <AuthFrame light={light} toggle={toggle}>
         {codes.length?<Recovery codes={codes} done={()=>setCodes([])}/>:!loaded ? <Loading label="正在连接 Portal"/> : error ? <ErrorState error={error} retry={load}/> :
           session?.profile.mustChange ? <>

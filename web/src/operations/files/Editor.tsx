@@ -1,35 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import CodeMirror, { EditorState, EditorView, keymap, type Extension, type ReactCodeMirrorRef } from '@uiw/react-codemirror'
-import { StreamLanguage } from '@codemirror/language'
+import CodeMirror, { EditorState, EditorView, keymap, type ReactCodeMirrorRef } from '@uiw/react-codemirror'
+import { useSyntax } from './syntax'
 import { openSearchPanel } from '@codemirror/search'
 import { unifiedMergeView } from '@codemirror/merge'
-import { json } from '@codemirror/lang-json'
-import { yaml } from '@codemirror/lang-yaml'
-import { python } from '@codemirror/lang-python'
-import { javascript } from '@codemirror/lang-javascript'
-import { nginx } from '@codemirror/legacy-modes/mode/nginx'
-import { properties } from '@codemirror/legacy-modes/mode/properties'
-import { shell } from '@codemirror/legacy-modes/mode/shell'
 import { oneDark } from '@codemirror/theme-one-dark'
 import { FileDiff, FilePlus2, Save, Search, WrapText } from 'lucide-react'
 import { toast } from 'sonner'
 import { message, nodePost } from '../../api'
 import { bytes, join, platformKey } from '../../format'
-import { Actions, Button, IconButton, Modal, Notice, TextInput, useConfirm } from '../../ui'
+import { Actions, Button, IconButton, Modal, Notice, Select, TextInput, useConfirm } from '../../ui'
 import { Result, useRemote, type Target } from '../shared'
 import { maxEdit, protectedPath, validName, type Entry, type TextFile } from './model'
-
-function language(name:string):[string,Extension]{
-  const path=name.toLowerCase()
-  if(path.endsWith('.json'))return ['JSON',json()]
-  if(/\.ya?ml$/.test(path))return ['YAML',yaml()]
-  if(/\.(mjs|cjs|js|ts|jsx|tsx)$/.test(path))return ['JS / TS',javascript({typescript:true,jsx:true})]
-  if(path.endsWith('.py'))return ['Python',python()]
-  if(/\.(sh|bash|bashrc|zsh|zshrc|profile)$/.test(path))return ['Shell',StreamLanguage.define(shell)]
-  if(path.includes('nginx'))return ['Nginx',StreamLanguage.define(nginx)]
-  if(/\.(conf|service|env|ini|properties|cfg|timer|socket)$/.test(path))return ['配置文件',StreamLanguage.define(properties)]
-  return ['纯文本',[]]
-}
 
 const editorTheme=EditorView.theme({
   '&':{fontSize:'13px',backgroundColor:'var(--input)'},
@@ -65,10 +46,16 @@ function Document({node,path,close,saved,file}:Props&{file?:TextFile}){
   const size=useMemo(()=>new TextEncoder().encode(output).byteLength,[output])
   const target=file?.path||join(path,name)
   const invalid=size>maxEdit||mixed||!validName(name)||protectedPath(target)||!dirty||busy
-  const [syntax,mode]=useMemo(()=>language(target),[target])
+  const {mode,picked,choose,options}=useSyntax(target)
+  const [position,setPosition]=useState('1:1')
   const saveButton=useRef<HTMLButtonElement>(null)
   const extensions=useMemo(()=>[
     mode,editorTheme,phrases,EditorState.tabSize.of(4),
+    EditorView.updateListener.of(update=>{
+      if(!update.selectionSet&&!update.docChanged)return
+      const head=update.state.selection.main.head,line=update.state.doc.lineAt(head)
+      setPosition(line.number+':'+(head-line.from+1))
+    }),
     EditorView.contentAttributes.of({'aria-label':'文件内容',autocapitalize:'off',spellcheck:'false'}),
     keymap.of([{key:'Mod-s',run:()=>{saveButton.current?.click();return true}}]),
     wrap?EditorView.lineWrapping:[],
@@ -111,7 +98,8 @@ function Document({node,path,close,saved,file}:Props&{file?:TextFile}){
         readOnly={busy||mixed} theme={document.documentElement.dataset.theme==='light'?'light':oneDark}/>
     </div>
     <div className="editor-foot">
-      <span>{syntax}</span><span>{crlf?'CRLF':'LF'}</span><span>{bytes(size)}</span>
+      <Select label="语法高亮" value={picked} choices={options} onChange={choose}/>
+      <span title="行与列" className="mono">{position}</span><span>{crlf?'CRLF':'LF'}</span><span>{bytes(size)}</span>
       <span className="grow"/><span>{dirty?'尚未保存':file?'内容未更改':'新文件权限 0600'}</span>
     </div>
     {size>maxEdit&&<Notice tone="error">文件超过 1 MiB，无法在线保存。</Notice>}

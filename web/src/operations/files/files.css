@@ -138,3 +138,11 @@
 .file-check-option { display: flex; align-items: center; gap: 16px; justify-content: space-between; font-size: 13px; padding: 5px 0 }
 .file-check-option b { color: var(--fg); font-weight: 550 }
 .file-check-option p { margin: 3px 0 0; color: var(--muted); font-size: 12px; line-height: 1.7 }
+
+.editor-foot .select-wrap { font-size: 11px; min-height: 27px; background: transparent; border-color: var(--line); color: var(--muted) }
+.editor-foot .select-wrap select { padding: 3px 25px 3px 7px; font-size: 11px }
+.editor-foot .select-wrap .lucide { right: 6px; height: 12px; width: 12px }
+@media (max-width: 500px) {
+  .editor-foot { gap: 7px; margin: 5px 0 }
+  .editor-foot .grow { display: none }
+}

@@ -1,4 +1,4 @@
-@import '@fontsource-variable/noto-sans-sc/index.css';
+@import '../.generated/cjk.css';
 @font-face {
   font-family: Inter;
   font-weight: 100 900;
@@ -13,8 +13,8 @@
   src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2');
 }
 :root {
-  --font: Inter, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC Variable', sans-serif;
-  --mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', 'Noto Sans SC Variable', monospace;
+  --font: Inter, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Portal SC', 'Noto Sans SC Variable', sans-serif;
+  --mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', 'Portal SC', 'Noto Sans SC Variable', monospace;
   --radius: 13px;
   --small-radius: 8px;
   --primary: #546fff;

@@ -24,6 +24,8 @@
   .command-library .form-columns { grid-template-columns: 1fr }
   .commands-filter,.commands-top,.commands-foot { gap: 6px }
   .commands-top .btn { padding-inline: 8px }
+  .commands-filter .select-wrap { max-width: 42% }
+  .commands-filter .select-wrap select { padding-inline: 8px 26px; font-size: 13px }
   .command-item { padding: 0 }
   .command-view > svg { display: none }
   .command-caption { gap: 4px }
