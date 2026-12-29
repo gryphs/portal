@@ -75,3 +75,9 @@
 - 新增 SSH 有效全局策略、监听地址、登录用户、系统强制访问控制和 Fail2ban sshd 监狱状态。支持运行时封禁、解封、封禁时间和最大尝试次数调整，阻止封禁平台连接来源。
 - 用隔离的命令替身验证参数、版本冲突、端口保护与失败回滚，未改动开发机的安全策略。参考 [UFW 手册](https://manpages.ubuntu.com/manpages/noble/man8/ufw.8.html)、[firewalld 文档](https://firewalld.org/documentation/man-pages/firewall-cmd.html)、[fail2ban 客户端手册](https://manpages.debian.org/bookworm/fail2ban/fail2ban-client.1.en.html)。
 - 下一步为浏览器入口接入 HTTPS、同源会话、权限中间件、终端单次票据和错误码。
+
+## 11 · 浏览器与离线前端依赖
+
+- 锁定 React、TypeScript、Vite、React Query、Lucide、xterm.js 和本地字体依赖，使用 Playwright 做交互验收。构建依赖仅供开发环境使用。
+- npm 初次依赖审计未报告已知漏洞。测试宿主缺少浏览器动态库与字体，已在临时目录独立解包并核对发行版包摘要，成功启动 Chromium 161。未修改系统服务。
+- 下一步为 HTTPS 与前端资源提供统一的同源入口。
