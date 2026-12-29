@@ -32,6 +32,7 @@ interface Options {
   revision?: number
   verify?: boolean
   quiet?: boolean
+  stream?: boolean
 }
 
 function failure(raw: unknown, status: number, quiet?: boolean) {
@@ -62,6 +63,7 @@ export async function api<T = void>(path: string, opts: Options = {}): Promise<T
     if (opts.signal?.aborted) throw error
     throw new APIError('network', '无法连接 Portal，请检查网络和 HTTPS 证书')
   }
+  if (res.ok && opts.stream) return res as T
   if (res.status === 204) return undefined as T
   const body = await res.json().catch(() => undefined)
   if (!res.ok) {
@@ -140,4 +142,41 @@ export function downloadFile(node:NodeInfo, path:string, version:string, signal:
     req.onloadend=()=>signal.removeEventListener('abort',abort)
     req.send()
   })
+}
+
+export interface RelayProgress { phase:'copy'|'verify'; completed:number; total:number }
+type RelayMessage=RelayProgress | {phase:'done';digest:string} | {phase:'failed';problem:{code:string;message:string}}
+
+// A 200 response means streaming started. A transfer succeeds only after
+// the server publishes the verified destination and sends the final digest.
+export async function relayFile(node:NodeInfo,target:NodeInfo,source:string,destination:string,version:string,
+  signal:AbortSignal,progress:(value:RelayProgress)=>void):Promise<string>{
+  const response=await post<Response>(nodePath(node,'files/relay'),{
+    target:target.id,targetRevision:target.revision,source,destination,version,
+  },{stream:true,revision:node.revision,signal})
+  if (!response.body||!response.headers.get('Content-Type')?.startsWith('application/x-ndjson'))throw new APIError('format','平台未返回传输进度')
+  const reader=response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let rest=''
+  try{
+    while (true) {
+      const {done,value}=await reader.read()
+      if (done) break
+      rest+=value
+      const events=rest.split('\n')
+      rest=events.pop()!
+      if(rest.length>8192)break
+      for(const line of events){
+        if(!line)continue
+        const update:RelayMessage=JSON.parse(line)
+        if(update.phase==='failed')throw new APIError(update.problem.code,update.problem.message)
+        if(update.phase==='done'&&/^[a-f0-9]{64}$/.test(update.digest))return update.digest
+        if(update.phase==='copy'||update.phase==='verify')progress(update)
+      }
+    }
+  }catch(e){
+    if(e instanceof APIError)throw e
+  }finally{
+    await reader.cancel().catch(()=>{})
+  }
+  throw new APIError('network','未收到最终回执，请先检查目标目录，再决定是否重试')
 }

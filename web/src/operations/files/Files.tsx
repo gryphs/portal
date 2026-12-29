@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type DragEvent } 
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import { toast } from 'sonner'
 import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, ChevronRight, Clipboard, CornerDownLeft, Download, Ellipsis,
+  ArrowDown, ArrowLeft, ArrowRight, ArrowRightLeft, ArrowUp, ArrowUpDown, ChevronRight, Clipboard, CornerDownLeft, Download, Ellipsis,
   Eye, EyeOff, File, FileArchive, FileCode2, FilePlus2, FileText, Folder, FolderOpen, FolderPlus, HardDrive,
   KeyRound, Link, LockKeyhole, Pencil, PencilLine, RefreshCw, Shield, Trash2, Upload, type LucideIcon,
 } from 'lucide-react'
@@ -13,11 +13,12 @@ import { Button, CopyButton, Empty, IconButton, Item, Loading, Menu, MenuDivider
 import { Result, ToolHeader, usePages, useRemote, type Target } from '../shared'
 import { ActionDialog } from './Actions'
 import { Transfer } from './Transfer'
+import { Relay } from './Relay'
 import { maxEdit, maxTransfer, names, protectedPath, type Action, type Directory, type Entry, validPath } from './model'
 import './files.css'
 
 const Editor=lazy(()=>import('./Editor'))
-type Sheet={type:'editor';entry?:Entry}|{type:'action';action:Action;entry?:Entry}|{type:'transfer';entry?:Entry;files?:File[]}|{type:'info';entry:Entry}
+type Sheet={type:'relay';entry:Entry}|{type:'editor';entry?:Entry}|{type:'action';action:Action;entry?:Entry}|{type:'transfer';entry?:Entry;files?:File[]}|{type:'info';entry:Entry}
 type Sort='name'|'size'|'modified'|'mode'|'uid'
 type Choice={icon:LucideIcon;text:string;run:()=>void;danger?:boolean;divide?:boolean;disabled?:boolean}
 const sorts:[Sort,string][]=[['name','名称'],['size','大小'],['modified','修改时间'],['mode','权限'],['uid','UID / GID']]
@@ -142,7 +143,8 @@ export default function Files({node}:Target){
     }
     if(entry.kind==='file'){
       list.push({text:'在线编辑',icon:PencilLine,run:()=>open(entry),disabled:!mutable||entry.size>maxEdit},
-        {text:'下载',icon:Download,run:()=>setSheet({type:'transfer',entry}),disabled:entry.size>maxTransfer})
+        {text:'下载',icon:Download,run:()=>setSheet({type:'transfer',entry}),disabled:entry.size>maxTransfer},
+        {text:'复制到其他节点',icon:ArrowRightLeft,run:()=>setSheet({type:'relay',entry}),disabled:entry.size>maxTransfer})
     }
     list.push({text:'复制完整路径',icon:Clipboard,run:async()=>{
       try{await navigator.clipboard.writeText(entry.path);toast.success('已复制路径')}catch{toast.error('无法写入剪贴板')}
@@ -247,6 +249,7 @@ export default function Files({node}:Target){
         <span className="inline"><LockKeyhole/>SFTP · 单文件上限 512 MiB</span>
       </div>}
     </section>
+    {sheet?.type==='relay'&&<Relay entry={sheet.entry} node={node} close={close}/>}
     {sheet?.type==='action'&&<ActionDialog action={sheet.action} entry={sheet.entry} path={path} node={node} close={close} saved={saved}/>}
     {sheet?.type==='info'&&<Details entry={sheet.entry} close={close}/>}
     {sheet?.type==='transfer'&&<Transfer files={sheet.files} entry={sheet.entry} path={path} node={node} close={close} saved={()=>void query.refetch()}/>}
