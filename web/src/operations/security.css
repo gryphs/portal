@@ -1,0 +1,34 @@
+.policy-list { font-size: 13px }
+.policy-list .row { padding: 11px 0; gap: 16px }
+.policy-list .row:first-child { padding-top: 0 }
+.policy-list .row + .row, .banned-list .row + .row { border-top: 1px solid var(--hairline) }
+.policy-list .row > div { min-width: 0; overflow-wrap: anywhere }
+.policy-list small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px }
+.security-numbers { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); padding: 19px 0; background: var(--hover); border-radius: 9px }
+.security-numbers div { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 12px; color: var(--muted) }
+.security-numbers div + div { border-left: 1px solid var(--line) }
+.security-numbers div b { font-size: 21px; color: var(--fg); font-variant-numeric: tabular-nums }
+.jail-params { display: flex; flex-wrap: wrap; gap: 6px; margin: 15px 0 24px }
+.jail-params button { flex: 1; border-radius: 7px; background: var(--hover); color: var(--muted); padding: 10px 12px; display: flex; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap }
+.jail-params button:hover { color: var(--blue); background: var(--accent-bg) }
+.jail-params b { color: var(--body); font-weight: 500 }
+.jail-params .lucide { margin-left: auto; width: 14px; height: 14px }
+.banned-list { margin-top: 11px; font-size: 12px }
+.banned-list .row { padding-block: 4px }
+.jail-clean { display: flex; gap: 8px; justify-content: center; align-items: center; min-height: 120px; color: var(--muted); font-size: 13px }
+.firewall-overview { display: flex; align-items: center; padding: 22px; gap: 17px }
+.firewall-overview h2 { gap: 12px }
+.firewall-overview p { margin-top: 6px; color: var(--muted); font-size: 13px }
+.wall-icon { display: grid; place-items: center; width: 48px; height: 48px; flex-shrink: 0; border-radius: 14px; background: var(--accent-bg); color: var(--blue) }
+.wall-icon .lucide { width: 25px; height: 25px }
+.firewall-raw summary { display: flex; align-items: center; gap: 10px; padding: 17px 20px; font-weight: 500; color: var(--fg) }
+.firewall-raw:not([open]) summary .lucide { transform: rotate(-90deg) }
+.firewall-raw .row { padding: 0 21px 12px }
+.rule-preview { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: var(--hover); padding: 15px; border-radius: 10px }
+.rule-preview > .wrap-text { width: 100%; color: var(--muted); font-size: 13px }
+@media (max-width: 700px) {
+  .firewall-overview { flex-wrap: wrap; padding: 16px }
+  .firewall-overview .grow { flex-basis: calc(100% - 65px) }
+  .firewall-overview .btn { flex: 1 }
+}
+
