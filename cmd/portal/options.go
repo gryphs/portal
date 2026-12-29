@@ -1,0 +1,222 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"flag"
+	"fmt"
+	"golang.org/x/term"
+	"io"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"portal/internal/identity"
+	"portal/internal/platform"
+	"portal/internal/remote"
+	"portal/internal/service"
+	"portal/internal/transport"
+)
+
+const usage = `Portal · Linux 多节点运维平台
+
+用法  portal [命令] [选项]
+
+本地运行
+  run                初始化缺失的实例并在 HTTPS 11888 启动
+  init               本地创建管理员、主密钥、数据库和自签名证书
+  serve              在前台运行已初始化实例
+  cert               显示证书、SHA-256 指纹和覆盖地址
+  version            查看版本及运行平台
+
+Linux 系统服务
+  install            安装为 systemd 服务并启动，保留已有状态
+  status             查看服务状态
+  start / stop       启动或停止服务
+  restart            重新启动服务
+  uninstall          停用并移除受管程序和单元，保留数据和主密钥
+  unit               仅打印待安装的 systemd 单元
+
+本地维护（请先停止服务）
+  backup             导出加密快照，主密钥需另行保管
+  restore            使用原主密钥恢复到新目录
+  verify             验证数据和审计链
+  reset-password     直接在平台主机重设账号密码
+  cert --renew       重新签发证书，使用 --san 指定要保留的附加地址
+
+独立运行默认使用当前目录中的 .portal。在已安装的程序上不带参数时查看服务状态。
+每个命令可加 --help 查看选项。没有默认密码。`
+
+type options struct {
+	action, admin, out, from                   string
+	passwordIn, adminSet, resetMFA, renew, pem bool
+	paths                                      platform.Paths
+	policy                                     remote.Policy
+	extra                                      []string
+	unit                                       service.Config
+}
+
+func (c cli) parse(args []string) (cfg options, err error) {
+	action := "run"
+	if c.managed && len(args) == 0 {
+		action = "status"
+	}
+	if len(args) != 0 {
+		switch args[0] {
+		case "-h", "--help", "help":
+			if len(args) == 2 && args[0] == "help" {
+				return c.parse([]string{args[1], "--help"})
+			}
+			fmt.Fprintln(c.out, usage)
+			return cfg, nil
+		case "-v", "--version":
+			action = "version"
+			args = args[1:]
+		default:
+			if !strings.HasPrefix(args[0], "-") {
+				action = args[0]
+				args = args[1:]
+			}
+		}
+	}
+	if !slices.Contains([]string{"run", "init", "serve", "cert", "version", "install", "status", "start", "stop", "restart", "uninstall", "unit", "backup", "restore", "verify", "reset-password"}, action) {
+		return cfg, errors.New("未知命令，请使用 portal --help")
+	}
+	fs := flag.NewFlagSet(action, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
+	var dir, key, san string
+	var system bool
+	maintenance := slices.Contains([]string{"cert", "backup", "restore", "verify", "reset-password"}, action)
+	if maintenance || action == "run" || action == "serve" || action == "init" {
+		fs.StringVar(&dir, "data-dir", "", "实例数据目录，独立运行默认为 .portal")
+		fs.StringVar(&key, "key-file", "", "主密钥路径，默认为数据目录下的 master.key")
+	}
+	if maintenance {
+		fs.BoolVar(&system, "system", false, "使用系统服务的数据和主密钥路径")
+	}
+	if action == "run" || action == "init" || action == "install" || action == "reset-password" {
+		fs.StringVar(&cfg.admin, "admin", "admin", "平台账号名")
+		fs.BoolVar(&cfg.passwordIn, "password-stdin", false, "从管道或受保护的文件读取一行密码")
+	}
+	if slices.Contains([]string{"install", "serve", "init", "run", "restore", "cert"}, action) {
+		fs.StringVar(&san, "san", "", "附加的 HTTPS 证书 IP 或域名，用逗号分隔")
+	}
+	if action == "run" || action == "serve" || action == "install" || action == "unit" {
+		fs.StringVar(&cfg.unit.Bind, "bind", "", "监听的本机 IP，默认监听全部接口，端口固定 11888")
+		fs.StringVar(&cfg.unit.Networks, "ssh-cidr", "", "只允许 SSH 访问指定网段，多个 CIDR 用逗号分隔")
+	}
+	switch action {
+	case "backup":
+		fs.StringVar(&cfg.out, "out", "", "新的加密快照文件路径")
+	case "restore":
+		fs.StringVar(&cfg.from, "from", "", "要恢复的加密快照路径")
+	case "cert":
+		fs.BoolVar(&cfg.pem, "pem", false, "仅输出证书的公共 PEM")
+		fs.BoolVar(&cfg.renew, "renew", false, "停机重新签发并替换附加地址列表")
+	case "reset-password":
+		fs.BoolVar(&cfg.resetMFA, "reset-mfa", false, "同时解除两步验证并撤销所有恢复码")
+	}
+	if err = fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintf(c.out, "用法  portal %s [选项]\n", action)
+		fs.SetOutput(c.out)
+		fs.PrintDefaults()
+		return cfg, nil
+	} else if err != nil || fs.NArg() != 0 {
+		return cfg, fmt.Errorf("选项错误，请查看 portal %s --help。请勿在参数中传递密码", action)
+	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "admin" {
+			cfg.adminSet = true
+		}
+	})
+	if system && (dir != "" || key != "") {
+		return cfg, errors.New("--system 与自定义路径不可同时使用")
+	}
+	if maintenance && (system || c.managed && dir == "" && key == "") {
+		cfg.paths = service.System().Paths()
+	} else {
+		if dir == "" {
+			dir = ".portal"
+		}
+		dir, err = filepath.Abs(dir)
+		if err != nil {
+			return cfg, err
+		}
+		if key == "" {
+			key = filepath.Join(dir, "master.key")
+		} else {
+			key, err = filepath.Abs(key)
+			if err != nil {
+				return cfg, err
+			}
+		}
+		cfg.paths = platform.Paths{Dir: dir, Key: key}
+		if key == cfg.paths.Database() || key == cfg.paths.Certificate() {
+			return cfg, errors.New("密钥不能与实例文件使用相同路径")
+		}
+	}
+	if action == "cert" && san != "" && !cfg.renew {
+		return cfg, errors.New("更改附加证书地址请同时指定 --renew")
+	}
+	if cfg.extra, err = transport.ParseNames(san); err != nil {
+		return cfg, err
+	}
+	if _, err = transport.Address(cfg.unit.Bind); err != nil {
+		return cfg, err
+	}
+	if cfg.policy, err = remote.ParsePolicy(cfg.unit.Networks); err != nil {
+		return cfg, err
+	}
+	if cfg.admin != "" && (strings.ContainsAny(cfg.admin, "\r\n\t\x1b") || len(cfg.admin) > 40) {
+		return cfg, identity.ErrProfile
+	}
+	cfg.action = action
+	return cfg, nil
+}
+
+func (c cli) password(stdin bool) (string, error) {
+	fd := int(c.in.Fd())
+	if stdin {
+		if term.IsTerminal(fd) {
+			return "", errors.New("--password-stdin 仅接受重定向或管道，交互输入请省略该选项")
+		}
+		line, err := bufio.NewReaderSize(c.in, 1024).ReadSlice('\n')
+		defer clear(line)
+		if errors.Is(err, bufio.ErrBufferFull) {
+			return "", identity.ErrPassword
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", err
+		}
+		line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
+		if len(line) == 0 || len(line) > 512 {
+			return "", identity.ErrPassword
+		}
+		return string(line), nil
+	}
+	if !term.IsTerminal(fd) {
+		return "", errors.New("需要交互式终端，或通过 --password-stdin 从安全管道输入密码")
+	}
+	prompt := func(label string) ([]byte, error) {
+		fmt.Fprint(c.err, label)
+		b, err := term.ReadPassword(fd)
+		fmt.Fprintln(c.err)
+		return b, err
+	}
+	first, err := prompt("输入新密码  ")
+	defer clear(first)
+	if err != nil {
+		return "", err
+	}
+	second, err := prompt("再次输入    ")
+	defer clear(second)
+	if err != nil {
+		return "", err
+	}
+	if !bytes.Equal(first, second) {
+		return "", errors.New("两次输入的密码不一致")
+	}
+	return string(first), nil
+}

@@ -1,0 +1,125 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"portal/internal/identity"
+	"portal/internal/platform"
+	"portal/internal/service"
+	"portal/internal/store"
+)
+
+func testCLI(t *testing.T, password string) (cli, *bytes.Buffer) {
+	t.Helper()
+	f, err := os.CreateTemp(t.TempDir(), "stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	if _, err := f.WriteString(password); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	return cli{f, &out, &out, false}, &out
+}
+
+func TestCLIOptions(t *testing.T) {
+	c, b := testCLI(t, "")
+	for _, args := range [][]string{{"--help"}, {"version"}, {"unit", "--bind=::1"}, {"cert", "--help"}, {"help", "restore"}} {
+		b.Reset()
+		if err := c.run(args); err != nil || b.Len() == 0 {
+			t.Fatal(args, b.String(), err)
+		}
+	}
+	for _, args := range [][]string{{"serve", "--san=bad:name"}, {"install", "--bind=127.0.0.1:8000"}, {"--password=should-not-be-echoed"}, {"cert", "--system", "--key-file=/tmp/x"}, {"init", "--key-file=.portal/portal.crt"}, {"init", "--data-dir=.", "--key-file=portal.db"}, {"uninstall", "--purge"}, {"cert", "--san=host.example"}, {"run", "--ssh-cidr=bad"}, {"status", "anything"}, {"bad"}} {
+		b.Reset()
+		if _, err := c.parse(args); err == nil || strings.Contains(b.String()+err.Error(), "should-not-be-echoed") {
+			t.Fatal(args, err)
+		}
+	}
+	c.managed = true
+	cfg, err := c.parse([]string{"backup", "--out=a"})
+	if err != nil || cfg.paths != service.System().Paths() {
+		t.Fatal(cfg, err)
+	}
+	cfg, err = c.parse([]string{"serve", "--data-dir=/tmp/deploy", "--key-file=/run/credentials/portal.service/master.key"})
+	if err != nil || cfg.paths.Dir != "/tmp/deploy" || cfg.paths.Key != "/run/credentials/portal.service/master.key" {
+		t.Fatal(cfg, err)
+	}
+	cfg, err = c.parse(nil)
+	if err != nil || cfg.action != "status" {
+		t.Fatal(cfg, err)
+	}
+}
+
+func TestCLIPassword(t *testing.T) {
+	for _, pw := range []string{"", "\n", strings.Repeat("x", 513), strings.Repeat("x", 2048)} {
+		c, _ := testCLI(t, pw)
+		if _, err := c.password(true); !errors.Is(err, identity.ErrPassword) {
+			t.Fatal(err)
+		}
+	}
+	c, _ := testCLI(t, "  long complex sentence ending in a space \r\nignored")
+	if _, err := c.password(false); err == nil {
+		t.Fatal("non-tty password silently read")
+	}
+	pw, err := c.password(true)
+	if err != nil || pw != "  long complex sentence ending in a space " {
+		t.Fatal("password handling")
+	}
+}
+
+func TestCLIRecovery(t *testing.T) {
+	dir := t.TempDir()
+	paths := platform.Paths{Dir: filepath.Join(dir, "instance"), Key: filepath.Join(dir, "keys", "master.key")}
+	s := []string{"--data-dir=" + paths.Dir, "--key-file=" + paths.Key}
+	const password = "A phrase with more than 15 letters"
+	c, out := testCLI(t, password+"\n")
+	run := func(action string, flags ...string) {
+		t.Helper()
+		out.Reset()
+		args := append([]string{action}, s...)
+		if err := c.run(append(args, flags...)); err != nil {
+			t.Fatal(action, err)
+		}
+		if strings.Contains(out.String(), password) {
+			t.Fatal("password echoed")
+		}
+	}
+	run("init", "--password-stdin", "--san=portal.example")
+	if !strings.Contains(out.String(), "11888") || !strings.Contains(out.String(), "portal.example") {
+		t.Fatal(out.String())
+	}
+	old, err := paths.PublicCertificate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.run(append([]string{"init"}, s...)); !errors.Is(err, store.ErrConflict) {
+		t.Fatal(err)
+	}
+	run("cert", "--pem")
+	if !bytes.Equal(out.Bytes(), old.Public) {
+		t.Fatal("invalid PEM")
+	}
+	run("cert", "--renew", "--san=example.net")
+	if strings.Contains(out.String(), old.Fingerprint) || !strings.Contains(out.String(), "example.net") {
+		t.Fatal(out.String())
+	}
+	run("verify")
+	snapshot := filepath.Join(dir, "snapshot")
+	run("backup", "--out="+snapshot)
+	c, out = testCLI(t, "different password, still quite long")
+	run("reset-password", "--password-stdin", "--reset-mfa")
+	run("verify")
+	s[0] = "--data-dir=" + filepath.Join(dir, "recovered")
+	run("restore", "--from="+snapshot)
+	run("verify")
+}

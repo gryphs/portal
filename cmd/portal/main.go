@@ -1,0 +1,290 @@
+// Command portal runs the web application and manages its local Linux instance.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+
+	bolt "go.etcd.io/bbolt"
+	"golang.org/x/sys/unix"
+	"portal/internal/identity"
+	"portal/internal/platform"
+	"portal/internal/service"
+	"portal/internal/store"
+	"portal/internal/transport"
+	"portal/internal/vault"
+	"portal/web"
+)
+
+var version = "dev"
+
+type cli struct {
+	in       *os.File
+	out, err io.Writer
+	managed  bool
+}
+
+func main() {
+	if err := protect(); err != nil {
+		fmt.Fprintln(os.Stderr, "Portal:", err)
+		os.Exit(1)
+	}
+	exe, _ := os.Executable()
+	c := cli{os.Stdin, os.Stdout, os.Stderr, filepath.Clean(exe) == service.Binary}
+	if err := c.run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "Portal:", explain(err))
+		os.Exit(1)
+	}
+}
+
+func protect() error {
+	if os.Geteuid() != os.Getuid() || os.Getegid() != os.Getgid() {
+		return errors.New("不支持以 setuid 或 setgid 程序运行")
+	}
+	syscall.Umask(0077)
+	if err := unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{}); err != nil {
+		return err
+	}
+	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
+		return err
+	}
+	return nil
+}
+
+func explain(err error) error {
+	var hint string
+	switch {
+	case errors.Is(err, identity.ErrPassword):
+		hint = "密码应至少含 15 个字符，不超过 512 字节，请使用独特的长口令"
+	case errors.Is(err, identity.ErrProfile):
+		hint = "账号需以英文字母开头，长度 2–40，可包含字母、数字、点、横线与下划线"
+	case errors.Is(err, bolt.ErrTimeout):
+		hint = "数据库正在使用，请先停止对应的 Portal 实例"
+	case errors.Is(err, vault.ErrOpen):
+		hint = "无法验证数据库，请检查主密钥与备份是否匹配"
+	case errors.Is(err, vault.ErrPermissions):
+		hint = "请检查私有目录和文件权限，目录使用 0700，文件使用 0600"
+	case errors.Is(err, service.ErrInstalled):
+		hint = "已存在受管服务，请使用 portal status 查看状态"
+	case errors.Is(err, service.ErrForeign):
+		hint = "现有文件、路径或服务归属不明确，已停止操作"
+	case errors.Is(err, service.ErrRoot):
+		hint = "管理系统服务需要 root 权限"
+	default:
+		return err
+	}
+	return fmt.Errorf("%s (%w)", hint, err)
+}
+
+func (c cli) run(args []string) error {
+	cfg, err := c.parse(args)
+	if err != nil || cfg.action == "" {
+		return err
+	}
+	if cfg.action == "version" {
+		fmt.Fprintf(c.out, "Portal %s %s/%s %s\n", version, runtime.GOOS, runtime.GOARCH, runtime.Version())
+		return nil
+	}
+	if cfg.action == "unit" {
+		raw, err := service.UnitContent(cfg.unit)
+		if err == nil {
+			fmt.Fprint(c.out, raw)
+		}
+		return err
+	}
+	manager := service.System()
+	paths := cfg.paths
+	ctx := context.Background()
+	switch cfg.action {
+	case "install":
+		if _, err := web.Handler(); err != nil {
+			return err
+		}
+		if err := manager.Prepare(ctx); err != nil {
+			return err
+		}
+		paths = manager.Paths()
+		ready, err := paths.Initialized()
+		if err != nil {
+			return err
+		}
+		if !ready {
+			if _, err = c.initialize(paths, cfg); err != nil {
+				return err
+			}
+		} else {
+			if cfg.passwordIn || cfg.adminSet {
+				return errors.New("已有保留数据，重装不会重置管理员。若要恢复账号，请使用 reset-password --system")
+			}
+			db, err := paths.Open()
+			if err != nil {
+				return err
+			}
+			err = db.Verify()
+			if err == nil {
+				_, err = paths.EnsureCertificate(db, cfg.extra, false)
+			}
+			db.Close()
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(c.out, "已验证保留的数据库和主密钥，将沿用现有账号。")
+		}
+		// /proc/self/exe pins the running inode even if the original path was
+		// replaced while the installer awaited local password entry.
+		if err := manager.Install(ctx, "/proc/self/exe", version, cfg.unit); err != nil {
+			return err
+		}
+		fmt.Fprintln(c.out, "已安装并启动 portal.service，开机自动启动。")
+		return c.printPublic(paths, false)
+	case "uninstall":
+		if err := manager.Uninstall(ctx); err != nil {
+			return err
+		}
+		fmt.Fprintf(c.out, "已停用并卸载 portal.service。已保留 %s 和 %s，请分别妥善保管。\n", service.Data, service.Key)
+		return nil
+	case "start", "stop", "restart", "status":
+		info, err := manager.Manage(ctx, cfg.action)
+		if info != "" {
+			fmt.Fprintln(c.out, info)
+		}
+		if err == nil && cfg.action != "status" {
+			fmt.Fprintln(c.out, service.Name, cfg.action, "OK")
+		}
+		return err
+	case "restore":
+		cert, err := paths.Restore(cfg.from, cfg.extra)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(c.out, "恢复完成。请复核快照日期后的账号、恢复码、SSH 凭据和权限变更。")
+		return c.printCert(paths, cert, false)
+	case "init":
+		cert, err := c.initialize(paths, cfg)
+		if err != nil {
+			return err
+		}
+		return c.printCert(paths, cert, false)
+	case "serve", "run":
+		handler, err := web.Handler()
+		if err != nil {
+			return err
+		}
+		ready, err := paths.Initialized()
+		if err != nil {
+			return err
+		}
+		if !ready {
+			if cfg.action != "run" {
+				return errors.New("本地实例尚未初始化，请先运行 portal init 或 portal run")
+			}
+			cert, err := c.initialize(paths, cfg)
+			if err != nil {
+				return err
+			}
+			if err = c.printCert(paths, cert, false); err != nil {
+				return err
+			}
+		} else if cfg.passwordIn || cfg.adminSet {
+			return errors.New("已有实例，启动时不可更改账号或传入密码")
+		}
+		serving, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return platform.Serve(serving, platform.ServeConfig{Paths: paths, Bind: cfg.unit.Bind, Extra: cfg.extra, Policy: cfg.policy, Version: version, Web: handler})
+	case "cert":
+		if !cfg.renew {
+			return c.printPublic(paths, cfg.pem)
+		}
+	}
+	db, err := paths.Open()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	switch cfg.action {
+	case "verify":
+		if err := db.Verify(); err != nil {
+			return err
+		}
+		fmt.Fprintln(c.out, "所有加密记录和保留的审计链均通过校验。")
+	case "backup":
+		if cfg.out == "" {
+			return errors.New("请用 --out 指定新的备份文件路径")
+		}
+		if err := db.Audit(store.Actor{Name: "local"}, "platform.backup", "", "started"); err != nil {
+			return err
+		}
+		if err := platform.Backup(db, cfg.out); err != nil {
+			db.Audit(store.Actor{Name: "local"}, "platform.backup", "", "failed")
+			return err
+		}
+		if err := db.Audit(store.Actor{Name: "local"}, "platform.backup", "", "ok"); err != nil {
+			return err
+		}
+		fmt.Fprintf(c.out, "已写入加密快照 %s\n请独立备份主密钥 %s，恢复时两者缺一不可。\n", cfg.out, paths.Key)
+	case "reset-password":
+		if err := db.Verify(); err != nil {
+			return err
+		}
+		password, err := c.password(cfg.passwordIn)
+		if err != nil {
+			return err
+		}
+		if err := identity.ResetLocal(db, cfg.admin, password, cfg.resetMFA); err != nil {
+			return err
+		}
+		fmt.Fprintln(c.out, "已在本机重设账号密码。")
+	case "cert":
+		if err := db.Verify(); err != nil {
+			return err
+		}
+		cert, err := paths.EnsureCertificate(db, cfg.extra, true)
+		if err != nil {
+			return err
+		}
+		return c.printCert(paths, cert, cfg.pem)
+	default:
+		return errors.New("未知操作")
+	}
+	return nil
+}
+
+func (c cli) initialize(p platform.Paths, cfg options) (transport.Certificate, error) {
+	if exists, err := p.Initialized(); err != nil {
+		return transport.Certificate{}, err
+	} else if exists {
+		return transport.Certificate{}, store.ErrConflict
+	}
+	fmt.Fprintf(c.err, "创建 Portal 平台管理员 %s。密码至少 15 个字符。\n", cfg.admin)
+	password, err := c.password(cfg.passwordIn)
+	if err != nil {
+		return transport.Certificate{}, err
+	}
+	return p.Init(cfg.admin, password, cfg.extra)
+}
+
+func (c cli) printPublic(p platform.Paths, pem bool) error {
+	cert, err := p.PublicCertificate()
+	if err != nil {
+		return err
+	}
+	return c.printCert(p, cert, pem)
+}
+
+func (c cli) printCert(p platform.Paths, cert transport.Certificate, pem bool) error {
+	if pem {
+		_, err := c.out.Write(cert.Public)
+		return err
+	}
+	_, err := fmt.Fprintf(c.out, "入口      https://<平台主机 IP>:%s\n证书      %s\nSHA-256   %s\n有效期至  %s\n覆盖地址  %s\n首次登录前，请通过独立渠道核对证书指纹。\n",
+		transport.Port, p.Certificate(), cert.Fingerprint, cert.Expires.UTC().Format("2006-01-02 15:04 UTC"), strings.Join(cert.Names, ", "))
+	return err
+}
