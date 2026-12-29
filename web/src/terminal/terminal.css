@@ -145,3 +145,50 @@
 .dock-group:has(.term-pane.front) .dock-tab[aria-selected=true]::before { background: var(--primary-hover) }
 .dock-divider[data-separator='hover'],.dock-divider:focus-visible { background: var(--blue) }
 .xterm-root .xterm-viewport { background-color: transparent !important }
+
+.layouts-dialog { width: min(540px,calc(100vw - 28px)) }
+.layout-save { display: flex; padding: 14px; align-items: center; gap: 15px; background: var(--input); border: 1px solid var(--line); border-radius: 11px; font-size: 13px }
+.layout-save .inline { display: flex; gap: 8px; margin-top: 6px }
+.layout-save .text-input { background: var(--surface); width: 100%; min-width: 0; min-height: 34px }
+.layout-save .btn { height: 34px }
+.layout-list-label { font-size: 13px; margin: 20px 0 11px }
+.layout-list-label span { font-size: 12px; color: var(--muted) }
+.layout-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; overflow-y: auto; max-height: 230px }
+.layout-option { display: flex; align-items: center; gap: 2px; border: 1px solid var(--line); border-radius: 10px; padding-right: 7px }
+.layout-option:hover { background: var(--hover) }
+.layout-option.selected { background: var(--accent-bg); border-color: var(--blue) }
+.layout-option > button:first-child { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; text-align: left; padding: 12px 0 12px 10px; font-size: 13px; border-radius: inherit }
+.layout-option b,.layout-option small { display: block }
+.layout-option .icon-btn { width: 26px; height: 28px }
+.layout-option .icon-btn:hover { color: var(--red) }
+.layout-option small { color: var(--muted); font-size: 11px; margin-top: 3px }
+.layout-diagram { display: flex; width: 45px; height: 32px; color: var(--muted); flex-shrink: 0; overflow: hidden; gap: 2px }
+.layout-save .layout-diagram { width: 68px; height: 48px; color: var(--blue) }
+.layout-option.selected .layout-diagram { color: var(--blue) }
+.layout-split { display: flex; gap: 2px; min-width: 0; min-height: 0 }
+.layout-split.vertical { flex-direction: column }
+.layout-box { background: color-mix(in srgb,currentColor 18%,transparent); display: block; min-width: 0; min-height: 0; border-radius: 3px; border: 1px solid color-mix(in srgb,currentColor 55%,transparent); overflow: hidden }
+.layout-box span { display: flex; padding: 2px; gap: 1px }
+.layout-box i { height: 3px; background: currentColor; width: 6px; border-radius: 1px; opacity: .3 }
+.layout-box i.active { opacity: 1 }
+.layout-preview { display: grid; gap: 8px; padding: 14px 0 0; margin-top: 15px; border-top: 1px solid var(--line); font-size: 12px }
+.layout-preview .mono { font-size: 11px; color: var(--muted); max-width: 60% }
+.layout-preview .lucide { color: var(--blue); width: 15px; height: 15px }
+.layouts-dialog .notice { margin-top: 12px }
+@media (max-width: 510px) {
+  .layout-save .layout-diagram { display: none }
+  .layout-options { grid-template-columns: minmax(0,1fr); max-height: 204px }
+  .layout-save { padding: 10px }
+  .layouts-dialog .modal-actions { gap: 6px }
+  .layouts-dialog .modal-actions .btn { min-width: 0; padding: 0 9px }
+  .layouts-dialog .modal-actions .btn .lucide { display: none }
+}
+@media (max-width: 410px) {
+  .workbar .icon-btn { width: 30px }
+  .workbar .session-chooser { padding-inline: 5px }
+  .workbar .workbar-right { gap: 0 }
+}
+@media (max-width: 350px) {
+  .workbar .btn-primary { padding-inline: 7px }
+  .workbar .btn-primary .lucide { display: none }
+}

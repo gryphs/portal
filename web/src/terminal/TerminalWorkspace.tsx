@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Workspace as Dock, Separator, useWorkspaceRef, TabsetMaximizeButton, type TabNode, type WorkspaceNode } from 'react-resizable-panels'
 import {
-  Check, ChevronDown, Columns2, CornerDownLeft, FolderOpen, Keyboard, Maximize, Minimize,
+  Check, ChevronDown, Columns2, CornerDownLeft, FolderOpen, Keyboard, LayoutPanelLeft, Maximize, Minimize,
   PanelLeft, Plus, Rows2, Server, Settings2, SquareTerminal, X,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -11,6 +11,7 @@ import { Button, Field, IconButton, Item, Menu, Modal, SearchBox, Segments, Sele
 import { address, connection, cx, remember, setting } from '../format'
 import { preferences, savePreferences, type TerminalPrefs, type Phase, type Target } from './engine'
 import { TerminalPane } from './TerminalPane'
+import { Layouts } from './Layouts'
 import './terminal.css'
 
 interface Props {
@@ -62,6 +63,7 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
   const [prefs,setPrefs]=useState(preferences)
   const [config,setConfig]=useState(false)
   const [keys,setKeys]=useState(false)
+  const [layouts,setLayouts]=useState(false)
   const [renaming,setRenaming]=useState<Tab | null>(null)
   const [newName,setNewName]=useState('')
   const requestId = useRef('')
@@ -109,6 +111,24 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
   const context=useMemo(()=>({active,full,focused,prefs,change,select,status,close,rename}),[active,full,focused,prefs,change,select,status,close,rename])
 
   function activate(id:string) { ref.current?.selectTab(id); setFocused(id) }
+  function restore(root:WorkspaceNode<Target>,append:boolean){
+    const dock=ref.current
+    if (!dock)throw new Error('工作台尚未准备好')
+    const added=flatten(root)
+    if(append){
+      const current=dock.getModel()
+      if(flatten(current.root).length+added.length>16)throw new Error('最多同时打开 16 个终端标签')
+      const target=tabsetFor(current.root,focused)||dock.getActiveTabsetId()
+      for (const tab of added){
+        if(!dock.addTab(tab,{tabsetId:target,select:true}))throw new Error('布局空间不足，部分标签未能添加')
+      }
+      setFocused(added.at(-1)!.id)
+    }else{
+      const model=dock.setModel({version:1,root})
+      setTabs(flatten(model.root))
+      setFocused(selectedTabs(model.root)[0]||'')
+    }
+  }
   useEffect(()=>{
     if (!active) return
     function key(e:KeyboardEvent) {
@@ -150,6 +170,7 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
             {node&&<IconButton icon={FolderOpen} label="打开此节点的文件" className="hide-mobile" onClick={()=>go('files',node)}/>}
             <i className="top-divider"/>
           </>}
+          <IconButton icon={LayoutPanelLeft} label="SSH 工作区" onClick={()=>setLayouts(true)}/>
           <IconButton icon={Keyboard} label="终端快捷键" className="hide-mobile" onClick={()=>setKeys(true)}/>
           <IconButton icon={Settings2} label="终端外观" onClick={()=>setConfig(true)}/>
           <IconButton icon={full?Minimize:Maximize} label={full?'退出专注模式':'专注模式'} onClick={()=>setFull(!full)}/>
@@ -189,6 +210,7 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
           />
         </div>
       </div>
+      {layouts&&ref.current&&<Layouts current={ref.current.getModel().root} close={()=>setLayouts(false)} restore={restore}/>}
       {config&&<TerminalSettings onClose={()=>setConfig(false)} onKeys={()=>{setConfig(false);setKeys(true)}}/>}
       {keys&&<ShortcutDialog onClose={()=>setKeys(false)}/>}
       {renaming&&<Modal title="重命名终端标签" description={connection(renaming.data)} onClose={()=>setRenaming(null)}>

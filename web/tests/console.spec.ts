@@ -110,6 +110,11 @@ async function terminal(page:Page) {
   await page.keyboard.press('Escape')
   await expect(button(page,'退出专注模式')).toBeVisible()
   await button(page,'退出专注模式').click()
+  await button(page,'SSH 工作区').click()
+  await d.getByLabel('工作区名称').fill('运维双屏')
+  await button(d,'保存布局').click()
+  await expect(d.getByText('运维双屏',{exact:true})).toBeVisible()
+  await button(d,'关闭').last().click()
   await button(page,'关闭 '+api.name).click()
   await button(d,'关闭会话').click()
   await expect(pane).toHaveCount(1)
@@ -117,6 +122,16 @@ async function terminal(page:Page) {
   await button(page,'关闭 '+edge.name).click()
   await button(d,'关闭会话').click()
   await expect(page.locator('.terminal-welcome')).toBeVisible()
+  await button(page,'SSH 工作区').click()
+  await button(d,'打开工作区').click()
+  await expect(pane).toHaveCount(2)
+  await expect(rows(1)).toContainText('fixture$')
+  await expect(rows(0)).not.toContainText('edge-only')
+  await expect(rows(1)).not.toContainText('api-only')
+  await button(page,'SSH 工作区').click()
+  await button(d,'删除工作区 运维双屏').click()
+  await button(page,'删除工作区').click()
+  await expect(page.getByText('还没有工作区')).toBeVisible()
 }
 
 async function compact(page:Page, selector:string) {
