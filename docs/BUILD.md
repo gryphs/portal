@@ -56,3 +56,15 @@ CGO_ENABLED=0 govulncheck ./...
 `make binary` 在编译前检查 `web/static` 和 `internal/provenance/release` 的目录、文件名和类型。意外放入的隐藏文件、源代码映射、数据库、密钥、链接和非预期文件会使构建失败。前端必须包含入口、样式、图标、终端、校验 Worker 和登录字体。`make check` 包含相应负面测试。单独调用 `go build` 不执行这些发布检查。
 
 SBOM 根组件属性中 `portal:frontend:files` 表示前端文件数。`portal:frontend:sha256` 对内嵌资源中排序的路径和字节摘要清单进行 SHA-256。生成规则见 `web/scripts/embedded.mjs`，预压缩的资源按实际嵌入字节统计。目录检查只约束允许嵌入的文件类别，不能识别合法文件中人为写入的秘密。建议始终使用干净的源码树和锁文件构建。
+
+## 检查本机发行程序
+
+在完成一次可信的原生 Linux 构建后，用相同工具链、构建目录、版本和目标路径执行以下命令。此步骤需要 GNU binutils 的 `readelf`。它会运行给定的程序，**只对自己刚刚构建或已经确认可信的文件使用**。不要用它试运行来源未知的二进制。
+
+```sh
+make verify-binary VERSION=1.0.0 OUT=bin/portal
+```
+
+检查 ELF 解释器与动态段、不可执行栈、目录和文件类型、Go 入口及编译选项、版本、SBOM、第三方声明、Go 依赖校验值、前端摘要以及两个锁文件摘要。输出 SHA-256。此检查不代替签名验证、漏洞扫描、依赖审查或浏览器功能测试。
+
+复现时使用两个独立的干净 Git 工作树、相同工具版本和构建参数，在两个目录中分别执行 `make build` 及 `make verify-binary`，最后用 `cmp` 比较二进制。避免把 `node_modules` 链接到项目目录之外，资源解析路径可能影响 Vite 分块。

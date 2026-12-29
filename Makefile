@@ -7,7 +7,7 @@ ARCH ?= $(shell $(GO) env GOARCH)
 OUT ?= bin/portal
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: build web-deps frontend inventory binary check test race e2e e2e-only
+.PHONY: verify-binary build web-deps frontend inventory binary check test race e2e e2e-only
 
 build: web-deps
 	$(MAKE) frontend
@@ -26,6 +26,9 @@ binary: inventory
 	@test -s web/static/build/index.html || { echo 'Missing web assets. Run make build first.'; exit 1; }
 	mkdir -p $(dir $(OUT))
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO) build -trimpath -buildvcs=false -ldflags "$(LDFLAGS)" -o "$(OUT)" ./cmd/portal
+
+verify-binary:
+	GO="$(GO)" $(NODE) scripts/verify-binary.mjs "$(OUT)" "$(VERSION)" "$(ARCH)"
 
 test:
 	$(GO) test ./...
