@@ -21,6 +21,7 @@ export interface WorkspaceState {
   pick: (callback?: (node:Host)=>void, activeOnly?: boolean) => void
   logout: () => void
   signedOut: () => void
+  showRecovery: (codes:string[])=>void
 }
 export const Workspace = createContext<WorkspaceState | null>(null)
 export const useWorkspace = () => {

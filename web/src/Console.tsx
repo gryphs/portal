@@ -51,9 +51,10 @@ interface ConsoleProps {
   toggle: () => void
   logout: () => Promise<void>
   signedOut: () => void
+  showRecovery: (codes:string[])=>void
 }
 type Switcher = { choose?: (node:Host)=>void; activeOnly?: boolean; commands?: boolean }
-export function Console({ session: me, light, toggle, logout, signedOut }: ConsoleProps) {
+export function Console({ session: me, light, toggle, logout, signedOut, showRecovery }: ConsoleProps) {
   const [screen,setScreen] = useState(readLocation)
   const [selectedID,setSelectedID] = useState(screen.id)
   const [collapsed,setCollapsed] = useState(() => setting('compact','0') === '1')
@@ -168,7 +169,7 @@ export function Console({ session: me, light, toggle, logout, signedOut }: Conso
   return <Workspace.Provider value={{
     me, hosts, selected, location:screen, refreshing:fleet.isFetching, loading:fleet.isPending,
     hostsError:fleet.error, go, choose, connect, openMany, edit:(node,rotate)=>setForm({node,rotate}), removeHost, refresh,
-    pick:(choose,activeOnly)=>setPicker({choose,activeOnly}), logout:attemptLogout, signedOut,
+    pick:(choose,activeOnly)=>setPicker({choose,activeOnly}), logout:attemptLogout, signedOut, showRecovery,
   }}>
     <div className={cx('console',collapsed && 'compact',mobile && 'nav-open',full && isTerm && 'focus-terminal')}>
       {mobile && <button className="mobile-backdrop" onClick={()=>setMobile(false)} aria-label="关闭导航"/>}

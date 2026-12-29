@@ -10,6 +10,7 @@ import { Actions, Button, ConfirmProvider, ErrorState, Loading, Modal } from './
 import { remember, setting, title } from './format'
 import type { Session } from './model'
 import { Console } from './Console'
+import { Recovery } from './admin/Recovery'
 
 class Boundary extends Component<{ children: ReactNode }, {failed:boolean}> {
   state = { failed: false }
@@ -25,6 +26,7 @@ function Portal() {
   const [session,setSession] = useState<Session | null>(null)
   const [loaded,setLoaded] = useState(false)
   const [error,setError] = useState<unknown>(null)
+  const [codes,setCodes]=useState<string[]>([])
   const [expired,setExpired] = useState(false)
   const [proof,setProof] = useState(false)
   const [idle,setIdle] = useState(false)
@@ -139,9 +141,9 @@ function Portal() {
 
   return <>
     {session && !session.profile.mustChange ?
-      <Console key={session.id} session={session} light={light} toggle={toggle} logout={logout} signedOut={clear}/> :
+      <Console key={session.id} session={session} light={light} toggle={toggle} logout={logout} signedOut={clear} showRecovery={values=>{clear();setCodes(values)}}/> :
       <AuthFrame light={light} toggle={toggle}>
-        {!loaded ? <Loading label="正在连接 Portal"/> : error ? <ErrorState error={error} retry={load}/> :
+        {codes.length?<Recovery codes={codes} done={()=>setCodes([])}/>:!loaded ? <Loading label="正在连接 Portal"/> : error ? <ErrorState error={error} retry={load}/> :
           session ? <>
             <div className="auth-title"><h1>设置新密码</h1><p>首次登录，请先为 {session.user} 设置个人密码。</p></div>
             <PasswordForm first onClose={logout} onDone={() => { clear(); toast.success('密码已修改，请重新登录') }}/>

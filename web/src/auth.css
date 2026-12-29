@@ -62,3 +62,5 @@
   .auth-footer { justify-content: center; flex-direction: column }
   .auth-card { padding: 20px }
 }
+.recovery-codes { background: var(--input); border-radius: 9px; border: 1px solid var(--line); padding: 13px; display: flex; flex-direction: column; gap: 8px; align-items: center }
+.recovery-codes code { font-size: clamp(10px,2.85vw,14px); user-select: all; color: var(--fg); overflow-wrap: anywhere }
