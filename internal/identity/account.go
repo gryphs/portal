@@ -75,6 +75,7 @@ func (a *Access) normalize(tx *store.Tx) error {
 			return ErrProfile
 		}
 	}
+	a.Hosts = slices.Clone(a.Hosts)
 	slices.Sort(a.Hosts)
 	a.Hosts = slices.Compact(a.Hosts)
 	if a.Hosts == nil {
@@ -265,4 +266,22 @@ func (a *account) clearMFA() {
 	a.Secret = ""
 	a.Recovery = nil
 	a.LastStep = 0
+}
+
+// ForgetHost removes orphaned explicit grants in the same transaction as
+// node deletion. Node identifiers are random and never reused.
+func ForgetHost(tx *store.Tx, id string) error {
+	all, err := store.All[account](tx, store.Users)
+	if err != nil {
+		return err
+	}
+	for _, a := range all {
+		if i := slices.Index(a.Hosts, id); i >= 0 {
+			a.Hosts = slices.Delete(a.Hosts, i, i+1)
+			if err := tx.Put(store.Users, a.ID, a); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
