@@ -32,6 +32,9 @@ const usage = `Portal · Linux 多节点运维平台
 
 Linux 系统服务
   install            安装为 systemd 服务并启动，保留已有状态
+  upgrade            从当前程序升级受管服务，未指定的设置保持不变
+  configure          更新受管服务的 --bind 或 --ssh-cidr
+  rollback           恢复上一版程序与受管配置，不回退数据库
   status             查看服务状态
   start / stop       启动或停止服务
   restart            重新启动服务
@@ -55,6 +58,7 @@ type options struct {
 	policy                                     remote.Policy
 	extra                                      []string
 	unit                                       service.Config
+	changes                                    service.Changes
 }
 
 func (c cli) parse(args []string) (cfg options, err error) {
@@ -80,7 +84,7 @@ func (c cli) parse(args []string) (cfg options, err error) {
 			}
 		}
 	}
-	if !slices.Contains([]string{"run", "init", "serve", "cert", "version", "install", "status", "start", "stop", "restart", "uninstall", "unit", "backup", "restore", "verify", "reset-password"}, action) {
+	if !slices.Contains([]string{"run", "init", "serve", "cert", "version", "install", "upgrade", "configure", "rollback", "status", "start", "stop", "restart", "uninstall", "unit", "backup", "restore", "verify", "reset-password"}, action) {
 		return cfg, errors.New("未知命令，请使用 portal --help")
 	}
 	fs := flag.NewFlagSet(action, flag.ContinueOnError)
@@ -103,7 +107,7 @@ func (c cli) parse(args []string) (cfg options, err error) {
 	if slices.Contains([]string{"install", "serve", "init", "run", "restore", "cert"}, action) {
 		fs.StringVar(&san, "san", "", "附加的 HTTPS 证书 IP 或域名，用逗号分隔")
 	}
-	if action == "run" || action == "serve" || action == "install" || action == "unit" {
+	if slices.Contains([]string{"run", "serve", "install", "unit", "upgrade", "configure"}, action) {
 		fs.StringVar(&cfg.unit.Bind, "bind", "", "监听的本机 IP，默认监听全部接口，端口固定 11888")
 		fs.StringVar(&cfg.unit.Networks, "ssh-cidr", "", "只允许 SSH 访问指定网段，多个 CIDR 用逗号分隔")
 	}
@@ -127,10 +131,18 @@ func (c cli) parse(args []string) (cfg options, err error) {
 		return cfg, fmt.Errorf("选项错误，请查看 portal %s --help。请勿在参数中传递密码", action)
 	}
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "admin" {
+		switch f.Name {
+		case "admin":
 			cfg.adminSet = true
+		case "bind":
+			cfg.changes.Bind = &cfg.unit.Bind
+		case "ssh-cidr":
+			cfg.changes.Networks = &cfg.unit.Networks
 		}
 	})
+	if action == "configure" && cfg.changes.Bind == nil && cfg.changes.Networks == nil {
+		return cfg, errors.New("请用 --bind 或 --ssh-cidr 指定修改项，未指定的设置会保留")
+	}
 	if system && (dir != "" || key != "") {
 		return cfg, errors.New("--system 与自定义路径不可同时使用")
 	}

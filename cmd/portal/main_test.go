@@ -123,3 +123,24 @@ func TestCLIRecovery(t *testing.T) {
 	run("restore", "--from="+snapshot)
 	run("verify")
 }
+
+func TestManagedFlagsPreserveUnspecifiedPolicy(t *testing.T) {
+	c, _ := testCLI(t, "")
+	cfg, err := c.parse([]string{"upgrade"})
+	if err != nil || cfg.changes.Bind != nil || cfg.changes.Networks != nil {
+		t.Fatal(err)
+	}
+	cfg, err = c.parse([]string{"configure", "--bind=127.0.0.1"})
+	if err != nil || cfg.changes.Bind == nil || *cfg.changes.Bind != "127.0.0.1" || cfg.changes.Networks != nil {
+		t.Fatal(err)
+	}
+	cfg, err = c.parse([]string{"configure", "--ssh-cidr="})
+	if err != nil || cfg.changes.Networks == nil || *cfg.changes.Networks != "" || cfg.changes.Bind != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"configure"}, {"rollback", "--ssh-cidr="}, {"upgrade", "--bind=127.0.0.1:8080"}, {"configure", "--ssh-cidr=10.1.1.0/56"}} {
+		if _, err := c.parse(args); err == nil {
+			t.Fatal(args)
+		}
+	}
+}

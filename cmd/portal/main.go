@@ -72,6 +72,12 @@ func explain(err error) error {
 		hint = "无法验证数据库，请检查主密钥与备份是否匹配"
 	case errors.Is(err, vault.ErrPermissions):
 		hint = "请检查私有目录和文件权限，目录使用 0700，文件使用 0600"
+	case errors.Is(err, service.ErrPending):
+		hint = "上一次升级尚未完成，请运行 portal rollback 恢复"
+	case errors.Is(err, service.ErrNoPrevious):
+		hint = "没有可恢复的受管版本"
+	case errors.Is(err, service.ErrInUse):
+		hint = "其他服务管理操作正在运行，请稍后重试"
 	case errors.Is(err, service.ErrInstalled):
 		hint = "已存在受管服务，请使用 portal status 查看状态"
 	case errors.Is(err, service.ErrForeign):
@@ -145,6 +151,36 @@ func (c cli) run(args []string) error {
 		}
 		fmt.Fprintln(c.out, "已安装并启动 portal.service，开机自动启动。")
 		return c.printPublic(paths, false)
+	case "upgrade", "configure", "rollback":
+		var state service.ChangeResult
+		if cfg.action == "rollback" {
+			state, err = manager.Rollback(ctx)
+		} else {
+			exe := ""
+			if cfg.action == "upgrade" {
+				if _, err := web.Handler(); err != nil {
+					return err
+				}
+				exe = "/proc/self/exe"
+			}
+			state, err = manager.Upgrade(ctx, exe, version, cfg.changes)
+		}
+		if err != nil {
+			return err
+		}
+		label := "程序与配置未变化"
+		if state.Changed {
+			label = "程序与配置已更新"
+		}
+		if cfg.action == "rollback" {
+			label = "已恢复上一版程序与配置，数据库未回退"
+		}
+		active := "已停止"
+		if state.Active {
+			active = "运行中"
+		}
+		fmt.Fprintf(c.out, "%s。Portal %s，服务%s。\n", label, state.Version, active)
+		return nil
 	case "uninstall":
 		if err := manager.Uninstall(ctx); err != nil {
 			return err

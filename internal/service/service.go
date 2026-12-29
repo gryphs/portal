@@ -47,6 +47,8 @@ func System() Manager {
 }
 
 func systemctl(ctx context.Context, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 135*time.Second)
+	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/systemctl", args...)
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "SYSTEMD_PAGER=cat", "SYSTEMD_COLORS=0"}
 	out, err := cmd.CombinedOutput()
@@ -112,7 +114,7 @@ func (m Manager) Prepare(ctx context.Context) error {
 	if _, err := os.Lstat(m.path(Manifest)); err == nil {
 		return ErrInstalled
 	}
-	for _, p := range []string{Unit, Binary, Manifest} {
+	for _, p := range []string{Unit, Binary, Manifest, journalPath} {
 		if err := requireAbsent(m.path(p)); err != nil {
 			return err
 		}
@@ -205,7 +207,7 @@ func (m Manager) verifyFile(name, want string) error {
 	if err != nil {
 		return err
 	}
-	if !fi.Mode().IsRegular() || fi.Mode().Perm()&0022 != 0 || int(fi.Sys().(*syscall.Stat_t).Uid) != m.uid {
+	if !fi.Mode().IsRegular() || fi.Mode().Perm()&0022 != 0 || fi.Sys().(*syscall.Stat_t).Nlink != 1 || int(fi.Sys().(*syscall.Stat_t).Uid) != m.uid {
 		return ErrForeign
 	}
 	h := sha256.New()
@@ -218,7 +220,7 @@ func (m Manager) verifyFile(name, want string) error {
 	return nil
 }
 
-func (m Manager) readRecord(ctx context.Context) (record, error) {
+func (m Manager) loadRecord(ctx context.Context) (record, error) {
 	if err := m.preflight(ctx); err != nil {
 		return record{}, err
 	}
@@ -233,18 +235,26 @@ func (m Manager) readRecord(ctx context.Context) (record, error) {
 	if err := json.Unmarshal(data, &rec); err != nil || rec.Format != 1 {
 		return record{}, ErrForeign
 	}
-	if err := m.verifyFile(Binary, rec.BinarySHA); err != nil {
-		return record{}, err
-	}
-	if err := m.verifyFile(Unit, rec.UnitSHA); err != nil {
-		return record{}, err
-	}
 	path, err := m.control(ctx, "show", "--property=FragmentPath", "--value", Name)
 	if err != nil {
 		return record{}, err
 	}
 	if path != m.path(Unit) {
 		return record{}, ErrForeign
+	}
+	return rec, nil
+}
+
+func (m Manager) readRecord(ctx context.Context) (record, error) {
+	rec, err := m.loadRecord(ctx)
+	if err != nil {
+		return record{}, err
+	}
+	if err := m.verifyFile(Binary, rec.BinarySHA); err != nil {
+		return record{}, err
+	}
+	if err := m.verifyFile(Unit, rec.UnitSHA); err != nil {
+		return record{}, err
 	}
 	return rec, nil
 }
@@ -266,6 +276,11 @@ func (m Manager) Install(ctx context.Context, executable, version string, cfg Co
 	if err := m.Prepare(ctx); err != nil {
 		return err
 	}
+	lock, err := m.lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	db, err := m.Paths().Open()
 	if err != nil {
 		return err
@@ -328,7 +343,16 @@ func (m Manager) Install(ctx context.Context, executable, version string, cfg Co
 // The ownership manifest prevents a binary or service from another package
 // being removed simply because it has the name "portal".
 func (m Manager) Uninstall(ctx context.Context) error {
+	lock, err := m.lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	rec, err := m.readRecord(ctx)
+	if err != nil {
+		return err
+	}
+	previous, err := m.previousFor(rec)
 	if err != nil {
 		return err
 	}
@@ -340,6 +364,11 @@ func (m Manager) Uninstall(ctx context.Context) error {
 	}
 	if err := m.verifyFile(Unit, rec.UnitSHA); err != nil {
 		return err
+	}
+	if previous != nil {
+		if err := m.removeHistory(*previous); err != nil {
+			return err
+		}
 	}
 	for _, name := range []string{Unit, Binary, Manifest} {
 		if err := os.Remove(m.path(name)); err != nil {
@@ -370,8 +399,19 @@ func (m Manager) Manage(ctx context.Context, action string) (string, error) {
 		return "", errors.New("invalid service operation")
 	}
 	if action != "status" {
-		if _, err := m.readRecord(ctx); err != nil {
+		lock, err := m.lock()
+		if err != nil {
 			return "", err
+		}
+		defer lock.Close()
+		rec, err := m.readRecord(ctx)
+		if err != nil {
+			return "", err
+		}
+		if action != "stop" {
+			if _, err := m.previousFor(rec); err != nil {
+				return "", err
+			}
 		}
 	}
 	out, err := m.control(ctx, action, Name, "--no-pager")

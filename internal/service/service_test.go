@@ -27,6 +27,9 @@ func testManager(t *testing.T, failEnable bool) (Manager, string, *[]string) {
 		case "--version":
 			return "systemd 255 (test)", nil
 		case "show":
+			if args[1] == "--property=ActiveState" {
+				return "active", nil
+			}
 			if args[1] == "--property=LoadState" {
 				return "not-found", nil
 			}
