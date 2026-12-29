@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"portal/internal/alerts"
 	"portal/internal/identity"
 	"portal/internal/remote"
 	"portal/internal/store"
@@ -275,6 +276,9 @@ func (s *Service) Save(ctx context.Context, id string, in Input, actor store.Act
 			}
 		}
 		if id != "" {
+			if err := alerts.Purge(tx, id); err != nil {
+				return err
+			}
 			if err := telemetry.Purge(tx, id); err != nil {
 				return err
 			}
@@ -307,6 +311,9 @@ func (s *Service) Delete(ctx context.Context, id string, revision uint64, actor 
 			return err
 		}
 		if err := tx.Delete(store.Hosts, id); err != nil {
+			return err
+		}
+		if err := alerts.Purge(tx, id); err != nil {
 			return err
 		}
 		if err := telemetry.Purge(tx, id); err != nil {

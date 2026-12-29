@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"portal/internal/alerts"
 	"portal/internal/identity"
 	"portal/internal/inventory"
 	"portal/internal/store"
@@ -20,6 +21,13 @@ func StartPersistent(parent context.Context, nodes gateway, db *store.DB) (*Moni
 	}
 	ctx, cancel := context.WithCancel(parent)
 	m := &Monitor{ctx: ctx, cancel: cancel, nodes: nodes, entries: make(map[string]*entry), wake: make(chan struct{}, 1), db: db}
+	if db != nil {
+		m.alerts, err = alerts.New(db)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+	}
 	for _, h := range list {
 		m.Upsert(h)
 	}

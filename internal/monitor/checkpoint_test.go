@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"portal/internal/alerts"
 	"portal/internal/inventory"
 	"portal/internal/linux"
 	"portal/internal/store"
@@ -53,6 +54,9 @@ func TestCheckpointGuardsRevisionAndRestores(t *testing.T) {
 		t.Fatal("did not restore")
 	}
 	if err := db.Update(func(tx *store.Tx) error {
+		if err := alerts.Purge(tx, "a"); err != nil {
+			return err
+		}
 		if err := telemetry.Purge(tx, "a"); err != nil {
 			return err
 		}

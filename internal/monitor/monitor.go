@@ -5,10 +5,12 @@ package monitor
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sort"
 	"sync"
 	"time"
 
+	"portal/internal/alerts"
 	"portal/internal/identity"
 	"portal/internal/inventory"
 	"portal/internal/linux"
@@ -60,11 +62,14 @@ type Monitor struct {
 	active        int
 	db            *store.DB
 	persistFailed bool
+	alerts        *alerts.Service
 }
 
 func Start(parent context.Context, nodes gateway) (*Monitor, error) {
 	return StartPersistent(parent, nodes, nil)
 }
+
+func (m *Monitor) Alerts() *alerts.Service { return m.alerts }
 
 func (m *Monitor) Close() {
 	m.mu.Lock()
@@ -91,6 +96,9 @@ func (m *Monitor) Upsert(h inventory.Host) {
 	if h.Disabled {
 		e.state.Status = "disabled"
 	}
+	if m.alerts != nil {
+		m.alerts.Bind(h.ID, h.Revision, h.Disabled)
+	}
 	m.entries[h.ID] = e
 	m.notify()
 }
@@ -99,6 +107,9 @@ func (m *Monitor) Delete(id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.entries, id)
+	if m.alerts != nil {
+		m.alerts.Delete(id)
+	}
 }
 
 func (m *Monitor) run() {
@@ -149,7 +160,12 @@ func (m *Monitor) start(e *entry) {
 			snap, err = linux.Collect(c, prev)
 			return err
 		})
-		m.finish(e, snap, err, time.Since(started))
+		observation := m.finish(e, snap, err, time.Since(started))
+		if m.alerts != nil && !observation.At.IsZero() {
+			if err := m.alerts.Observe(observation); err != nil {
+				slog.Error("failed to persist alert transition")
+			}
+		}
 	})
 }
 
@@ -172,7 +188,7 @@ func reason(err error) string {
 	}
 }
 
-func (m *Monitor) finish(e *entry, snap linux.Snapshot, err error, duration time.Duration) {
+func (m *Monitor) finish(e *entry, snap linux.Snapshot, err error, duration time.Duration) alerts.Observation {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.active--
@@ -182,6 +198,10 @@ func (m *Monitor) finish(e *entry, snap linux.Snapshot, err error, duration time
 	e.state.Checking = false
 	close(e.done)
 	e.done = nil
+	if m.entries[e.id] != e || m.ctx != nil && m.ctx.Err() != nil {
+		return alerts.Observation{}
+	}
+	observed := alerts.Observation{Host: e.id, Revision: e.revision, At: now, Status: "online", CPU: snap.CPU, Memory: snap.Memory, Disk: snap.Disk, DiskKnown: snap.Root.Total > 0}
 	if err != nil {
 		e.state.Status = "offline"
 		e.state.Reason = reason(err)
@@ -194,7 +214,9 @@ func (m *Monitor) finish(e *entry, snap linux.Snapshot, err error, duration time
 			e.state.Status = "blocked"
 			e.next = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 		}
-		return
+		observed.Status = e.state.Status
+		observed.Reason = e.state.Reason
+		return observed
 	}
 	e.failures = 0
 	e.next = now.Add(Interval)
@@ -212,6 +234,7 @@ func (m *Monitor) finish(e *entry, snap linux.Snapshot, err error, duration time
 		trend = append(trend, p.CPU)
 	}
 	e.state.Trend = trend
+	return observed
 }
 
 // Refresh coalesces requests. An explicit refresh may recheck a blocked
