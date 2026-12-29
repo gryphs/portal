@@ -191,3 +191,16 @@
   .workbar .btn-primary { padding-inline: 7px }
   .workbar .btn-primary .lucide { display: none }
 }
+
+.tab-title.has-output { color: var(--blue); font-weight: 600 }
+.dock-tab .tab-activity { width: 5px; height: 5px; background: var(--blue); border-radius: 50%; flex-shrink: 0 }
+.dock-tab .tab-locked,.dock-tab .tab-bell { width: 13px; height: 13px; color: var(--amber) }
+.dock-tab:has(.tab-locked,.tab-activity,.tab-bell) { gap: 6px }
+.term-pane.input-locked .lock-input { background: color-mix(in srgb,var(--amber) 12%,transparent); color: var(--amber) }
+.term-pane.input-locked .term-foot { border-color: color-mix(in srgb,var(--amber) 46%,var(--line)) }
+.term-pane.input-locked .connection-label { color: var(--amber) }
+.term-popup .dropdown-item:disabled { opacity: .46; pointer-events: none }
+@container pane (max-width: 290px) {
+  .connection-label { margin-right: 4px; gap: 3px }
+  .term-foot .icon-btn { width: 24px }
+}

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useParentTabState, useParentTabsetState, type TabNode } from 'react-resizable-panels'
 import {
   ArrowDown, ArrowUp, CaseSensitive, Check, ChevronDown, ChevronUp, Clipboard, Columns2,
-  Copy, Download, Ellipsis, Eraser, FileCode2, FolderOpen, LoaderCircle, LockKeyhole,
+  Copy, Download, Ellipsis, Eraser, FileCode2, FolderOpen, Keyboard, KeyboardOff, LoaderCircle, LockKeyhole,
   Pencil, PlusSquare, Power, RefreshCw, Search, X,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -11,12 +11,11 @@ import { Actions, Button, IconButton, Item, Menu, MenuDivider, Modal, Notice, us
 import { useWorkspace } from '../workspace'
 import { TerminalEngine, themes, type Phase, type Target, type TerminalAction } from './engine'
 import { useTerm } from './TerminalWorkspace'
-
 import { Commands } from './Commands'
 import { unsafePaste, validCommand } from './commandText'
 
 export function TerminalPane({tab}:{tab:TabNode<Target>}) {
-  const {active,full,focused,prefs,change,select,status,close,rename}=useTerm()
+  const {active,full,focused,prefs,change,select,status,mark,close,rename}=useTerm()
   const {hosts,connect,go}=useWorkspace()
   const confirm=useConfirm()
   const node=hosts.find(h=>h.id===tab.data.id)
@@ -43,8 +42,11 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
   const [menu,setMenu]=useState<{x:number;y:number} | null>(null)
   const [snips,setSnips]=useState(false)
   const [control,setControl]=useState(false)
+  const [locked,setLocked]=useState(false)
+  const activity=useRef<''|'output'|'bell'>('')
   const search=useRef<HTMLInputElement>(null)
   const open=phase==='open'
+  const editable=open&&!locked
   const disconnected=phase==='closed'||phase==='error'
   const stale=!node||node.revision!==target.revision
   const code=themes[prefs.palette]
@@ -60,9 +62,35 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
     engine.current?.search.clearDecorations()
     focus()
   }
+  function toggleLock(){
+    if(!open)return
+    engine.current?.setLocked(!locked)
+    setLocked(!locked)
+    setControl(false)
+    mark(tab.id,{locked:!locked})
+    focus()
+  }
+  function notify(kind:'output'|'bell'){
+    // Mark each background tab just once. A bell takes priority over output.
+    if(front&&!document.hidden || activity.current===kind || activity.current==='bell')return
+    activity.current=kind
+    mark(tab.id,{activity:kind})
+  }
+  useEffect(()=>{
+    if(!front)return
+    function clear(){
+      if(document.hidden||!activity.current)return
+      activity.current=''
+      mark(tab.id,{activity:''})
+    }
+    clear()
+    document.addEventListener('visibilitychange',clear)
+    return ()=>document.removeEventListener('visibilitychange',clear)
+  },[front,mark,tab.id])
   function handleAction(name:TerminalAction) {
     switch (name) {
-      case 'commands': if(open)setSnips(true);return
+      case 'lock': toggleLock();return
+      case 'commands': if(editable)setSnips(true);return
       case 'copy': void engine.current?.copy();break
       case 'paste': void engine.current?.paste();break
       case 'search': showSearch();return
@@ -76,15 +104,15 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
     focus()
   }
   function handlePaste(text:string) {
-    if (!open) return
+    if (!editable) return
     if (text.length>128*1024) { toast.error('大段内容请使用文件上传');return }
     if (unsafePaste(text)) { toast.error('已拦截含不可见控制字符的粘贴');return }
     if (/[\r\n\t]/.test(text) || text.length>600) { setMultiline(text);return }
     engine.current?.terminal.paste(text)
     focus()
   }
-  const callbacks=useRef({handleAction,handlePaste})
-  callbacks.current={handleAction,handlePaste}
+  const callbacks=useRef({handleAction,handlePaste,notify})
+  callbacks.current={handleAction,handlePaste,notify}
 
   useEffect(()=>{
     if (!el.current) return
@@ -104,7 +132,8 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
         status(tab.id,value,id)
       },
       size:setSize,
-      bell:()=>{setBell(true);clearTimeout(bellTimer);bellTimer=window.setTimeout(()=>setBell(false),300)},
+      output:()=>callbacks.current.notify('output'),
+      bell:()=>{callbacks.current.notify('bell');setBell(true);clearTimeout(bellTimer);bellTimer=window.setTimeout(()=>setBell(false),300)},
       action:name=>callbacks.current.handleAction(name),
       paste:text=>callbacks.current.handlePaste(text),
       results:(index,count)=>setResults([index,count]),
@@ -157,11 +186,11 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
   const searchNext=(forward:boolean)=>engine.current?.find(query,forward,sensitive)
   function key(data:string) {
     const term=engine.current?.terminal
-    if (!term) return
+    if (!term||!editable) return
     term.input(data,true)
     term.focus()
   }
-  return <section className={cx('term-pane',front&&'front',bell&&'ring-bell')} style={{background:code.background}}
+  return <section className={cx('term-pane',front&&'front',bell&&'ring-bell',locked&&'input-locked')} style={{background:code.background}}
     aria-label={'终端 '+target.name} onPointerDown={()=>select(tab.id)} onFocusCapture={()=>select(tab.id)}>
     <div className="term-view" onContextMenu={e=>{
       if (e.shiftKey) return
@@ -196,10 +225,10 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
       {hasScrolled&&open&&<Button className="to-bottom" icon={ArrowDown} size="sm" onClick={()=>{engine.current?.terminal.scrollToBottom();focus()}}>回到底部</Button>}
       {menu&&<div className="dropdown term-popup" style={{left:menu.x,top:menu.y}} role="menu">
         {([['copy','复制选区',Copy],['paste','粘贴',Clipboard],['search','查找',Search],['duplicate','复制会话',PlusSquare]] as const).map(([id,label,Icon])=>
-          <button key={id} role="menuitem" className="dropdown-item" onClick={()=>{setMenu(null);handleAction(id)}}><Icon/>{label}</button>)}
+          <button key={id} disabled={id==='paste'&&!editable} role="menuitem" className="dropdown-item" onClick={()=>{setMenu(null);handleAction(id)}}><Icon/>{label}</button>)}
       </div>}
     </div>
-    {open&&<div className="term-keybar">
+    {editable&&<div className="term-keybar">
       <button onClick={()=>key('\x1b')}>Esc</button><button onClick={()=>key('\t')}>Tab</button>
       <button className={control?'active':''} onClick={()=>{setControl(!control);focus()}}>Ctrl</button>
       <button onClick={()=>key('\x03')}>^C</button>
@@ -214,11 +243,12 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
       {!!latency&&<span className="term-latency" title="浏览器到平台的 WSS 往返延迟">{latency} ms</span>}
       {gpu&&<span className="gpu-badge">WebGL</span>}
       <div className="grow"/>
+      {open&&<IconButton size="sm" label={locked?'解锁终端输入':'锁定终端输入'} icon={locked?KeyboardOff:Keyboard} aria-pressed={locked} className="lock-input" onClick={toggleLock}/>}
       <IconButton size="sm" label="搜索终端输出" icon={Search} onClick={showSearch}/>
-      <IconButton size="sm" label="常用命令" icon={FileCode2} disabled={!open} onClick={()=>setSnips(true)}/>
+      <IconButton size="sm" label="常用命令" icon={FileCode2} disabled={!editable} onClick={()=>setSnips(true)}/>
       <Menu trigger={<Button variant="ghost" className="icon-btn" size="sm" aria-label="终端菜单" icon={Ellipsis}/>}>
         <Item icon={Copy} onClick={()=>handleAction('copy')}>复制选区</Item>
-        <Item icon={Clipboard} disabled={!open} onClick={()=>handleAction('paste')}>粘贴</Item>
+        <Item icon={Clipboard} disabled={!editable} onClick={()=>handleAction('paste')}>粘贴</Item>
         <Item icon={Eraser} onClick={()=>{engine.current?.terminal.clear();focus()}}>清空回滚记录</Item>
         <Item icon={Download} onClick={save}>导出文本</Item>
         <MenuDivider/>
@@ -235,14 +265,14 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
       <Notice tone="warning">内容较长或含换行、制表符，粘贴后可能立即执行。请核对目标与完整内容。</Notice>
       <textarea className="text-area mono paste-preview" maxLength={128*1024} spellCheck={false} autoCorrect="off" value={multiline} aria-label="待粘贴内容" onChange={e=>setMultiline(e.target.value)}/>
       <Actions><Button onClick={()=>setMultiline('')}>取消</Button>
-        <Button icon={Check} variant="primary" disabled={!open} onClick={()=>{
+        <Button icon={Check} variant="primary" disabled={!editable} onClick={()=>{
           if (multiline.length<=128*1024&&!unsafePaste(multiline)) engine.current?.terminal.paste(multiline)
           else toast.error('已拦截不可见控制字符')
           setMultiline('')
         }}>确认粘贴</Button>
       </Actions>
     </Modal>}
-    {snips&&open&&<Commands target={target} close={()=>setSnips(false)} fill={text=>{
+    {snips&&editable&&<Commands target={target} close={()=>setSnips(false)} fill={text=>{
       if(!engine.current||engine.current.terminal.options.disableStdin||!validCommand(text)){toast.error('当前无法填入，请核对命令和连接状态');return}
       engine.current.terminal.paste(text)
       setSnips(false)

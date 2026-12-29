@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Workspace as Dock, Separator, useWorkspaceRef, TabsetMaximizeButton, type TabNode, type WorkspaceNode } from 'react-resizable-panels'
 import {
-  Check, ChevronDown, Columns2, CornerDownLeft, FolderOpen, Keyboard, LayoutPanelLeft, ListTree, Maximize, Minimize,
+  BellRing, Check, ChevronDown, Columns2, CornerDownLeft, FolderOpen, Keyboard, KeyboardOff, LayoutPanelLeft, ListTree, Maximize, Minimize,
   PanelLeft, Plus, Rows2, Server, Settings2, SquareTerminal, X,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -24,6 +24,7 @@ interface Props {
   onCount: (v:number)=>void
 }
 type Tab = TabNode<Target>
+interface Flags {locked?:boolean;activity?:'output'|'bell'|''}
 interface TerminalContext {
   active:boolean
   full:boolean
@@ -31,6 +32,7 @@ interface TerminalContext {
   prefs:TerminalPrefs
   change:(changes:Partial<TerminalPrefs>)=>void
   select:(id:string)=>void
+  mark:(id:string,changes:Flags)=>void
   status:(id:string,phase:Phase,session?:string)=>void
   close:(tab:Tab)=>void
   rename:(tab:Tab)=>void
@@ -60,6 +62,10 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
   const [tabs,setTabs] = useState<Tab[]>([])
   const [focused,setFocused]=useState('')
   const [phases,setPhases] = useState<Record<string,Phase>>({})
+  const [flags,setFlags]=useState<Record<string,Flags>>({})
+  const mark=useCallback((id:string,patch:Flags)=>{
+    setFlags(old=>({...old,[id]:{...old[id],...patch}}))
+  },[])
   const [rail,setRail]=useState(()=>setting('term.rail',window.innerWidth>1180?'yes':'no')==='yes')
   const [prefs,setPrefs]=useState(preferences)
   const [config,setConfig]=useState(false)
@@ -115,7 +121,7 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
     ref.current?.closeTab(tab.id)
   },[confirm,phases,ref])
   const rename=useCallback((tab:Tab)=>{setNewName(tab.title || tab.data.name);setRenaming(tab)},[])
-  const context=useMemo(()=>({active,full,focused,prefs,change,select,status,close,rename}),[active,full,focused,prefs,change,select,status,close,rename])
+  const context=useMemo(()=>({active,full,focused,prefs,change,select,status,mark,close,rename}),[active,full,focused,prefs,change,select,status,mark,close,rename])
 
   function activate(id:string) { ref.current?.selectTab(id); setFocused(id) }
   function restore(root:WorkspaceNode<Target>,append:boolean){
@@ -140,6 +146,15 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
     if (!active) return
     function key(e:KeyboardEvent) {
       if (document.querySelector('[role=dialog]') || e.isComposing) return
+      if(e.altKey&&e.shiftKey&&!e.ctrlKey&&tabs.length){
+        if(e.key.toLowerCase()==='f'){e.preventDefault();setFull(!full);return}
+        if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+          e.preventDefault()
+          const pos=Math.max(0,tabs.findIndex(t=>t.id===focused))
+          activate(tabs[(pos+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length].id)
+          return
+        }
+      }
       if (e.altKey && !e.ctrlKey && !e.shiftKey && /^[1-9]$/.test(e.key) && tabs[Number(e.key)-1]) {
         e.preventDefault()
         activate(tabs[Number(e.key)-1].id)
@@ -151,10 +166,11 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
     }
     window.addEventListener('keydown',key)
     return ()=>window.removeEventListener('keydown',key)
-  },[active,tabs,pick])
+  },[active,tabs,pick,focused,full,setFull])
   useEffect(()=>{
     onCount(tabs.length)
     for (const id of sessions.current.keys())if(!tabs.some(t=>t.id===id))sessions.current.delete(id)
+    setFlags(p=>Object.fromEntries(tabs.filter(t=>p[t.id]).map(t=>[t.id,p[t.id]])))
     setPhases(p=>Object.fromEntries(tabs.filter(t=>p[t.id]).map(t=>[t.id,p[t.id]])))
   },[tabs,onCount])
 
@@ -207,7 +223,10 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
             }}
             renderTab={(tab,props)=><div {...props} onClickCapture={e=>{if (!(e.target as Element).closest('.tab-close')) select(tab.id)}} title={connection(tab.data)} onDoubleClick={()=>rename(tab)}>
               <span className={cx('dot','phase-'+(phases[tab.id]||'connecting'))} title={names[phases[tab.id]||'connecting']}/>
-              <span className="tab-title truncate">{tab.title}</span>
+              {flags[tab.id]?.locked&&<KeyboardOff className="tab-locked" aria-label="输入已锁定"/>}
+              <span className={cx('tab-title truncate',flags[tab.id]?.activity&&'has-output')}>{tab.title}</span>
+              {flags[tab.id]?.activity==='bell'?<BellRing className="tab-bell" aria-label="终端响铃"/>:
+                flags[tab.id]?.activity==='output'&&<i className="tab-activity" aria-label="有新输出"/>}
               <button type="button" className="tab-close" aria-label={'关闭 '+tab.title} onPointerDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();void close(tab)}}><X/></button>
             </div>}
             renderTabsetToolbar={()=>tabs.length>0?<>
@@ -309,7 +328,7 @@ function TerminalSettings({onClose,onKeys}:{onClose:()=>void;onKeys:()=>void}) {
 function ShortcutDialog({onClose}:{onClose:()=>void}) {
   return <Modal title="终端快捷键" onClose={onClose}>
     <div className="shortcut-list">
-      {[['新建连接','Alt T'],['切换标签','Alt 1–9'],['复制选区','Ctrl Shift C'],['粘贴','Ctrl Shift V'],['搜索缓冲区','Ctrl Shift F'],['常用命令','Alt Shift S'],['当前节点新标签','Alt Shift T'],['当前节点右分屏','Alt Shift D'],['关闭终端','Alt Shift W'],['放大 / 缩小 / 重置','Ctrl + / - / 0'],['快速访问','Ctrl Shift K']].map(([label,keys])=><div key={label}>
+      {[['新建连接','Alt T'],['切换标签','Alt 1–9'],['上一个 / 下一个','Alt Shift ← / →'],['锁定或解锁当前输入','Alt Shift L'],['专注模式','Alt Shift F'],['复制选区','Ctrl Shift C'],['粘贴','Ctrl Shift V'],['搜索缓冲区','Ctrl Shift F'],['常用命令','Alt Shift S'],['当前节点新标签','Alt Shift T'],['当前节点右分屏','Alt Shift D'],['关闭终端','Alt Shift W'],['放大 / 缩小 / 重置','Ctrl + / - / 0'],['快速访问','Ctrl Shift K']].map(([label,keys])=><div key={label}>
         <span>{label}</span><div>{keys.split(' ').map((k,i)=>k==='/'?<span key={i}>/</span>:<kbd key={i}>{k}</kbd>)}</div>
       </div>)}
     </div>

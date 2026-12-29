@@ -19,6 +19,7 @@ export class TerminalLink {
   private recovery?:Identity
   private finished=false
   private ready=false
+  private locked=false
   private received=0
   private parsed=0
   private confirmed=0
@@ -39,6 +40,10 @@ export class TerminalLink {
     void this.open()
   }
 
+  setLocked(value:boolean){
+    this.locked=value
+    this.terminal.options.disableStdin=!this.ready||value
+  }
   resize(){
     if(this.ready)this.control({type:'resize',cols:this.terminal.cols,rows:this.terminal.rows})
   }
@@ -51,7 +56,7 @@ export class TerminalLink {
     const ws=this.socket
     // Input is ignored while detached. Never replay a keystroke or an
     // incomplete paste, even if an earlier transmission was interrupted.
-    if(!this.ready||ws?.readyState!==WebSocket.OPEN)return
+    if(this.locked||!this.ready||ws?.readyState!==WebSocket.OPEN)return
     if(bytes.length>maxInput||ws.bufferedAmount>1024*1024){
       toast.error('输入过大或连接拥堵，请拆分输入，或通过文件管理上传')
       return
@@ -72,6 +77,7 @@ export class TerminalLink {
   private output(data:ArrayBuffer){
     const length=data.byteLength
     this.received+=length
+    this.hooks.output()
     this.terminal.write(new Uint8Array(data),()=>{
       if(this.finished)return
       this.parsed+=length
@@ -114,7 +120,7 @@ export class TerminalLink {
             clearTimeout(this.expiryTimer)
             this.expires=0
             this.attempts=0
-            this.terminal.options.disableStdin=false
+            this.terminal.options.disableStdin=this.locked
             this.hooks.status('open',undefined,v.id)
             this.resize()
             // The final ACK may have been lost. The browser's in-memory

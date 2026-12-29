@@ -11,12 +11,13 @@ import '@xterm/xterm/css/xterm.css'
 
 export type Target = Pick<NodeInfo,'id'|'name'|'address'|'user'|'port'|'revision'|'fingerprint'>
 export type Phase = 'connecting' | 'recovering' | 'open' | 'closed' | 'error'
-export type TerminalAction = 'search' | 'copy' | 'paste' | 'duplicate' | 'split' | 'close' | 'commands' | 'zoomIn' | 'zoomOut' | 'zoomReset'
+export type TerminalAction = 'search' | 'copy' | 'paste' | 'duplicate' | 'split' | 'close' | 'lock' | 'commands' | 'zoomIn' | 'zoomOut' | 'zoomReset'
 export interface Hooks {
   status: (state:Phase, hint?:string, id?:string)=>void
   latency:(value:number)=>void
   size: (data:{cols:number;rows:number})=>void
   bell: ()=>void
+  output: ()=>void
   action: (name:TerminalAction)=>void
   paste: (text:string)=>void
   results: (current:number,total:number)=>void
@@ -85,6 +86,7 @@ function keyAction(e:KeyboardEvent):TerminalAction | null {
   }
   if (e.altKey && e.shiftKey && key==='d') return 'split'
   if (e.altKey && e.shiftKey && key==='t') return 'duplicate'
+  if (e.altKey && e.shiftKey && key==='l') return 'lock'
   if (e.altKey && e.shiftKey && key==='s') return 'commands'
   if (e.altKey && e.shiftKey && key==='w') return 'close'
   if (e.ctrlKey || e.metaKey) {
@@ -108,6 +110,7 @@ export class TerminalEngine {
   private gpuRequested = false
   private link?:TerminalLink
   private protect=true
+  private locked=false
   private fitFrame=0
   private disposed=false
 
@@ -147,6 +150,7 @@ export class TerminalEngine {
         return false
       }
       if ((event.metaKey || (event.ctrlKey&&event.shiftKey))&&event.key.toLowerCase()==='k') return false
+      if(event.altKey&&event.shiftKey&&!event.ctrlKey&&['arrowleft','arrowright','f'].includes(event.key.toLowerCase()))return false
       if (event.altKey && !event.ctrlKey && !event.shiftKey && /^[1-9t]$/i.test(event.key)) return false
       return true
     })
@@ -216,7 +220,12 @@ export class TerminalEngine {
     this.fitNow()
     if(this.link){this.terminal.reset();this.terminal.clear()}
     this.link=new TerminalLink(this.terminal,this.target,this.hooks,this.protect)
+    this.link.setLocked(this.locked)
     this.link.start()
+  }
+  setLocked(value:boolean){
+    this.locked=value
+    this.link?.setLocked(value)
   }
   async copy() {
     if (!this.terminal.hasSelection()) {toast.info('请先选中要复制的终端文本');return}
@@ -224,9 +233,11 @@ export class TerminalEngine {
     catch {toast.error('请允许浏览器写入剪贴板')}
   }
   async paste() {
+    if(this.locked)return
+    const link=this.link
     try {
       const value=await navigator.clipboard.readText()
-      if (value&&!this.disposed) this.hooks.paste(value)
+      if (value&&!this.disposed&&!this.locked&&link===this.link&&this.element.closest('.term-pane.front')&&!document.querySelector('[role=dialog]')) this.hooks.paste(value)
     } catch {toast.error('请允许浏览器读取剪贴板，或使用系统粘贴操作')}
   }
   find(query:string,forward:boolean,caseSensitive:boolean,incremental=false) {
