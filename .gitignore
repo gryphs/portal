@@ -23,3 +23,5 @@ web/playwright-report/
 .DS_Store
 /web/static/build/
 /web/.generated/
+/internal/provenance/release/portal.cdx.json
+/internal/provenance/release/THIRD_PARTY_NOTICES.txt

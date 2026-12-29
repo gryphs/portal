@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Fingerprint, KeyRound, Laptop, LockKeyhole, LogOut, Monitor, RefreshCw, ServerCog, ShieldCheck, Smartphone } from 'lucide-react'
+import { Download, Fingerprint, KeyRound, Laptop, LockKeyhole, LogOut, Monitor, RefreshCw, ServerCog, ShieldCheck, Smartphone } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, message, post, remove } from '../api'
 import { PasswordForm } from '../auth'
 import { LiveTerminals } from './LiveTerminals'
 import { Enrollment, FactorFields } from './Enrollment'
-import { dateTime, duration } from '../format'
+import { dateTime, download, duration } from '../format'
 import { roleNames, type Device } from '../model'
 import { Flag, Result } from '../operations/shared'
 import { useWorkspace } from '../workspace'
@@ -136,9 +136,20 @@ function Sessions(){
 }
 type SystemInfo={
   historyWriteFailed:boolean;version:string;certificate:{fingerprint:string;expires:string;names:string[]};sshNetworks:string[]|null;webNetworks:string[];clientIP:string
-  eventLimit:number;idleSeconds:number;sessionSeconds:number;sampleSeconds:number;maxConnections:number
+  inventory:boolean;eventLimit:number;idleSeconds:number;sessionSeconds:number;sampleSeconds:number;maxConnections:number
 }
 function System(){
+  const [fetching,setFetching]=useState('')
+  async function inventory(doc:'sbom'|'notices'){
+    if(fetching)return
+    setFetching(doc)
+    try{
+      const data=await api<Response>('system/'+doc,{stream:true})
+      const blob=await data.blob()
+      if(!blob.size||blob.size!==Number(data.headers.get('Content-Length')))throw new Error('文件接收不完整')
+      download(blob,doc==='sbom'?'portal.cdx.json':'THIRD_PARTY_NOTICES.txt')
+    }catch(err){toast.error(message(err))}finally{setFetching('')}
+  }
   const query=useQuery({queryKey:['system'],queryFn:({signal})=>api<SystemInfo>('system',{signal})})
   return <Result query={query}>{s=><>
     <section className="card">
@@ -146,6 +157,10 @@ function System(){
       {s.historyWriteFailed&&<Notice tone="warning">历史趋势写入失败，采集器将在下一周期重试。请检查平台磁盘空间和服务日志。</Notice>}
       <dl className="card-body data-lines">
         <div><dt>Portal 版本</dt><dd className="mono">{s.version}</dd></div>
+        {s.inventory&&<div><dt>软件清单</dt><dd className="release-files">
+          <Button size="sm" icon={Download} disabled={!!fetching} busy={fetching==='sbom'} onClick={()=>inventory('sbom')}>SBOM</Button>
+          <Button size="sm" icon={Download} disabled={!!fetching} busy={fetching==='notices'} onClick={()=>inventory('notices')}>第三方许可</Button>
+        </dd></div>}
         <div><dt>采集间隔</dt><dd>{s.sampleSeconds} 秒</dd></div>
         <div><dt>SSH 并发上限</dt><dd>{s.maxConnections} 条连接</dd></div>
         <div><dt>空闲超时 / 最长会话</dt><dd>{duration(s.idleSeconds)} / {duration(s.sessionSeconds)}</dd></div>

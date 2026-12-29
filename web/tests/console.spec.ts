@@ -499,6 +499,11 @@ async function factors(page:Page) {
   await expect(d.getByLabel('访问期限',{exact:true})).toHaveValue('original')
   await button(d,'取消').click()
   await nav(page,'平台设置')
+  const sbomFile=page.waitForEvent('download')
+  await button(page,'SBOM').click()
+  const sbom=JSON.parse(readFileSync(await (await sbomFile).path(),'utf8'))
+  expect(sbom.bomFormat).toBe('CycloneDX')
+  expect(sbom.components.some((v:{purl:string})=>v.purl.includes('%40xterm/xterm@'))).toBeTruthy()
   await expect(page.getByText('策略要求')).toBeVisible()
   await expect(page.getByText(/剩余 7 个/)).toBeVisible()
   await button(page,'退出登录').click()
@@ -536,6 +541,7 @@ async function factors(page:Page) {
   await nav(page,'平台设置')
   await expect(page.getByText('访问期限',{exact:true})).toBeVisible()
   await expect(page.getByText('长期有效',{exact:true})).toHaveCount(0)
+  await expect(button(page,'SBOM')).toHaveCount(0)
   expect(await page.evaluate(()=>JSON.stringify(localStorage).includes('PRIVATE KEY')||JSON.stringify(sessionStorage).includes('PRIVATE KEY'))).toBeFalsy()
 }
 

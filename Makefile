@@ -2,23 +2,27 @@ SHELL := /bin/sh
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GO ?= go
 NPM ?= npm
+NODE ?= node
 ARCH ?= $(shell $(GO) env GOARCH)
 OUT ?= bin/portal
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: build web-deps frontend binary check test race e2e e2e-only
+.PHONY: build web-deps frontend inventory binary check test race e2e e2e-only
 
 build: web-deps
 	$(MAKE) frontend
 	$(MAKE) binary
 
 web-deps:
-	cd web && $(NPM) ci --no-fund --no-audit
+	cd web && $(NPM) ci --ignore-scripts --no-fund --no-audit
 
 frontend:
 	cd web && $(NPM) run build
 
-binary:
+inventory:
+	GO="$(GO)" GOOS=linux GOARCH=$(ARCH) CGO_ENABLED=0 PORTAL_VERSION="$(VERSION)" $(NODE) web/scripts/inventory.mjs
+
+binary: inventory
 	@test -s web/static/build/index.html || { echo 'Missing web assets. Run make build first.'; exit 1; }
 	mkdir -p $(dir $(OUT))
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO) build -trimpath -buildvcs=false -ldflags "$(LDFLAGS)" -o "$(OUT)" ./cmd/portal

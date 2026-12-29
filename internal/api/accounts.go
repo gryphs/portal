@@ -7,6 +7,7 @@ import (
 
 	"portal/internal/identity"
 	"portal/internal/monitor"
+	"portal/internal/provenance"
 	"portal/internal/remote"
 	"portal/internal/store"
 )
@@ -205,9 +206,30 @@ func (s *Server) accounts() {
 	s.route("GET /api/audit", admin, false, short, s.audit)
 	s.route("POST /api/audit/export", admin, true, 2*time.Minute, s.exportAudit)
 	s.route("POST /api/audit/verify", admin, true, 2*time.Minute, s.verifyAudit)
+	s.route("GET /api/system/{document}", admin, false, short, func(q *request) (any, error) {
+		var name, mime string
+		switch q.r.PathValue("document") {
+		case "sbom":
+			name, mime = provenance.SBOM, "application/json"
+		case "notices":
+			name, mime = provenance.Notices, "text/plain; charset=utf-8"
+		default:
+			return nil, store.ErrNotFound
+		}
+		data, err := provenance.Read(name)
+		if err != nil {
+			return nil, store.ErrNotFound
+		}
+		q.w.Header().Set("Content-Type", mime)
+		q.w.Header().Set("Content-Disposition", "attachment; filename="+strconv.Quote(name))
+		q.w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		q.sent = true
+		_, err = q.w.Write(data)
+		return nil, err
+	})
 	s.route("GET /api/system", admin, false, short, func(q *request) (any, error) {
 		return map[string]any{
-			"version": s.cfg.Version, "certificate": s.cfg.TLS.Info(), "sshNetworks": s.cfg.SSH.Networks,
+			"version": s.cfg.Version, "inventory": provenance.Available(), "certificate": s.cfg.TLS.Info(), "sshNetworks": s.cfg.SSH.Networks,
 			"webNetworks": s.cfg.Ingress.Prefixes(), "clientIP": q.ip,
 			"eventLimit": store.RetainedEvents, "idleSeconds": identity.IdleTimeout.Seconds(),
 			"sessionSeconds": identity.AbsoluteTimeout.Seconds(), "sampleSeconds": monitor.Interval.Seconds(),

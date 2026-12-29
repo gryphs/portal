@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 	"portal/internal/identity"
 	"portal/internal/platform"
+	"portal/internal/provenance"
 	"portal/internal/service"
 	"portal/internal/store"
 	"portal/internal/transport"
@@ -109,6 +110,18 @@ func explain(err error) error {
 func (c cli) run(args []string) error {
 	cfg, err := c.parse(args)
 	if err != nil || cfg.action == "" {
+		return err
+	}
+	if cfg.action == "sbom" || cfg.action == "notices" {
+		name := provenance.SBOM
+		if cfg.action == "notices" {
+			name = provenance.Notices
+		}
+		data, err := provenance.Read(name)
+		if err != nil {
+			return err
+		}
+		_, err = c.out.Write(data)
 		return err
 	}
 	if cfg.action == "version" {

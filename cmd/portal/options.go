@@ -29,6 +29,8 @@ const usage = `Portal · Linux 多节点运维平台
   serve              在前台运行已初始化实例
   cert               显示证书、SHA-256 指纹和覆盖地址
   version            查看版本及运行平台
+  sbom               输出内嵌 CycloneDX 组件清单
+  notices            输出第三方许可证和声明
 
 Linux 系统服务
   install            安装为 systemd 服务并启动，保留已有状态
@@ -86,7 +88,7 @@ func (c cli) parse(args []string) (cfg options, err error) {
 			}
 		}
 	}
-	if !slices.Contains([]string{"run", "init", "serve", "cert", "version", "install", "upgrade", "configure", "rollback", "status", "start", "stop", "restart", "uninstall", "unit", "backup", "restore", "verify", "rotate-key", "reset-password"}, action) {
+	if !slices.Contains([]string{"run", "init", "serve", "cert", "version", "sbom", "notices", "install", "upgrade", "configure", "rollback", "status", "start", "stop", "restart", "uninstall", "unit", "backup", "restore", "verify", "rotate-key", "reset-password"}, action) {
 		return cfg, errors.New("未知命令，请使用 portal --help")
 	}
 	fs := flag.NewFlagSet(action, flag.ContinueOnError)

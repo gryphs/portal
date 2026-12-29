@@ -1,0 +1,52 @@
+# 从源码构建和核查发行物
+
+运行发行版只需单个 Linux 可执行文件。以下工具仅用于开发、测试和打包。
+
+## 构建
+
+- 在 Linux 构建机安装 GNU Make、Go 1.26.5 或更高版本、Node.js 24 LTS 或更新版本及 npm。实际验证版本见交付验证记录。
+- `go.mod`、`go.sum` 和 `web/package-lock.json` 固定依赖。首次构建需能读取模块和 npm 仓库，或事先提供受信缓存。前端生产资源不使用 CDN。
+- 在项目根目录执行以下命令。`VERSION` 使用简短的发布标识，由字母、数字、点、横线、下划线和加号组成。省略时使用当前 Git 描述。`ARCH` 默认使用构建主机的 Go 架构。
+
+```sh
+make build VERSION=1.0.0 ARCH=amd64
+bin/portal version
+bin/portal sbom > portal.cdx.json
+bin/portal notices > THIRD_PARTY_NOTICES.txt
+sha256sum bin/portal
+```
+
+`make build` 依次执行锁文件安装、生成本地字体子集、类型检查、Vite 打包、脚本样式预压缩、构建依赖清单及 Go 静态编译。已执行 `make web-deps` 的开发目录中，前端变更后运行 `make frontend`，再用 `make binary` 嵌入当前资源。仅修改后端时可以跳过前端构建。`OUT` 可指定目标文件。多个架构应在各自工作目录构建或依次构建，以免同时写入生成的清单。不要把本机的密钥、数据库或其他文件放入嵌入资源目录。
+
+## 验证
+
+```sh
+go mod verify
+make check
+make race
+cd web
+npm audit
+cd ..
+govulncheck ./...
+govulncheck -mode=binary bin/portal
+```
+
+请使用与项目 Go 编译器匹配的 `govulncheck`。如果默认 `go` 通过 `GOTOOLCHAIN` 切换到新版本而分析工具仍使用旧版标准库路径，先在当前 shell 中将工具链路径对齐，再做源码扫描。
+
+```sh
+export GOROOT="$(go env GOROOT)"
+export PATH="$GOROOT/bin:$PATH"
+export GOTOOLCHAIN=local
+CGO_ENABLED=0 govulncheck ./...
+```
+
+需要跨层验证时，在构建机安装 Playwright 对应的 Chromium 和浏览器系统依赖，确保测试机的 127.0.0.1:11888 空闲。执行 `make e2e-only` 验证已构建的版本，或 `make e2e` 先重建再验证。测试启动六个隔离的 SSH 协议替身、一份临时数据库和打包好的 HTTPS 服务，以临时证书公钥固定浏览器连接。命令由测试替身处理。真实 OpenSSH、systemd 安装及主密钥演练应另在一次性虚拟机中进行，避免触碰生产服务。
+
+## 材料清单
+
+`portal sbom` 输出 [CycloneDX 1.6 JSON](https://cyclonedx.org/docs/1.6/json/) 文件。管理员可在「平台设置」下载相同文件和第三方许可。清单不含构建目录和本机凭据，不依赖网络请求。
+
+- Go 运行时及使用的标准库内置模块取自当前工具链，应用导入的模块按 `go list -deps` 收集，附加 Go 模块校验值。工具链自带模块版本与应用直接使用的版本可以不同。
+- 前端按 npm 生产依赖锁文件保守列出，包含可能经 tree shaking 移除的组件。SHA-512 对应 npm 分发归档。用于测试、字体子集生成和编译的开发依赖在完整锁文件中另行管理。
+- 第三方声明来自实际模块和包的许可文件。`@uiw/react-codemirror` 和 `@uiw/codemirror-extensions-basic-setup` 4.25.19 的 npm 归档缺少许可正文，使用同一 gitHead 关联的 [上游 MIT 许可](https://github.com/uiwjs/react-codemirror/blob/c810d0d7065f66d21a185b34d4bc9fe41e21873c/LICENSE) 并核对散列。另收录 hash-wasm SHA-256 C 实现的声明。Portal SC 是从 Noto Sans SC 生成的本地字体子集，沿用 SIL OFL 1.1。
+- 清单外的 `SHA256SUMS` 描述最终交付文件的实际字节。通过可信渠道校验，避免同时信任从未知位置取得的二进制和散列文件。清单没有提供独立的发布者签名。

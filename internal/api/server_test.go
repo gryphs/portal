@@ -19,6 +19,7 @@ import (
 
 	"portal/internal/identity"
 	"portal/internal/inventory"
+	"portal/internal/provenance"
 	"portal/internal/remote"
 	"portal/internal/sshtest"
 	"portal/internal/store"
@@ -180,6 +181,15 @@ func TestAuthBoundary(t *testing.T) {
 	c.call("GET", "sessions", nil, 200)
 	c.call("GET", "members", nil, 200)
 	c.call("GET", "system", nil, 200)
+	c.call("GET", "system/README.txt", nil, 404)
+	if provenance.Available() {
+		for alias, name := range map[string]string{"sbom": provenance.SBOM, "notices": provenance.Notices} {
+			want, err := provenance.Read(name)
+			if err != nil || !bytes.Equal(c.call("GET", "system/"+alias, nil, 200), want) {
+				t.Fatal("release metadata mismatch", name)
+			}
+		}
+	}
 	c.call("GET", "audit?before=bad", nil, 400)
 	c.call("POST", "audit/verify", nil, 200)
 	c.call("POST", "logout", nil, 204)
