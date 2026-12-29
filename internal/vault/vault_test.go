@@ -76,3 +76,76 @@ func TestPrivateFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPrivatePublicationAnchoredAndExclusive(t *testing.T) {
+	parent := t.TempDir()
+	original := filepath.Join(parent, "original")
+	saved := filepath.Join(parent, "moved")
+	if err := os.Mkdir(original, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := OpenPrivateRoot(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := os.Rename(original, saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(original, 0700); err != nil {
+		t.Fatal(err)
+	}
+	key := RandomKey()
+	for _, bad := range []string{"", "..", ".", "/tmp/demo", "../old", "sub/file"} {
+		if err := WriteNewAt(root, bad, key); !errors.Is(err, ErrPermissions) {
+			t.Fatal(bad, err)
+		}
+	}
+	if err := WriteNewAt(root, "old.key", key); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteNewAt(root, "old.key", RandomKey()); !errors.Is(err, os.ErrExist) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(original, "old.key")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("followed new path")
+	}
+	if got, err := ReadKey(filepath.Join(saved, "old.key")); err != nil || !bytes.Equal(got, key) {
+		t.Fatal("did not preserve checked location", err)
+	}
+	if err := os.Chmod(saved, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteNewAt(root, "other", key); !errors.Is(err, ErrPermissions) {
+		t.Fatal("permissions changed", err)
+	}
+}
+
+func TestKeyOwnership(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "master.key")
+	if err := WriteNew(path, RandomKey()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadKey(path); !errors.Is(err, ErrPermissions) {
+		t.Fatal("accepted executable key")
+	}
+	if err := os.Chmod(path, 0400); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadKey(path); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() != 0 {
+		return
+	}
+	if err := os.Chown(path, 60000, 60000); err != nil {
+		t.Skip("test namespace cannot change ownership")
+	}
+	if _, err := ReadKey(path); !errors.Is(err, ErrPermissions) {
+		t.Fatal("trusted a different user's master key")
+	}
+}

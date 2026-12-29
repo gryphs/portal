@@ -119,7 +119,7 @@ func (c cli) parse(args []string) (cfg options, err error) {
 		fs.StringVar(&cfg.out, "old-key-out", "", "旧主密钥的备份路径，指定数据目录外私有目录中的新文件")
 		fs.BoolVar(&cfg.resume, "resume", false, "继续未完成的轮换")
 	case "backup":
-		fs.StringVar(&cfg.out, "out", "", "新的加密快照文件路径")
+		fs.StringVar(&cfg.out, "out", "", "受保护目录中的新快照路径，父目录归当前用户，权限 0700")
 	case "restore":
 		fs.StringVar(&cfg.from, "from", "", "要恢复的加密快照路径")
 	case "cert":

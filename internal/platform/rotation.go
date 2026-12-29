@@ -150,13 +150,6 @@ func (p Paths) Rotate(previous string, resume bool) error {
 		if err := p.checkRotation(); err != nil {
 			return err
 		}
-		backupDir, err := privateOwner(filepath.Dir(previous))
-		if err != nil {
-			return err
-		}
-		if os.SameFile(dataInfo, backupDir) {
-			return errors.New("keep old master key outside data directory")
-		}
 		if err := p.prepareRotation(previous); err != nil {
 			return err
 		}
@@ -173,7 +166,77 @@ func authenticate(path string, key []byte) error {
 	return db.Verify()
 }
 
+// retiredKeyDir checks the actual directory and its ancestors, not a string
+// prefix. Ancestor symlinks are resolved before walking towards the root.
+func (p Paths) retiredKeyDir(previous string) (*os.Root, error) {
+	dir, err := filepath.Abs(filepath.Dir(previous))
+	if err != nil {
+		return nil, err
+	}
+	root, err := vault.OpenPrivateRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			root.Close()
+		}
+	}()
+	name := filepath.Base(previous)
+	if _, err := root.Lstat(name); err == nil {
+		return nil, os.ErrExist
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	actual, err := root.Stat(".")
+	if err != nil {
+		return nil, err
+	}
+	canonical, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.Stat(p.Dir)
+	if err != nil {
+		return nil, err
+	}
+	// A managed instance keeps its control files beside the active key. Never
+	// let a retired key occupy a reserved manifest or rollback name.
+	if name == "installation.json" || name == "rollback.json" {
+		keyDir, err := os.Stat(filepath.Dir(p.Key))
+		if err != nil {
+			return nil, err
+		}
+		if os.SameFile(actual, keyDir) {
+			return nil, vault.ErrPermissions
+		}
+	}
+	for current := canonical; ; current = filepath.Dir(current) {
+		info, err := os.Stat(current)
+		if err != nil {
+			return nil, err
+		}
+		if current == canonical && !os.SameFile(actual, info) {
+			return nil, vault.ErrPermissions
+		}
+		if os.SameFile(data, info) {
+			return nil, errors.New("keep old master key outside the data directory tree")
+		}
+		if filepath.Dir(current) == current {
+			break
+		}
+	}
+	ok = true
+	return root, nil
+}
+
 func (p Paths) prepareRotation(previous string) error {
+	backup, err := p.retiredKeyDir(previous)
+	if err != nil {
+		return err
+	}
+	defer backup.Close()
 	old, err := vault.ReadKey(p.Key)
 	if err != nil {
 		return err
@@ -226,7 +289,7 @@ func (p Paths) prepareRotation(previous string) error {
 			os.Remove(keyFile)
 		}
 	}()
-	if err := vault.WriteNew(previous, old); err != nil {
+	if err := vault.WriteNewAt(backup, filepath.Base(previous), old); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(p.Dir, ".rotation-")

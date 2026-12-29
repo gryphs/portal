@@ -1,12 +1,15 @@
 package vault
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 var ErrPermissions = errors.New("private file or directory required (0700 directory, 0600 file)")
@@ -47,14 +50,26 @@ func readPrivate(path string, limit int64, serviceKey bool) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	if err := CheckFile(f); err != nil && !(serviceKey && isServiceCredential(f)) {
-		return nil, err
+	if err := CheckFile(f); err != nil {
+		if !serviceKey || !isServiceCredential(f) {
+			return nil, err
+		}
+	} else if serviceKey {
+		st, err := f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		mode := st.Mode().Perm()
+		if int(st.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() || mode != 0600 && mode != 0400 {
+			return nil, ErrPermissions
+		}
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(data)) > limit {
+		clear(data)
 		return nil, errors.New("private file too large")
 	}
 	return data, nil
@@ -74,14 +89,66 @@ func ReadKey(path string) ([]byte, error) {
 
 // WriteNew publishes only complete files and never replaces an existing key.
 func WriteNew(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".portal-")
+	root, err := OpenPrivateRoot(filepath.Dir(path))
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
+	defer root.Close()
+	return WriteNewAt(root, filepath.Base(path), data)
+}
+
+// OpenPrivateRoot anchors future writes to the same checked directory,
+// including when a parent path is renamed during a long offline operation.
+func OpenPrivateRoot(dir string) (*os.Root, error) {
+	before, err := os.Lstat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if !before.IsDir() || before.Mode().Perm()&0077 != 0 || int(before.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
+		return nil, ErrPermissions
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	actual, err := root.Stat(".")
+	if err != nil || !os.SameFile(before, actual) {
+		root.Close()
+		return nil, ErrPermissions
+	}
+	return root, nil
+}
+
+func WriteNewAt(root *os.Root, name string, data []byte) error {
+	return PublishAt(root, name, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
+}
+
+// PublishAt binds temporary creation and no-replace publication to the same
+// open directory. A crash cannot leave a published key with a second link.
+func PublishAt(root *os.Root, name string, write func(io.Writer) error) error {
+	if !filepath.IsLocal(name) || filepath.Base(name) != name || name == "." {
+		return ErrPermissions
+	}
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	st, err := dir.Stat()
+	if err != nil || st.Mode().Perm()&0077 != 0 || int(st.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
+		return ErrPermissions
+	}
+	tmpName := ".portal-" + rand.Text()
+	tmp, err := root.OpenFile(tmpName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer root.Remove(tmpName)
 	defer tmp.Close()
-	if _, err := tmp.Write(data); err != nil {
+	if err := write(tmp); err != nil {
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
@@ -90,13 +157,10 @@ func WriteNew(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Link(tmp.Name(), path); err != nil {
-		return err
+	if err := unix.Renameat2(int(dir.Fd()), tmpName, int(dir.Fd()), name, unix.RENAME_NOREPLACE); err != nil {
+		return &os.PathError{Op: "publish", Path: filepath.Join(root.Name(), name), Err: err}
 	}
-	if err := os.Remove(tmp.Name()); err != nil {
-		return err
-	}
-	return SyncDir(dir)
+	return dir.Sync()
 }
 
 func SyncDir(path string) error {

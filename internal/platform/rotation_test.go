@@ -192,3 +192,39 @@ func TestRotateWithStandaloneKey(t *testing.T) {
 	}
 	db.Close()
 }
+
+func TestRetiredKeyOutsideInstanceTree(t *testing.T) {
+	p, other := rotationFixture(t)
+	child := filepath.Join(p.Dir, "keys", "archive")
+	if err := os.MkdirAll(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(filepath.Dir(other), "alias")
+	if err := os.Symlink(p.Dir, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{p.Dir, child, alias, filepath.Join(alias, "keys", "archive")} {
+		old := filepath.Join(dir, "retired")
+		if err := p.Rotate(old, false); err == nil {
+			t.Fatal("published old key inside the data tree", dir)
+		}
+		if _, err := os.Lstat(old); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("left key material", err)
+		}
+		if err := p.checkRotation(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"installation.json", "rollback.json"} {
+		if err := p.Rotate(filepath.Join(filepath.Dir(p.Key), name), false); !errors.Is(err, vault.ErrPermissions) {
+			t.Fatal("managed name", err)
+		}
+	}
+	sibling := p.Dir + "-external"
+	if err := os.Mkdir(sibling, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Rotate(filepath.Join(sibling, "retired"), false); err != nil {
+		t.Fatal(err)
+	}
+}

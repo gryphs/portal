@@ -58,6 +58,11 @@ func (p Paths) Init(admin, password string, extra []string) (transport.Certifica
 	if err := vault.PrivateDir(filepath.Dir(p.Key)); err != nil {
 		return transport.Certificate{}, err
 	}
+	for _, dir := range []string{p.Dir, filepath.Dir(p.Key)} {
+		if _, err := privateOwner(dir); err != nil {
+			return transport.Certificate{}, err
+		}
+	}
 	key, err := vault.ReadKey(p.Key)
 	if errors.Is(err, os.ErrNotExist) {
 		key = vault.RandomKey()
@@ -148,31 +153,15 @@ func Backup(db *store.DB, path string) error {
 	if path == "" {
 		return errors.New("missing backup output path")
 	}
-	if err := db.Verify(); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".portal-snapshot-")
+	root, err := vault.OpenPrivateRoot(filepath.Dir(path))
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
-	defer tmp.Close()
-	if err := db.Snapshot(tmp); err != nil {
+	defer root.Close()
+	if err := db.Verify(); err != nil {
 		return err
 	}
-	if err := tmp.Sync(); err != nil {
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Link(tmp.Name(), path); err != nil {
-		return err
-	}
-	if err := os.Remove(tmp.Name()); err != nil {
-		return err
-	}
-	return vault.SyncDir(filepath.Dir(path))
+	return vault.PublishAt(root, filepath.Base(path), db.Snapshot)
 }
 
 // Restore authenticates a backup before publishing a new database. It never
@@ -205,6 +194,9 @@ func (p Paths) Restore(from string, extra []string) (transport.Certificate, erro
 	}
 	defer src.Close()
 	if err := vault.PrivateDir(p.Dir); err != nil {
+		return transport.Certificate{}, err
+	}
+	if _, err := privateOwner(p.Dir); err != nil {
 		return transport.Certificate{}, err
 	}
 	if err := Backup(src, p.Database()); err != nil {
