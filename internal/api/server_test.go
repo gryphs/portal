@@ -210,7 +210,7 @@ func fixtureCommand(cmd string, in io.Reader, out, stderr io.Writer) uint32 {
 	}
 	switch {
 	case strings.Contains(cmd, "portal:posture"):
-		io.WriteString(out, sshtest.Posture(time.Now()))
+		io.WriteString(out, sshtest.Posture(time.Now(), sshtest.Correlated))
 	case strings.Contains(cmd, "portal:metrics"):
 		io.WriteString(out, strings.Join([]string{
 			"cpu 1 1 1 10", "100 80", "MemTotal: 1024 kB\nMemAvailable: 512 kB", "1 2 3 2/80 142", "node\n6.8\nx86_64", "PRETTY_NAME=Portal", "2\nmodel name : CPU", "/dev/vda 100 30 70 30% /", "boot", "cpu 2 2 1 18",

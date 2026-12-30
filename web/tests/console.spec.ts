@@ -677,6 +677,126 @@ async function background(page:Page){
   expect(uploads).toEqual(['/background.txt'])
 }
 
+async function securityPlatform(page:Page) {
+  const panel=page.locator('.security-platform')
+  const rows=panel.locator('.probe-finding')
+  const evidence=panel.getByRole('region',{name:'安全线索与历史'})
+  const coverage=panel.getByRole('region',{name:'检查覆盖情况'})
+  const tile=(name:string)=>panel.locator('.probe-tile').filter({hasText:name})
+  const d=page.getByRole('dialog')
+  const selectHost=async(index:number)=>{
+    await button(panel,'节点态势').click()
+    await expect(d.locator('.probe-host')).toHaveCount(6)
+    await d.getByPlaceholder('搜索节点、地址或分组').fill(state.nodes[index].name)
+    await d.locator('.probe-host').click()
+    await expect(panel.locator('.target-name')).toHaveText(state.nodes[index].name)
+  }
+  let probes=0,changes=0
+  page.on('request',req=>{
+    if(req.method()!=='POST')return
+    if(req.url().endsWith('/security/probe'))probes++
+    if(/\/(security\/jail|services|firewall|processes)$/.test(req.url()))changes++
+  })
+  await nav(page,'安全平台')
+  await expect(panel.locator('.target-name')).toHaveText(api.name)
+  await expect(panel.locator('.probe-hero')).toContainText('发现高风险线索')
+  await expect(panel.locator('.probe-kpis b')).toHaveText(['2','4','8 / 9'])
+  await expect(panel.locator('.probe-tile')).toHaveCount(5)
+  await expect(panel.locator('.probe-bars > div')).toHaveCount(15)
+  await expect(panel.getByRole('img',{name:/SSH 认证成功 5 次，失败 28 次/})).toBeVisible()
+  await expect(rows).toHaveCount(6)
+  await expect(panel.locator('.probe-sweep')).toHaveCSS('animation-name','none')
+  await page.emulateMedia({reducedMotion:'no-preference'})
+  await expect(panel.locator('.probe-sweep')).toHaveCSS('animation-name','probe-orbit')
+  await button(panel,'暂停动效').click()
+  await expect(panel.locator('.probe-sweep')).toHaveCSS('animation-play-state','paused')
+  await button(panel,'播放动效').click()
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await expect(button(panel,'暂停动效')).toBeHidden()
+
+  await tile('SSH 平面').press('Space')
+  await expect(tile('SSH 平面')).toHaveAttribute('aria-pressed','true')
+  await expect(rows).toHaveCount(3)
+  await expect(coverage.locator('summary')).toHaveCount(2)
+  await evidence.getByLabel('风险级别').selectOption('high')
+  await expect(rows).toHaveCount(1)
+  await rows.locator('summary').press('Enter')
+  await expect(rows.locator('p')).toContainText('账号持有人')
+  await button(rows,'查看认证记录').click()
+  await expect(evidence).toBeFocused()
+  const search=panel.getByPlaceholder('搜索 IP、账号或认证方式')
+  await expect(search).toHaveValue('198.51.100.27')
+  await evidence.getByLabel('认证结果').selectOption('ok')
+  await expect(evidence.locator('.probe-event')).toHaveCount(1)
+  await expect(evidence.locator('.probe-event')).toContainText('deploy')
+  await evidence.getByLabel('认证结果').selectOption('failed')
+  await expect(evidence.locator('.probe-event').first()).toContainText('已隐去')
+  await search.fill('no-matching-source')
+  await expect(evidence).toContainText('没有匹配的认证记录')
+  await button(panel,'查看记录').click()
+  await expect(search).toHaveValue('')
+  await expect(evidence.locator('.probe-event')).toHaveCount(8)
+  await button(panel,'查看检查覆盖情况').click()
+  await expect(coverage).toBeFocused()
+  await expect(coverage.locator('summary')).toHaveCount(9)
+  const cpu=coverage.locator('details').filter({hasText:'线程 CPU'})
+  await cpu.locator('summary').press('Space')
+  await expect(cpu.locator('p')).toContainText('单核 80%')
+  await tile('身份平面').click()
+  await expect(evidence).toContainText('本轮未发现异常')
+  await button(panel,'清除平面筛选').click()
+
+  // Filters and reading cached history must never start a fresh SSH command.
+  await button(panel,'探测历史').click()
+  await expect(evidence.locator('.probe-record').first()).toContainText('自动')
+  expect(probes).toBe(0)
+  const finished=page.waitForResponse(r=>r.url().endsWith('/security/probe')&&r.request().method()==='POST')
+  await button(panel,'立即探测').click()
+  expect((await finished).status()).toBe(200)
+  await expect(evidence.locator('.probe-record').first()).toContainText('手动')
+  await expect(panel.locator('.probe-run')).toBeDisabled()
+  await expect(panel.locator('.probe-legend')).toContainText('失败 28')
+  expect(probes).toBe(1)
+  for(const width of [1180,955,390,320]) {
+    await page.setViewportSize({width,height:844})
+    await expect.poll(()=>panel.evaluate(el=>Math.max(el.scrollWidth-el.clientWidth,
+      document.documentElement.scrollWidth-innerWidth,...Array.from(el.querySelectorAll('.probe-tile,.probe-hero,.probe-run,.probe-record'),n=>n.scrollWidth-n.clientWidth)))).toBeLessThanOrEqual(1)
+  }
+  await button(panel,'防护工具').click()
+  await expect(page.locator('#security-controls')).toBeFocused()
+  await expect(button(page,'刷新配置')).toBeInViewport()
+  await tile('服务平面').click()
+  await expect(rows).toHaveCount(1)
+  await rows.locator('summary').click()
+  await expect(rows).toContainText('cache-sync.service')
+  await button(rows,'查看服务').click()
+  await expect(d).toContainText('cache-sync.service')
+  await expect(d).toContainText('617')
+  await button(d,'关闭').last().click()
+  await page.setViewportSize({width:1440,height:940})
+  await nav(page,'安全平台')
+  await selectHost(2)
+  await expect(tile('SSH 平面')).toContainText('待确认')
+  await expect(panel.locator('.probe-chart')).toContainText('无法核验登录记录')
+  await expect(coverage.locator('[data-coverage=denied]')).toHaveCount(2)
+  await button(panel,'SSH 登录').click()
+  await expect(evidence).toContainText('SSH 认证记录不可用')
+  await expect(panel).not.toContainText('198.51.100.27')
+  await selectHost(0)
+  await expect(rows).toContainText(['额外的 UID 0 账号'])
+  await expect(tile('身份平面')).toContainText('高风险')
+  await selectHost(5)
+  await expect(panel.locator('.probe-hero')).toContainText('部分检查待确认')
+  await button(panel,'立即探测').click()
+  await expect(panel.locator('.probe-hero')).toContainText('结果已过期')
+  await expect(panel).toContainText('下方保留上次成功的评估')
+  await expect(panel.locator('.probe-tile[data-level=unknown]')).toHaveCount(5)
+  await button(panel,'探测历史').click()
+  await expect(evidence.locator('.probe-record').first()).toContainText('未完成')
+  expect(probes).toBe(2)
+  expect(changes).toBe(0)
+}
+
 async function modules(page:Page) {
   const d=page.getByRole('dialog')
   let reauth=0,serviceWrites=0,jailWrites=0
@@ -713,7 +833,7 @@ async function modules(page:Page) {
   await expect(d).toContainText('峰值常驻')
   await button(d,'关闭').last().click()
   await button(page,'PID 535').click()
-  await expect(page.locator('.process-table tbody tr')).toHaveCount(3)
+  await expect(page.locator('.process-table tbody tr')).toHaveCount(4)
   await compact(page,'.process-table')
   await button(page,'进程 535 详情').click()
   await button(d,'nginx.service').click()
@@ -774,7 +894,7 @@ async function modules(page:Page) {
   await expect(page.getByText(/扫描请求已限流.*手动重试.*保留上次/)).toBeVisible()
   await expect(button(page,'开始扫描')).toBeDisabled()
   await expect(page.getByText(/archive.tar/).first()).toBeVisible()
-  await nav(page,'安全中心')
+  await nav(page,'安全平台')
   await expect(page.getByText(/192.0.2.123/).first()).toBeVisible()
   await page.locator('.jail-params button').filter({hasText:'4 次'}).click()
   await expect(d).toContainText('当前值 · 4 次')
@@ -841,7 +961,7 @@ async function modules(page:Page) {
   await page.locator('.switch-node').click()
   await d.getByText(state.nodes[3].name,{exact:true}).click()
   await expect(page.locator('.switch-node')).toHaveText(state.nodes[3].name)
-  await nav(page,'安全中心')
+  await nav(page,'安全平台')
   const unban=button(page,'解封')
   await unban.click()
   const revoke=await reviewWrite(page,'fail2ban-client set sshd unbanip 192.0.2.123')
@@ -1057,6 +1177,7 @@ test('standalone HTTPS • multi-host administration',async({page})=>{
   for(const [name,run] of [
     ['admin SSH credential inventory and review filters',credentials],
     ['scoped rollups, chart inspection and CSV export',trends],
+    ['automatic and manual security probes, evidence, restricted sources and stale reports',securityPlatform],
     ['WSS, focus, split, drag, search, paste, navigation and close',terminal],
     ['SFTP file editing, compare, download, move and delete',files],
     ['failed review, missing receipt and expired confirmation',reviewErrors],

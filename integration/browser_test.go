@@ -212,7 +212,7 @@ func TestRedactReport(t *testing.T) {
 }
 
 func commands(i int, name string) sshtest.ExecFunc {
-	var step, userTime atomic.Int64
+	var step, userTime, probes atomic.Int64
 	var active, banChanged, unbanned, ruleRemoved, runtimeOnly atomic.Bool
 	active.Store(true)
 	return func(cmd string, in io.Reader, out, _ io.Writer) uint32 {
@@ -226,7 +226,13 @@ func commands(i int, name string) sshtest.ExecFunc {
 			if input != "" {
 				return 64
 			}
-			io.WriteString(out, sshtest.Posture(time.Now()))
+			// Fail subsequent probes on the last fixture to exercise stale results.
+			if i == 5 && probes.Add(1) > 1 {
+				io.WriteString(out, "incomplete frame")
+				break
+			}
+			scenario := [...]sshtest.SecurityScenario{sshtest.AccountChange, sshtest.Correlated, sshtest.Restricted, sshtest.Quiet, sshtest.Exposed, sshtest.Quiet}
+			io.WriteString(out, sshtest.Posture(time.Now(), scenario[i]))
 		case strings.Contains(cmd, "portal:metrics"):
 			n := 2 + int(step.Add(1))
 			cpu := 14 + (i*19+n*7)%41
@@ -249,9 +255,13 @@ func commands(i int, name string) sshtest.ExecFunc {
 			if active.Load() {
 				state = "active running"
 			}
-			fmt.Fprintf(out, "nginx.service loaded %s Nginx Web Server\nssh.service loaded active running OpenSSH Server\ncron.service loaded active running Regular background program processing daemon\npostgresql.service loaded active running PostgreSQL Server\nredis-server.service loaded failed failed Redis service\n\x00nginx.service enabled enabled\nssh.service enabled enabled\ncron.service enabled enabled\nredis-server.service disabled disabled\npostgresql.service enabled enabled\n", state)
+			fmt.Fprintf(out, "nginx.service loaded %s Nginx Web Server\nssh.service loaded active running OpenSSH Server\ncron.service loaded active running Regular background program processing daemon\npostgresql.service loaded active running PostgreSQL Server\ncache-sync.service loaded active running Cache sync\nredis-server.service loaded failed failed Redis service\n\x00nginx.service enabled enabled\nssh.service enabled enabled\ncron.service enabled enabled\ncache-sync.service enabled enabled\nredis-server.service disabled disabled\npostgresql.service enabled enabled\n", state)
 		case strings.Contains(cmd, "portal:service-details"):
 			unit := "nginx.service"
+			pid := 535
+			if input == "cache-sync.service\n" {
+				unit, pid = "cache-sync.service", 617
+			}
 			if input == "cron.service\n" {
 				unit = "cron.service"
 			}
@@ -269,7 +279,7 @@ ActiveState=%s
 UnitFileState=enabled
 SubState=running
 Type=forking
-MainPID=535
+MainPID=%d
 NRestarts=2
 Restart=on-failure
 MemoryCurrent=91410432
@@ -288,7 +298,7 @@ WantedBy=multi-user.target
 TriggeredBy=%s.socket
 Conflicts=legacy.service
 PropagatesReloadTo=worker.service
-`, unit, unit, state, unit, strings.TrimSuffix(unit, ".service"))
+`, unit, unit, state, pid, unit, strings.TrimSuffix(unit, ".service"))
 		case strings.Contains(cmd, "portal:service-change"):
 			if strings.HasPrefix(input, "stop\n") {
 				active.Store(false)
@@ -297,6 +307,9 @@ PropagatesReloadTo=worker.service
 			}
 		case strings.Contains(cmd, "portal:process-details"):
 			name, pid, parent, service := "nginx", "535", "1", "nginx.service"
+			if input == "617\n" {
+				name, pid, parent, service = "cache-sync", "617", "1", "cache-sync.service"
+			}
 			if input == "1\n" {
 				name, pid, parent, service = "systemd", "1", "0", ""
 			}
@@ -305,7 +318,7 @@ PropagatesReloadTo=worker.service
 				"read_bytes: 85983232\nwrite_bytes: 48640000", service, "48251.20", "100", "boot-test", "102 743 146 0",
 			}, "\x00"))
 		case strings.Contains(cmd, "portal:processes"):
-			io.WriteString(out, "1 root 0.0 0.2 12136 28412 Ss systemd\n535 www-data 13.5 2.3 83832 1362 S nginx\n636 postgres 6.1 15.6 546712 83156 R postgres\n")
+			io.WriteString(out, "1 root 0.0 0.2 12136 28412 Ss systemd\n535 www-data 13.5 2.3 83832 1362 S nginx\n636 postgres 6.1 15.6 546712 83156 R postgres\n617 www-data 0.1 0.8 15236 174 S cache-sync\n")
 		case strings.Contains(cmd, "portal:system-log"):
 			io.WriteString(out, "status: fixture ready\n")
 		case strings.Contains(cmd, "portal:journal"):
