@@ -99,12 +99,12 @@ func (s *Server) execute(q *request, op operation, run work) (any, error) {
 
 func (s *Server) modules() {
 	const base = "/api/hosts/{host}/"
-	s.route("GET "+base+"services", hostOperate, false, 25*time.Second, func(q *request) (any, error) {
+	s.route("GET "+base+"services", hostTool, false, 25*time.Second, func(q *request) (any, error) {
 		return s.execute(q, operation{}, func(_ context.Context, c *remote.Tools, _ inventory.Host) (any, error) {
 			return linux.Services(c)
 		})
 	})
-	s.route("GET "+base+"services/detail", hostOperate, false, 15*time.Second, func(q *request) (any, error) {
+	s.route("GET "+base+"services/detail", hostTool, false, 15*time.Second, func(q *request) (any, error) {
 		v := q.r.URL.Query()
 		if len(v) != 1 || len(v["name"]) != 1 {
 			return nil, errInput
@@ -113,7 +113,7 @@ func (s *Server) modules() {
 			return linux.InspectService(c, v.Get("name"))
 		})
 	})
-	s.route("POST "+base+"services", hostOperate, true, 90*time.Second, func(q *request) (any, error) {
+	s.route("POST "+base+"services", hostTool, true, 90*time.Second, func(q *request) (any, error) {
 		a, err := decode[linux.UnitAction](q)
 		if err != nil {
 			return nil, err
@@ -125,12 +125,12 @@ func (s *Server) modules() {
 			return nil, linux.ChangeService(c, a)
 		})
 	})
-	s.route("GET "+base+"processes", hostOperate, false, 20*time.Second, func(q *request) (any, error) {
+	s.route("GET "+base+"processes", hostTool, false, 20*time.Second, func(q *request) (any, error) {
 		return s.execute(q, operation{}, func(_ context.Context, c *remote.Tools, _ inventory.Host) (any, error) {
 			return linux.Processes(c)
 		})
 	})
-	s.route("GET "+base+"processes/detail", hostOperate, false, 15*time.Second, func(q *request) (any, error) {
+	s.route("GET "+base+"processes/detail", hostTool, false, 15*time.Second, func(q *request) (any, error) {
 		v := q.r.URL.Query()
 		if len(v["pid"]) != 1 || len(v["version"]) > 1 || len(v) != 1+len(v["version"]) {
 			return nil, errInput
@@ -139,7 +139,7 @@ func (s *Server) modules() {
 			return linux.InspectProcess(c, v.Get("pid"), v.Get("version"))
 		})
 	})
-	s.route("GET "+base+"logs", hostOperate, false, 30*time.Second, func(q *request) (any, error) {
+	s.route("GET "+base+"logs", hostTool, false, 30*time.Second, func(q *request) (any, error) {
 		v := q.r.URL.Query()
 		limit, err := strconv.Atoi(v.Get("limit"))
 		if err != nil {
@@ -154,12 +154,12 @@ func (s *Server) modules() {
 			return linux.Logs(c, args)
 		})
 	})
-	s.route("GET "+base+"security", hostOperate, false, 25*time.Second, func(q *request) (any, error) {
+	s.route("GET "+base+"security", hostTool, false, 25*time.Second, func(q *request) (any, error) {
 		return s.execute(q, operation{}, func(_ context.Context, c *remote.Tools, _ inventory.Host) (any, error) {
 			return linux.Security(c)
 		})
 	})
-	s.route("POST "+base+"security/jail", hostOperate, true, 30*time.Second, func(q *request) (any, error) {
+	s.route("POST "+base+"security/jail", hostTool, true, 30*time.Second, func(q *request) (any, error) {
 		a, err := decode[linux.JailChange](q)
 		if err != nil {
 			return nil, err
@@ -171,12 +171,12 @@ func (s *Server) modules() {
 			return nil, linux.ChangeJail(c, a, q.ip)
 		})
 	})
-	s.route("GET "+base+"firewall", hostOperate, false, 25*time.Second, func(q *request) (any, error) {
+	s.route("GET "+base+"firewall", hostTool, false, 25*time.Second, func(q *request) (any, error) {
 		return s.execute(q, operation{}, func(_ context.Context, c *remote.Tools, _ inventory.Host) (any, error) {
 			return linux.Firewall(c)
 		})
 	})
-	s.route("POST "+base+"firewall", hostOperate, true, 40*time.Second, func(q *request) (any, error) {
+	s.route("POST "+base+"firewall", hostTool, true, 40*time.Second, func(q *request) (any, error) {
 		a, err := decode[linux.FirewallChange](q)
 		if err != nil {
 			return nil, err
@@ -188,7 +188,7 @@ func (s *Server) modules() {
 			return nil, linux.ChangeFirewall(c, a, h.Port)
 		})
 	})
-	s.route("POST "+base+"disk", hostOperate, false, 75*time.Second, func(q *request) (any, error) {
+	s.route("POST "+base+"disk", hostTool, false, 75*time.Second, func(q *request) (any, error) {
 		a, err := decode[struct {
 			Path   string `json:"path"`
 			Kind   string `json:"kind"`
@@ -207,13 +207,13 @@ func (s *Server) modules() {
 			return linux.LargeFiles(c, a.Path, a.MinMiB)
 		})
 	})
-	s.route("GET "+base+"files", hostOperate, false, 30*time.Second, func(q *request) (any, error) {
+	s.route("GET "+base+"files", hostTool, false, 30*time.Second, func(q *request) (any, error) {
 		p := q.r.URL.Query().Get("path")
 		return s.files(q, p, operation{}, func(c *remote.Tools) (any, error) {
 			return c.Directory(p)
 		})
 	})
-	s.route("GET "+base+"files/text", hostOperate, false, 30*time.Second, func(q *request) (any, error) {
+	s.route("GET "+base+"files/text", hostTool, false, 30*time.Second, func(q *request) (any, error) {
 		p := q.r.URL.Query().Get("path")
 		return s.files(q, p, operation{action: "file.read"}, func(c *remote.Tools) (any, error) {
 			file, err := c.ReadText(p)
@@ -223,7 +223,7 @@ func (s *Server) modules() {
 			return file, err
 		})
 	})
-	s.route("POST "+base+"files", hostOperate, true, 40*time.Second, func(q *request) (any, error) {
+	s.route("POST "+base+"files", hostTool, true, 40*time.Second, func(q *request) (any, error) {
 		a, err := decode[linux.FileChange](q)
 		if err != nil {
 			return nil, err
@@ -235,10 +235,10 @@ func (s *Server) modules() {
 			return nil, c.ChangeFile(a)
 		})
 	})
-	s.route("POST "+base+"files/relay", hostOperate, true, 15*time.Minute, s.relay)
-	s.route("POST "+base+"files/upload", hostOperate, true, 10*time.Minute, s.upload)
-	s.route("GET "+base+"files/checksum", hostOperate, false, 10*time.Minute, s.checksum)
-	s.route("GET "+base+"files/download", hostOperate, false, 10*time.Minute, s.download)
+	s.route("POST "+base+"files/relay", hostTool, true, 15*time.Minute, s.relay)
+	s.route("POST "+base+"files/upload", hostTool, true, 10*time.Minute, s.upload)
+	s.route("GET "+base+"files/checksum", hostTool, false, 10*time.Minute, s.checksum)
+	s.route("GET "+base+"files/download", hostTool, false, 10*time.Minute, s.download)
 }
 
 func (s *Server) files(q *request, path string, op operation, fn func(*remote.Tools) (any, error)) (any, error) {

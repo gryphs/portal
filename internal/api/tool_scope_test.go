@@ -23,10 +23,10 @@ func TestMisconfiguredToolHandlerCannotGrantWrite(t *testing.T) {
 		permission     permission
 		proof          bool
 	}{
-		{"GET", "/read", hostOperate, true},
-		{"POST", "/no-proof", hostOperate, false},
+		{"GET", "/read", hostTool, true},
+		{"POST", "/no-proof", hostTool, false},
 		{"POST", "/view", hostView, true},
-		{"POST", "/wrong-host", hostOperate, true},
+		{"POST", "/wrong-host", hostTool, true},
 	} {
 		c.server.route(tc.method+" /api/hosts/{host}"+tc.suffix, tc.permission, tc.proof, time.Second, func(q *request) (any, error) {
 			if tc.suffix == "/wrong-host" {

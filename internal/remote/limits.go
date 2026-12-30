@@ -43,6 +43,7 @@ const (
 	control
 	fileWrite
 	fileTransfer
+	webTool
 	activities
 )
 
@@ -53,8 +54,9 @@ type rule struct {
 	global         int
 }
 
-// Limits count real work, not cache hits or coalesced waiters. Separate
-// classes keep bulk transfers and expensive scans out of the sampling budget.
+// The web gate counts authorized HTTP requests per account before decoding.
+// Endpoint limits only count real work, not cache hits or coalesced waiters.
+// Bulk transfers and expensive scans stay out of the sampling budget.
 // Zero concurrency caps mean the regular Pool lease limits apply.
 var rules = [activities]rule{
 	// Host and global refill rates, bursts, then concurrency caps.
@@ -67,6 +69,7 @@ var rules = [activities]rule{
 	control:      {rate.Every(3 * time.Second), 4, 2, 8, 1, 8},
 	fileWrite:    {2, 16, 6, 32, 1, 16},
 	fileTransfer: {8, 32, 52, 80, 2, 8},
+	webTool:      {32, 128, 96, 256, 12, 64},
 }
 
 type budget struct {
@@ -76,8 +79,8 @@ type budget struct {
 	last    time.Time
 }
 
-// Keys are normalized address:port, independent of the SSH login, node
-// revision and transport lifetime. Reconnects do not refill these buckets.
+// Endpoint keys are normalized address:port, independent of the SSH login,
+// node revision and transport lifetime. Account keys have a separate prefix.
 type limits struct {
 	mu     sync.Mutex
 	now    func() time.Time
@@ -113,10 +116,8 @@ func (l *limits) admit(key string, kind activity) (*permit, error) {
 			l.denied++
 			return nil, &RateLimitError{RetryAfter: 5 * time.Second}
 		}
-		h = &budget{stream: rate.NewLimiter(HostBytesPerSecond, 512<<10)}
-		l.hosts[key] = h
+		h = &budget{}
 	}
-	h.last = now
 	r := rules[kind]
 	if r.concurrent > 0 && h.active[kind] >= r.concurrent || r.global > 0 && l.total.active[kind] >= r.global {
 		l.busy++
@@ -138,9 +139,31 @@ func (l *limits) admit(key string, kind activity) (*permit, error) {
 	}
 	local.AllowN(now, 1)
 	global.AllowN(now, 1)
+	// Only admitted work may allocate a lasting key. In particular, a
+	// series of globally throttled registration probes cannot fill the map.
+	if l.hosts[key] == nil {
+		if kind != webTool {
+			h.stream = rate.NewLimiter(HostBytesPerSecond, 512<<10)
+		}
+		l.hosts[key] = h
+	}
+	h.last = now
 	h.active[kind]++
 	l.total.active[kind]++
 	return &permit{limits: l, host: h, kind: kind}, nil
+}
+
+// BeginToolRequest is separate from network work. It bounds body decoding,
+// cached output rendering and audit activity across tabs and sessions.
+func (p *Pool) BeginToolRequest(account string) (func(), error) {
+	if account == "" {
+		return nil, ErrTarget
+	}
+	slot, err := p.limits.admit("account/"+account, webTool)
+	if err != nil {
+		return nil, err
+	}
+	return slot.release, nil
 }
 
 func (p *permit) release() {

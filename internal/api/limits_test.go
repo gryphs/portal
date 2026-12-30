@@ -57,3 +57,41 @@ func TestScanRateLimitProtectsNode(t *testing.T) {
 		t.Fatalf("unexpected aggregate SSH stats %+v", stats)
 	}
 }
+
+func TestToolAdmissionSharedAcrossLogins(t *testing.T) {
+	c := fixture(t)
+	user := c.login("admin", loginPassword)
+	node := sshtest.New(t, fixtureCommand)
+	h := c.addHost(node)
+	second := *c
+	second.cookie = nil
+	second.login("admin", loginPassword)
+	base := "hosts/" + h.ID
+	c.call("GET", base+"/services", nil, 200)
+	calls := node.Execs.Load()
+	// Hold 12 requests from the same account. The next requests must
+	// fail before serving a cached response or decoding a malformed body.
+	var release []func()
+	defer func() {
+		for _, end := range release {
+			end()
+		}
+	}()
+	for range 12 {
+		end, err := c.server.nodes.BeginToolRequest(user.Profile.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release = append(release, end)
+	}
+	second.call("GET", base+"/services", nil, 429)
+	second.call("POST", base+"/files", map[string]string{"bad": "value"}, 429)
+	second.call("POST", base+"/refresh", nil, 429)
+	second.call("GET", "system", nil, 200)
+	if node.Execs.Load() != calls {
+		t.Fatal("account throttle reached SSH")
+	}
+	release[0]()
+	release = release[1:]
+	second.call("GET", base+"/services", nil, 200)
+}

@@ -98,7 +98,7 @@ func (s *Server) hosts() {
 		h = h.ForAccess(q.session.Profile.Access)
 		return map[string]any{"host": h, "state": s.sampler.State(h.ID), "history": s.sampler.History(h.ID)}, nil
 	})
-	s.route("POST /api/hosts/{host}/refresh", hostOperate, false, 20*time.Second, func(q *request) (any, error) {
+	s.route("POST /api/hosts/{host}/refresh", hostTool, false, 20*time.Second, func(q *request) (any, error) {
 		return s.sampler.Refresh(q.ctx(), q.hostID())
 	})
 }

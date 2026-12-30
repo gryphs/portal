@@ -187,6 +187,7 @@ const (
 	admin
 	hostView
 	hostOperate
+	hostTool
 )
 
 type request struct {
@@ -262,7 +263,7 @@ func (s *Server) authorize(q *request, p permission, proof bool) error {
 		if !user.CanSee(q.hostID()) {
 			return identity.ErrDenied
 		}
-	case hostOperate:
+	case hostOperate, hostTool:
 		if !user.CanOperate(q.hostID()) {
 			return identity.ErrDenied
 		}
@@ -270,7 +271,7 @@ func (s *Server) authorize(q *request, p permission, proof bool) error {
 	if proof && !session.Fresh(time.Now()) {
 		return identity.ErrProof
 	}
-	if p == hostOperate {
+	if p == hostTool {
 		q.toolHost = q.hostID()
 		q.toolWrite = proof && q.r.Method == http.MethodPost
 	}
@@ -288,6 +289,14 @@ func (s *Server) route(pattern string, p permission, proof bool, timeout time.Du
 			}
 			reject(w, err)
 			return
+		}
+		if p == hostTool || pattern == "POST /api/hosts/probe" {
+			release, err := s.nodes.BeginToolRequest(q.session.Profile.ID)
+			if err != nil {
+				reject(w, err)
+				return
+			}
+			defer release()
 		}
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()

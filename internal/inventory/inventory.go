@@ -321,6 +321,10 @@ func (s *Service) Delete(ctx context.Context, id string, revision uint64, actor 
 	return err
 }
 
+func (s *Service) BeginToolRequest(account string) (func(), error) {
+	return s.pool.BeginToolRequest(account)
+}
+
 func (s *Service) Tools(ctx context.Context, id string, revision uint64, change linux.Change, work remote.Work) error {
 	return s.pool.Tools(ctx, id, revision, change, work)
 }

@@ -259,3 +259,29 @@ func TestSFTPGlobalByteBudget(t *testing.T) {
 		}
 	})
 }
+
+func TestGlobalThrottleDoesNotAllocateRejectedKeys(t *testing.T) {
+	l := newLimits()
+	budgetClock(l)
+	for i := range maxBudgetKeys + 1 {
+		slot, err := l.admit(strconv.Itoa(i), testSSH)
+		if i >= rules[testSSH].peak {
+			if !errors.Is(err, ErrRateLimited) {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		slot.release()
+	}
+	if len(l.hosts) != rules[testSSH].peak {
+		t.Fatalf("rejected keys accumulated: %d", len(l.hosts))
+	}
+	slot, err := l.admit("registered", query)
+	if err != nil {
+		t.Fatal("probes starved a new query", err)
+	}
+	slot.release()
+}
