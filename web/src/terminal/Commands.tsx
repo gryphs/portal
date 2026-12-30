@@ -108,7 +108,7 @@ export function Commands({target,close,fill}:Props) {
               <IconButton icon={CopyPlus} label={'另存为个人命令 · '+cmd.name} size="sm" onClick={()=>edit(cmd)}/>}
           </div>)}
       </div>
-      <div className="commands-foot"><span>选择命令后可预览和修改</span><span>{mode==='mine'?list.length+' / 64':shown.length+' 条命令'}</span></div>
+      <div className="commands-foot"><span>{mode==='mine'?'选择命令后可预览和修改':'内置查询 · 仅填入，不附带回车'}</span><span>{mode==='mine'?list.length+' / 64':shown.length+' 条命令'}</span></div>
     </>}
   </Modal>
 }

@@ -12,14 +12,14 @@ export type Command = {name:string;group:string;text:string;id:string;revision:n
 export const standard:Command[]=[
   ['系统','系统与内核','uname -a'],
   ['系统','运行时间和负载','uptime'],
-  ['系统','时区与时钟','timedatectl status'],
+  ['系统','时区与时钟','timedatectl --no-pager status'],
   ['系统','内存使用','free -h'],
-  ['系统','进程监控','top'],
+  ['系统','进程快照','top -b -n 1 | head -n 40'],
   ['存储','当前目录','pwd'],
   ['存储','列出所有文件','ls -lah'],
   ['存储','文件系统','df -hT'],
   ['存储','磁盘与分区','lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINTS'],
   ['服务','异常服务','systemctl --failed --no-pager'],
   ['服务','最近的错误','journalctl -p err -n 50 --no-pager'],
-  ['服务','系统日志用量','journalctl --disk-usage'],
+  ['服务','系统日志用量','journalctl --disk-usage --no-pager'],
 ].map(([group,name,text])=>({name,group,text,id:'',revision:0}))
