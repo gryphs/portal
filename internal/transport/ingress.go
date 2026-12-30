@@ -3,17 +3,26 @@ package transport
 import (
 	"errors"
 	"net"
+	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
 	"sync"
 )
 
-var ErrIngress = errors.New("invalid web client network")
+var (
+	ErrIngress     = errors.New("invalid web client network")
+	ErrProxyDomain = errors.New("invalid reverse proxy domain")
+	loopback       = netip.MustParseAddr("127.0.0.1")
+)
 
 // Ingress describes trusted TCP peers. Neither HTTP headers nor the Host/SAN
-// are evidence of the client address. Empty means no application filter.
-type Ingress struct{ networks []netip.Prefix }
+// are evidence of the client address. The direct and local proxy paths
+// have separate policies, but share one connection budget.
+type Ingress struct {
+	networks     []netip.Prefix
+	proxyDomains []string
+}
 
 func ParseIngress(spec string) (Ingress, error) {
 	var policy Ingress
@@ -44,6 +53,45 @@ func (p Ingress) Prefixes() []string {
 	return out
 }
 
+// Proxy domains identify the browser's HTTPS origin, not names on our
+// upstream certificate. Only emit validated DNS names in a systemd unit.
+func (p Ingress) WithProxyDomains(raw string) (Ingress, error) {
+	if len(raw) > 4096 || strings.ContainsAny(raw, "\r\n\x00") {
+		return Ingress{}, ErrProxyDomain
+	}
+	names, err := ParseNames(raw)
+	if err != nil || raw != "" && len(names) == 0 {
+		return Ingress{}, ErrProxyDomain
+	}
+	for _, name := range names {
+		if _, err := netip.ParseAddr(name); err == nil || !strings.Contains(name, ".") {
+			return Ingress{}, ErrProxyDomain
+		}
+	}
+	p.proxyDomains = names
+	return p, nil
+}
+
+func (p Ingress) ProxyDomains() []string { return slices.Clone(p.proxyDomains) }
+
+func (p Ingress) localProxy(peer netip.Addr, local net.Addr) bool {
+	addr, ok := local.(*net.TCPAddr)
+	return len(p.proxyDomains) > 0 && peer == loopback && ok && addr.AddrPort().Addr().Unmap() == loopback
+}
+
+func (p Ingress) AcceptProxy(r *http.Request) bool {
+	if len(p.proxyDomains) == 0 {
+		return false
+	}
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	local, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if err != nil || !p.localProxy(peer.Addr().Unmap(), local) {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(r.Host, ":443"))
+	return slices.Contains(p.proxyDomains, host)
+}
+
 func (p Ingress) Allows(raw string) bool {
 	if len(p.networks) == 0 {
 		return true
@@ -65,11 +113,9 @@ func (p Ingress) contains(addr netip.Addr) bool {
 	return false
 }
 
-// Filter TCP before the HTTP server allocates TLS state or exposes the
-// certificate. Closing the underlying listener unblocks Accept on shutdown.
-func (p Ingress) Filter(listener net.Listener) *IngressListener {
-	return &IngressListener{
-		Listener: listener, ingress: p, byPeer: make(map[netip.Addr]int),
+func (p Ingress) Limiter() *IngressLimiter {
+	return &IngressLimiter{
+		ingress: p, byPeer: make(map[netip.Addr]int),
 		stats: IngressStats{Limit: 512, PerPeer: 128},
 	}
 }
@@ -84,24 +130,25 @@ type IngressStats struct {
 	Busy    uint64 `json:"busy"`
 }
 
-type IngressListener struct {
-	net.Listener
+type IngressLimiter struct {
 	ingress Ingress
 	mu      sync.Mutex
 	byPeer  map[netip.Addr]int
 	stats   IngressStats
 }
 
-func (l *IngressListener) Stats() IngressStats {
+func (l *IngressLimiter) Stats() IngressStats {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.stats
 }
 
-func (l *IngressListener) admit(peer netip.Addr) bool {
+func (l *IngressLimiter) admit(peer netip.Addr, local net.Addr) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !peer.IsValid() || (len(l.ingress.networks) != 0 && !l.ingress.contains(peer)) {
+	// A local proxy may reach TLS even when the direct client CIDRs exclude
+	// loopback. The HTTP handler must then match the configured Host.
+	if !peer.IsValid() || (len(l.ingress.networks) != 0 && !l.ingress.contains(peer) && !l.ingress.localProxy(peer, local)) {
 		l.stats.Denied++
 		return false
 	}
@@ -114,7 +161,7 @@ func (l *IngressListener) admit(peer netip.Addr) bool {
 	return true
 }
 
-func (l *IngressListener) release(peer netip.Addr) {
+func (l *IngressLimiter) release(peer netip.Addr) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.stats.Active--
@@ -136,7 +183,17 @@ func (c *trackedConnection) Close() error {
 	return err
 }
 
-func (l *IngressListener) Accept() (net.Conn, error) {
+// Filter TCP before the HTTP server allocates TLS state.
+func (l *IngressLimiter) Filter(listener net.Listener) net.Listener {
+	return &ingressListener{listener, l}
+}
+
+type ingressListener struct {
+	net.Listener
+	*IngressLimiter
+}
+
+func (l *ingressListener) Accept() (net.Conn, error) {
 	for {
 		conn, err := l.Listener.Accept()
 		if err != nil {
@@ -146,7 +203,7 @@ func (l *IngressListener) Accept() (net.Conn, error) {
 		if tcp, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
 			peer = tcp.AddrPort().Addr().Unmap().WithZone("")
 		}
-		if l.admit(peer) {
+		if l.admit(peer, conn.LocalAddr()) {
 			return &trackedConnection{conn, sync.OnceFunc(func() { l.release(peer) })}, nil
 		}
 		conn.Close()

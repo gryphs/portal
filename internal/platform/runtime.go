@@ -27,6 +27,26 @@ type ServeConfig struct {
 	Web     http.Handler
 }
 
+// On Linux a wildcard tcp listener already covers IPv4 loopback. Reserve
+// both sockets before reporting readiness if --bind names another IP.
+func listenHTTPS(addr string) ([]net.Listener, error) {
+	main, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	bound := main.Addr().(*net.TCPAddr)
+	local := net.IPv4(127, 0, 0, 1)
+	if bound.IP.IsUnspecified() || bound.IP.Equal(local) {
+		return []net.Listener{main}, nil
+	}
+	loopback, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: local, Port: bound.Port})
+	if err != nil {
+		main.Close()
+		return nil, err
+	}
+	return []net.Listener{main, loopback}, nil
+}
+
 func Serve(parent context.Context, cfg ServeConfig) error {
 	addr, err := transport.Address(cfg.Bind)
 	if err != nil {
@@ -45,15 +65,17 @@ func Serve(parent context.Context, cfg ServeConfig) error {
 		return err
 	}
 	tlsManager := transport.NewManager(cert)
-	raw, err := net.Listen("tcp", addr)
+	listeners, err := listenHTTPS(addr)
 	if err != nil {
 		return err
 	}
-	listener := cfg.Ingress.Filter(raw)
-	defer listener.Close()
+	for _, l := range listeners {
+		defer l.Close()
+	}
+	limiter := cfg.Ingress.Limiter()
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	handler, err := api.New(ctx, api.Config{DB: db, TLS: tlsManager, Web: cfg.Web, Version: cfg.Version, SSH: cfg.Policy, Ingress: cfg.Ingress, IngressStats: listener.Stats})
+	handler, err := api.New(ctx, api.Config{DB: db, TLS: tlsManager, Web: cfg.Web, Version: cfg.Version, SSH: cfg.Policy, Ingress: cfg.Ingress, IngressStats: limiter.Stats})
 	if err != nil {
 		return err
 	}
@@ -67,9 +89,11 @@ func Serve(parent context.Context, cfg ServeConfig) error {
 	if err := db.Audit(store.Actor{Name: "local"}, "platform.start", cfg.Version, "ok"); err != nil {
 		return err
 	}
-	done := make(chan error, 1)
-	go func() { done <- server.ServeTLS(listener, "", "") }()
-	slog.Info("Portal HTTPS", "listen", listener.Addr().String(), "certificate_sha256", cert.Fingerprint, "version", cfg.Version)
+	done := make(chan error, len(listeners))
+	for _, l := range listeners {
+		go func() { done <- server.ServeTLS(limiter.Filter(l), "", "") }()
+		slog.Info("Portal HTTPS", "listen", l.Addr().String(), "certificate_sha256", cert.Fingerprint, "version", cfg.Version)
+	}
 	if err := notify("READY=1\nSTATUS=Serving Portal HTTPS on port " + transport.Port); err != nil {
 		server.Close()
 		return err
@@ -80,6 +104,7 @@ func Serve(parent context.Context, cfg ServeConfig) error {
 		select {
 		case err := <-done:
 			cancel()
+			server.Close()
 			if errors.Is(err, http.ErrServerClosed) {
 				return nil
 			}
@@ -112,7 +137,7 @@ func Serve(parent context.Context, cfg ServeConfig) error {
 }
 
 // A notify unit is considered started only after opening the database,
-// verifying its audit chain and binding the HTTPS listener.
+// verifying its audit chain and binding all HTTPS listeners.
 func notify(message string) error {
 	socket := os.Getenv("NOTIFY_SOCKET")
 	if socket == "" {

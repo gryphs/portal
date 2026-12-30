@@ -75,6 +75,8 @@ func explain(err error) error {
 		hint = "审计链校验失败，请保存证据并从可信快照检查"
 	case errors.Is(err, transport.ErrIngress):
 		hint = "请检查 --web-cidr，使用网络地址或单台主机的 /32、/128 前缀，最多 64 个网段"
+	case errors.Is(err, transport.ErrProxyDomain):
+		hint = "请检查 --proxy-domain，使用逗号分隔的完整域名，不含协议、端口、路径或通配符，最多 64 个"
 	case errors.Is(err, identity.ErrPassword):
 		hint = "密码应至少含 15 个字符，不超过 512 字节，请使用独特的长口令"
 	case errors.Is(err, identity.ErrProfile):

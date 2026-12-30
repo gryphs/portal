@@ -21,9 +21,10 @@ const (
 )
 
 type Config struct {
-	Bind     string `json:"bind"`
-	Networks string `json:"networks"`
-	Clients  string `json:"clients,omitempty"`
+	Bind         string `json:"bind"`
+	Networks     string `json:"networks"`
+	Clients      string `json:"clients,omitempty"`
+	ProxyDomains string `json:"proxyDomains,omitempty"`
 }
 
 func UnitContent(cfg Config) (string, error) {
@@ -42,12 +43,19 @@ func UnitContent(cfg Config) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	web, err = web.WithProxyDomains(cfg.ProxyDomains)
+	if err != nil {
+		return "", err
+	}
 	flags := ""
 	if cfg.Bind != "" {
 		flags += " --bind=" + cfg.Bind
 	}
 	if prefixes := web.Prefixes(); len(prefixes) > 0 {
 		flags += " --web-cidr=" + strings.Join(prefixes, ",")
+	}
+	if names := web.ProxyDomains(); len(names) > 0 {
+		flags += " --proxy-domain=" + strings.Join(names, ",")
 	}
 	if len(values) > 0 {
 		flags += " --ssh-cidr=" + strings.Join(values, ",")

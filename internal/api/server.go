@@ -126,9 +126,22 @@ func headers(h http.Header, host string) {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.TLS == nil || !s.cfg.Ingress.Allows(r.RemoteAddr) || !s.cfg.TLS.AcceptHost(r.Host) {
+	proxied := s.cfg.Ingress.AcceptProxy(r)
+	if r.TLS == nil || (!proxied && (!s.cfg.Ingress.Allows(r.RemoteAddr) || !s.cfg.TLS.AcceptHost(r.Host))) {
 		reject(w, errOrigin)
 		return
+	}
+	// Browsers normally omit :443. Keep CSP, the API and the WebSocket
+	// library on the same authority even if a proxy includes the port.
+	if proxied {
+		host := strings.TrimSuffix(r.Host, ":443")
+		if strings.EqualFold(r.Header.Get("Origin"), "https://"+host+":443") {
+			host += ":443"
+		}
+		if host != r.Host {
+			r = r.WithContext(r.Context())
+			r.Host = host
+		}
 	}
 	headers(w.Header(), r.Host)
 	if !strings.HasPrefix(r.URL.Path, "/api/") {

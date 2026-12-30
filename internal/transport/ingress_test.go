@@ -43,7 +43,7 @@ func TestIngressFiltersBeforeTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	policy, _ := ParseIngress("127.0.0.2/32")
-	listener := policy.Filter(raw)
+	listener := policy.Limiter().Filter(raw)
 	defer listener.Close()
 	result := make(chan string, 1)
 	go func() {
@@ -87,10 +87,11 @@ func TestIngressBoundsAndConcurrentClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listener := Ingress{}.Filter(raw)
+	limiter := Ingress{}.Limiter()
+	listener := limiter.Filter(raw)
 	defer listener.Close()
-	listener.stats.Limit = 2
-	listener.stats.PerPeer = 1
+	limiter.stats.Limit = 2
+	limiter.stats.PerPeer = 1
 	accepted := make(chan net.Conn, 4)
 	go func() {
 		for {
@@ -133,7 +134,7 @@ func TestIngressBoundsAndConcurrentClose(t *testing.T) {
 	client(1, false)
 	two := client(2, true)
 	client(3, false)
-	if s := listener.Stats(); s.Active != 2 || s.Busy != 2 || s.Denied != 0 {
+	if s := limiter.Stats(); s.Active != 2 || s.Busy != 2 || s.Denied != 0 {
 		t.Fatal(s)
 	}
 	var wg sync.WaitGroup
@@ -141,18 +142,18 @@ func TestIngressBoundsAndConcurrentClose(t *testing.T) {
 		wg.Go(func() { one.Close() })
 	}
 	wg.Wait()
-	if s := listener.Stats(); s.Active != 1 {
+	if s := limiter.Stats(); s.Active != 1 {
 		t.Fatal("released socket more than once", s)
 	}
 	again := client(1, true)
 	again.Close()
 	two.Close()
-	if s := listener.Stats(); s.Active != 0 || s.Busy != 2 {
+	if s := limiter.Stats(); s.Active != 0 || s.Busy != 2 {
 		t.Fatal(s)
 	}
-	listener.mu.Lock()
-	defer listener.mu.Unlock()
-	if len(listener.byPeer) != 0 {
+	limiter.mu.Lock()
+	defer limiter.mu.Unlock()
+	if len(limiter.byPeer) != 0 {
 		t.Fatal("inactive peer addresses retained")
 	}
 }

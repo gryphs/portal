@@ -40,10 +40,15 @@ type testClient struct {
 	identity string
 	csrf     string
 	origin   string
+	host     string
 	rev      string
 }
 
 func fixture(t *testing.T) *testClient {
+	return fixtureWithIngress(t, transport.Ingress{})
+}
+
+func fixtureWithIngress(t *testing.T, ingress transport.Ingress) *testClient {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "state", "portal.db")
 	k := vault.RandomKey()
@@ -65,7 +70,7 @@ func fixture(t *testing.T) *testClient {
 	}
 	manager := transport.NewManager(cert)
 	policy, _ := remote.ParsePolicy("127.0.0.1/32")
-	api, err := New(t.Context(), Config{DB: db, TLS: manager, SSH: policy, Version: "test"})
+	api, err := New(t.Context(), Config{DB: db, TLS: manager, SSH: policy, Version: "test", Ingress: ingress})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +80,7 @@ func fixture(t *testing.T) *testClient {
 		t.Fatal(err)
 	}
 	srv := &http.Server{Handler: api, ReadHeaderTimeout: 5 * time.Second}
-	go srv.Serve(tls.NewListener(l, manager.TLSConfig()))
+	go srv.Serve(tls.NewListener(ingress.Limiter().Filter(l), manager.TLSConfig()))
 	t.Cleanup(func() { srv.Close() })
 	trusted := x509.NewCertPool()
 	if !trusted.AppendCertsFromPEM(cert.Public) {
@@ -111,6 +116,9 @@ func (c *testClient) callWithApproval(method, path string, data any, status int,
 	}
 	if c.origin != "" {
 		req.Header.Set("Origin", c.origin)
+	}
+	if c.host != "" {
+		req.Host = c.host
 	}
 	req.Header.Set("X-Portal-CSRF", c.csrf)
 	req.Header.Set("X-Portal-Session", c.identity)
@@ -429,4 +437,61 @@ func TestDirectPeerPolicy(t *testing.T) {
 			t.Fatal(peer, w.Code)
 		}
 	}
+}
+
+func TestLocalProxy(t *testing.T) {
+	p, err := transport.ParseIngress("192.0.2.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err = p.WithProxyDomains("portal.example,second.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := fixtureWithIngress(t, p)
+	const local = "127.0.0.1"
+	web := Server{cfg: Config{Ingress: p, TLS: c.server.cfg.TLS, Web: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })}}
+	for _, tt := range []struct {
+		peer, dest, host string
+		want             int
+	}{
+		{local, local, "portal.example", 204},
+		{local, local, "SECOND.example:443", 204},
+		{local, local, "portal.example:11888", 403},
+		{local, local, "portal.example:8443", 403},
+		{local, local, "other.portal.example", 403},
+		{local, local, "portal.example.evil", 403},
+		{local, local, "127.0.0.1:11888", 403},
+		{"192.0.2.1", local, "portal.example", 403},
+		{local, "192.0.2.1", "portal.example", 403},
+		{"192.0.2.1", "192.0.2.2", "127.0.0.1:11888", 204},
+	} {
+		addr := &net.TCPAddr{IP: net.ParseIP(tt.dest), Port: 11888}
+		r := httptest.NewRequestWithContext(context.WithValue(t.Context(), http.LocalAddrContextKey, addr), "GET", testURL, nil)
+		r.RemoteAddr, r.Host = tt.peer+":5000", tt.host
+		r.Header.Set("X-Forwarded-For", local)
+		r.Header.Set("X-Forwarded-Host", "portal.example")
+		w := httptest.NewRecorder()
+		web.ServeHTTP(w, r)
+		if w.Code != tt.want || tt.want == 204 && !strings.Contains(w.Header().Get("Content-Security-Policy"), "wss://"+strings.TrimSuffix(tt.host, ":443")+";") {
+			t.Errorf("%+v: %d", tt, w.Code)
+		}
+	}
+	c.host, c.origin = "portal.example:443", "https://second.example"
+	c.call("POST", "login", nil, 403)
+	c.origin = "https://portal.example"
+	a := c.login("admin", loginPassword)
+	c.host, c.origin = "portal.example", "https://portal.example:443"
+	c.call("POST", "session/touch", nil, 200)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(ctx, "wss://127.0.0.1:11888/api/diagnostics/ws", &websocket.DialOptions{
+		Host: c.host, HTTPClient: c.http,
+		HTTPHeader:   http.Header{"Origin": {c.origin}, "Cookie": {c.cookie.Name + "=" + c.cookie.Value}},
+		Subprotocols: []string{diagnosticProtocol, "page." + a.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws.CloseNow()
 }

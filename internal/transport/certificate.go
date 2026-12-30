@@ -1,4 +1,4 @@
-// Package transport owns the single HTTPS and WSS listener. Certificate
+// Package transport owns the HTTPS and WSS listeners. Certificate
 // private keys live inside the encrypted database, never in the frontend.
 package transport
 
@@ -232,8 +232,7 @@ func (m *Manager) TLSConfig() *tls.Config {
 	}
 }
 
-// AcceptHost blocks unrecognized DNS aliases. Only SANs served by this
-// installation may be used for the HTTP Host and WebSocket Origin.
+// AcceptHost restricts direct requests to our certificate and port.
 func (m *Manager) AcceptHost(authority string) bool {
 	name, port, err := net.SplitHostPort(authority)
 	if err != nil || port != Port || name == "" {

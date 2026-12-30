@@ -88,6 +88,36 @@ func TestManagedUpgrade(t *testing.T) {
 	}
 }
 
+func TestProxyDomainUpgrade(t *testing.T) {
+	m, next, _, old := installedFixture(t)
+	ctx := t.Context()
+	domain := "ops.example.org"
+	updated, err := m.Upgrade(ctx, next, "second", Changes{ProxyDomains: &domain})
+	want := old.Config
+	want.ProxyDomains = domain
+	if err != nil || updated.Config != want || !updated.Active {
+		t.Fatal(updated, err)
+	}
+	unit, err := os.ReadFile(m.path(Unit))
+	if err != nil || !bytes.Contains(unit, []byte(" --proxy-domain="+domain)) {
+		t.Fatal("missing proxy domain", err)
+	}
+	clients := "192.0.2.0/24"
+	kept, err := m.Upgrade(ctx, "", "", Changes{Clients: &clients})
+	if err != nil || kept.Config.ProxyDomains != domain {
+		t.Fatal(kept, err)
+	}
+	empty := ""
+	cleared, err := m.Upgrade(ctx, "", "", Changes{ProxyDomains: &empty})
+	if err != nil || cleared.Config.ProxyDomains != "" || cleared.Config.Clients != clients {
+		t.Fatal(cleared, err)
+	}
+	restored, err := m.Rollback(ctx)
+	if err != nil || restored.Config != kept.Config {
+		t.Fatal(restored, err)
+	}
+}
+
 func TestUpdateFailureRestoresPriorBinaryUnitAndHistory(t *testing.T) {
 	m, next, _, old := installedFixture(t)
 	ctx := t.Context()

@@ -174,3 +174,22 @@ func TestClientNetworkFlags(t *testing.T) {
 		t.Fatal("unexpected widening")
 	}
 }
+
+func TestProxyDomainFlags(t *testing.T) {
+	c, _ := testCLI(t, "")
+	for _, action := range []string{"unit", "install", "upgrade", "configure", "run", "serve"} {
+		cfg, err := c.parse([]string{action, "--proxy-domain=Portal.Example, second.example,portal.example"})
+		if err != nil || cfg.changes.ProxyDomains == nil || *cfg.changes.ProxyDomains != "portal.example,second.example" {
+			t.Fatal(action, err)
+		}
+	}
+	cfg, err := c.parse([]string{"configure", "--proxy-domain="})
+	if err != nil || cfg.changes.ProxyDomains == nil || *cfg.changes.ProxyDomains != "" {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{" ", "127.0.0.1", "::1", "*.example", "portal.example:443", "https://portal.example", "portal.example/path", "portal.example,", "portal.example\nUser=root", "portal.example --bind=::"} {
+		if _, err := c.parse([]string{"upgrade", "--proxy-domain=" + invalid}); err == nil {
+			t.Fatal("accepted", invalid)
+		}
+	}
+}
