@@ -3,41 +3,64 @@ package linux
 import (
 	"bytes"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// Delimit variable-length sections with NUL. No remote text is evaluated as
-// shell source (including /etc/os-release).
+const factsTTL = 5 * time.Minute
+
+var bootIDPattern = regexp.MustCompile(`^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
+
+// A warm sample reads the dynamic counters once. Compare the boot identity
+// on the node so a reboot gets a complete two-point sample in the same exec.
+// No remote text, including /etc/os-release, is evaluated as shell source.
 const sampleScript = `# portal:metrics
 sep() { printf '\000'; }
 sample() {
-  head -n 1 /proc/stat
-  cat /proc/net/dev
+  IFS= read -r cpu < /proc/stat || exit 77
+  printf '%s\n' "$cpu"
+  cat /proc/net/dev || exit 77
 }
-sample
+boot=
+IFS= read -r boot < /proc/sys/kernel/random/boot_id 2>/dev/null || boot=
+if [ -n "$boot" ] && [ "$boot" = "$2" ]; then
+  printf delta
+  fresh=no
+else
+  sample
+  fresh=yes
+fi
 sep
-cat /proc/uptime
+IFS= read -r up < /proc/uptime || exit 77
+printf '%s' "$up"
 sep
-cat /proc/meminfo
+grep -E '^(MemTotal|MemAvailable|MemFree|Buffers|Cached|SwapTotal|SwapFree):' /proc/meminfo || exit 77
 sep
-cat /proc/loadavg
+IFS= read -r load < /proc/loadavg || exit 77
+printf '%s' "$load"
 sep
-uname -n
-uname -r
-uname -m
-sep
-grep -m 1 '^PRETTY_NAME=' /etc/os-release 2>/dev/null || true
-sep
-grep -c '^cpu[0-9]' /proc/stat
-grep -m 1 -E '^(model name|Hardware|Processor)[[:space:]]*:' /proc/cpuinfo 2>/dev/null || true
+if [ "$fresh" = no ] && [ "$1" = fast ]; then
+  printf cached
+  sep
+  sep
+else
+  uname -n
+  uname -r
+  uname -m
+  sep
+  grep -m 1 '^PRETTY_NAME=' /etc/os-release 2>/dev/null || :
+  sep
+  grep -c '^cpu[0-9]' /proc/stat
+  grep -m 1 -E '^(model name|Hardware|Processor)[[:space:]]*:' /proc/cpuinfo 2>/dev/null || :
+fi
 sep
 df -Plk -x tmpfs -x devtmpfs -x squashfs 2>/dev/null || df -Pk 2>/dev/null
 sep
-cat /proc/sys/kernel/random/boot_id 2>/dev/null
+printf '%s' "$boot"
 sep
-if [ "$1" = initial ]; then sleep 0.25; fi
+if [ "$fresh" = yes ]; then sleep 0.25; fi
 sample
 `
 
@@ -80,6 +103,7 @@ type Snapshot struct {
 	Mounts    []Mount    `json:"mounts"`
 	RxTotal   uint64     `json:"rxTotal"`
 	TxTotal   uint64     `json:"txTotal"`
+	factsAt   time.Time
 	bootID    string
 	ticks     counters
 }
@@ -204,15 +228,11 @@ func delta(now, prev uint64) uint64 {
 
 func parseSnapshot(data []byte, prev *Snapshot, now time.Time, elapsed time.Duration) (Snapshot, error) {
 	var s Snapshot
-	parts := bytes.Split(data, []byte{0})
+	parts := bytes.SplitN(data, []byte{0}, 11)
 	if len(parts) != 10 {
 		return s, ErrFormat
 	}
 	field := func(i int) string { return strings.TrimSpace(string(parts[i])) }
-	before, err := parseCounters(field(0))
-	if err != nil {
-		return s, err
-	}
 	after, err := parseCounters(field(9))
 	if err != nil {
 		return s, err
@@ -220,9 +240,19 @@ func parseSnapshot(data []byte, prev *Snapshot, now time.Time, elapsed time.Dura
 	s.ticks = after
 	s.bootID = field(8)
 	s.At = now
-	if prev != nil && prev.bootID == s.bootID && now.After(prev.At) && after.total > prev.ticks.total {
+	var before counters
+	if field(0) == "delta" {
+		if prev == nil || !bootIDPattern.MatchString(s.bootID) || prev.bootID != s.bootID ||
+			!now.After(prev.At) || after.total < prev.ticks.total {
+			return Snapshot{}, ErrFormat
+		}
 		before = prev.ticks
 		elapsed = now.Sub(prev.At)
+	} else {
+		before, err = parseCounters(field(0))
+		if err != nil {
+			return Snapshot{}, err
+		}
 	}
 	total := delta(after.total, before.total)
 	s.CPU = percent(delta(total, delta(after.idle, before.idle)), total)
@@ -236,20 +266,34 @@ func parseSnapshot(data []byte, prev *Snapshot, now time.Time, elapsed time.Dura
 	s.RAM, s.Swap = parseMemory(field(2))
 	s.Memory = s.RAM.Percent
 	load := strings.Fields(field(3))
-	kernel := strings.Split(field(4), "\n")
-	cpu := strings.SplitN(field(6), "\n", 2)
-	if len(load) < 4 || len(kernel) != 3 || s.RAM.Total == 0 {
+	if len(load) < 4 || s.RAM.Total == 0 {
 		return Snapshot{}, ErrFormat
 	}
-	s.Hostname, s.Kernel, s.Arch = kernel[0], kernel[1], kernel[2]
-	s.OS = strings.Trim(strings.TrimPrefix(field(5), "PRETTY_NAME="), "\"'")
-	if s.OS == "" {
-		s.OS = "Linux"
-	}
-	s.Cores = int(number(cpu[0]))
-	if len(cpu) > 1 {
-		_, v, _ := strings.Cut(cpu[1], ":")
-		s.Processor = strings.TrimSpace(v)
+	if field(4) == "cached" {
+		if field(0) != "delta" || field(5) != "" || field(6) != "" || prev == nil ||
+			prev.factsAt.IsZero() || now.Sub(prev.factsAt) > factsTTL+15*time.Second {
+			return Snapshot{}, ErrFormat
+		}
+		s.factsAt = prev.factsAt
+		s.Hostname, s.Kernel, s.Arch = prev.Hostname, prev.Kernel, prev.Arch
+		s.OS, s.Cores, s.Processor = prev.OS, prev.Cores, prev.Processor
+	} else {
+		kernel := strings.SplitN(field(4), "\n", 4)
+		cpu := strings.SplitN(field(6), "\n", 2)
+		if len(kernel) != 3 {
+			return Snapshot{}, ErrFormat
+		}
+		s.factsAt = now
+		s.Hostname, s.Kernel, s.Arch = kernel[0], kernel[1], kernel[2]
+		s.OS = strings.Trim(strings.TrimPrefix(field(5), "PRETTY_NAME="), "\"'")
+		if s.OS == "" {
+			s.OS = "Linux"
+		}
+		s.Cores = int(number(cpu[0]))
+		if len(cpu) > 1 {
+			_, v, _ := strings.Cut(cpu[1], ":")
+			s.Processor = strings.TrimSpace(v)
+		}
 	}
 	for i := range s.Load {
 		s.Load[i] = finite(load[i])
@@ -265,14 +309,21 @@ func parseSnapshot(data []byte, prev *Snapshot, now time.Time, elapsed time.Dura
 }
 
 func Collect(r Runner, prev *Snapshot) (Snapshot, error) {
-	mode := "delta"
-	if prev == nil {
-		mode = "initial"
-	}
 	start := time.Now()
-	data, err := r.Run(command(metrics, mode))
-	if err != nil {
-		return Snapshot{}, err
+	mode, boot := "initial", ""
+	if prev != nil && bootIDPattern.MatchString(prev.bootID) && start.After(prev.At) {
+		mode, boot = "delta", prev.bootID
+		if age := start.Sub(prev.factsAt); age >= 0 && age < factsTTL {
+			mode = "fast"
+		}
 	}
-	return parseSnapshot(data, prev, time.Now().UTC(), time.Since(start))
+	data, err := r.Run(command(metrics, mode, boot))
+	if err != nil {
+		return Snapshot{}, moduleError(err)
+	}
+	s, err := parseSnapshot(data, prev, time.Now().UTC(), time.Since(start))
+	if err == nil && mode != "fast" && !s.factsAt.Equal(s.At) {
+		return Snapshot{}, ErrFormat
+	}
+	return s, err
 }

@@ -121,7 +121,8 @@ func (c Command) Prepare(sshPort int) (Plan, error) {
 	p := Plan{Timeout: 25 * time.Second, Limit: 512 << 10}
 	switch c.op {
 	case metrics:
-		if n != 1 || a[0] != "initial" && a[0] != "delta" {
+		if n != 2 || !(a[0] == "initial" && a[1] == "" ||
+			(a[0] == "delta" || a[0] == "fast") && bootIDPattern.MatchString(a[1])) {
 			return Plan{}, ErrInput
 		}
 		script, p.Timeout = sampleScript, 15*time.Second

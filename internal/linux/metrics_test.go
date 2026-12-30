@@ -42,8 +42,30 @@ func TestCollectOnLinux(t *testing.T) {
 	if s.CPU < 0 || s.CPU > 100 || s.Cores == 0 || s.RAM.Total == 0 || s.Root.Total == 0 || s.Hostname == "" || s.Uptime == 0 {
 		t.Fatal("missing or invalid live metrics")
 	}
-	if _, err := Collect(r, &s); err != nil {
-		t.Fatal(err)
+	if !bootIDPattern.MatchString(s.bootID) {
+		t.Log("no usable boot ID; full samples only")
+		return
+	}
+	warm, err := Collect(r, &s)
+	if err != nil || warm.factsAt != s.factsAt || warm.Kernel != s.Kernel || warm.OS != s.OS || warm.Cores != s.Cores ||
+		!warm.At.After(s.At) || warm.Root.Total == 0 || warm.RAM.Total == 0 {
+		t.Fatal("warm metadata or dynamic counters", err)
+	}
+	s.factsAt = s.factsAt.Add(-factsTTL)
+	s.Hostname = "old metadata"
+	refresh, err := Collect(r, &s)
+	if err != nil || refresh.factsAt != refresh.At || refresh.Hostname != warm.Hostname {
+		t.Fatal("expired metadata", err)
+	}
+	// A mismatched boot must produce a full two-point measurement in one
+	// request. No change to the test host or its real boot ID is needed.
+	s = refresh
+	s.bootID = "00000000-0000-0000-0000-000000000000"
+	s.ticks.total = ^uint64(0)
+	s.Hostname = "previous boot"
+	reboot, err := Collect(r, &s)
+	if err != nil || reboot.factsAt != reboot.At || reboot.bootID != warm.bootID || reboot.Hostname != warm.Hostname {
+		t.Fatal("reused metadata across simulated reboot", err)
 	}
 }
 
@@ -75,5 +97,35 @@ func TestSnapshotParser(t *testing.T) {
 	}
 	if finite("NaN") != 0 || finite("-Inf") != 0 || delta(1, 2) != 0 {
 		t.Fatal("nonfinite or reset")
+	}
+}
+
+func TestMetricDeltaAndFallback(t *testing.T) {
+	const boot = "11111111-2222-3333-4444-555555555555"
+	at := time.Now().Add(-20 * time.Second)
+	prev := &Snapshot{bootID: boot, factsAt: at, Hostname: "host", Cores: 4, ticks: counters{1000, 850, 100, 200}}
+	prev.At = at
+	fields := []string{"delta", "20.1 0", "MemTotal: 42 kB\nMemAvailable: 32 kB", "1 2 3 4/50", "cached", "", "",
+		"/dev/vda 40 20 20 50% /", boot, "cpu 120 0 55 925\neth0: 200 0 0 0 0 0 0 0 600"}
+	parse := func() (Snapshot, error) {
+		return parseSnapshot([]byte(strings.Join(fields, "\x00")), prev, at.Add(20*time.Second), time.Second)
+	}
+	s, err := parse()
+	if err != nil || s.CPU != 25 || s.Rx != 5 || s.Tx != 20 || s.Hostname != "host" || s.Processes != 50 || s.Root.Percent != 50 {
+		t.Fatal("incorrect delta", err)
+	}
+	fields[8] = "00000000-2222-3333-4444-555555555555"
+	if _, err := parse(); !errors.Is(err, ErrFormat) {
+		t.Fatal("mismatched boot accepted")
+	}
+	fields[8] = boot
+	r := &stub{data: strings.Join(fields, "\x00")}
+	prev.factsAt = at.Add(-factsTTL)
+	if _, err := Collect(r, prev); !errors.Is(err, ErrFormat) || r.input != "delta\n"+boot+"\n" {
+		t.Fatal("expired facts accepted", err)
+	}
+	prev.bootID = "unexpected\ninput"
+	if _, err := Collect(r, prev); !errors.Is(err, ErrFormat) || r.input != "initial\n\n" {
+		t.Fatal("untrusted boot identity sent back", err)
 	}
 }
