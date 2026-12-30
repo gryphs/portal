@@ -18,6 +18,9 @@ func TestVerifiedTransfers(t *testing.T) {
 			name := fmt.Sprintf("/test-%d", i)
 			size := int64(len(data))
 			want := digest(data)
+			if _, err := UploadVerified(ctx, c, name, bytes.NewReader(data), size, ""); !errors.Is(err, ErrInput) {
+				t.Fatal("missing confirmation digest", err)
+			}
 			if _, err := UploadVerified(ctx, c, name, bytes.NewReader(data), size, strings.Repeat("a", 64)); !errors.Is(err, ErrVerification) {
 				t.Fatal("mismatch", err)
 			}

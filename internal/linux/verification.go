@@ -64,7 +64,7 @@ func readDigest(ctx context.Context, c *sftp.Client, path, version string) (Chec
 	}
 	// An opened handle and the current path must still describe the file
 	// whose metadata the UI selected. No recursive traversal or shell command.
-	current, err := c.Lstat(path)
+	current, err := checkedStat(c, path)
 	if err != nil || fileInfo(path, current).Version != info.Version {
 		return Checksum{}, ErrChanged
 	}
@@ -76,7 +76,7 @@ func readDigest(ctx context.Context, c *sftp.Client, path, version string) (Chec
 
 // UploadVerified checks both the inbound stream and an independent read of
 // the temporary SFTP file. Only a verified file may acquire its final name.
-// Older clients can omit the browser hash. Remote read-back remains mandatory.
+// The browser digest is part of the confirmed intent and cannot be omitted.
 func UploadVerified(ctx context.Context, c *sftp.Client, path string, r io.Reader, size int64, expected string) (string, error) {
 	if !mutable(path) {
 		return "", ErrProtected
@@ -84,7 +84,7 @@ func UploadVerified(ctx context.Context, c *sftp.Client, path string, r io.Reade
 	if size < 0 || size > MaxTransfer {
 		return "", ErrTooLarge
 	}
-	if expected != "" && !IsSHA256(expected) {
+	if !IsSHA256(expected) {
 		return "", ErrInput
 	}
 	if err := ctx.Err(); err != nil {
@@ -102,7 +102,7 @@ func UploadVerified(ctx context.Context, c *sftp.Client, path string, r io.Reade
 			return ErrFileOperation
 		}
 		digest = hex.EncodeToString(stream.Sum(nil))
-		if expected != "" && expected != digest {
+		if expected != digest {
 			return ErrVerification
 		}
 		return ctx.Err()
@@ -120,7 +120,7 @@ func UploadVerified(ctx context.Context, c *sftp.Client, path string, r io.Reade
 		}
 		return ctx.Err()
 	}
-	if err := publishVerified(c, path, nil, "", write, verify); err != nil {
+	if err := publishVerified(c, path, size, nil, "", write, verify); err != nil {
 		return "", err
 	}
 	return digest, nil

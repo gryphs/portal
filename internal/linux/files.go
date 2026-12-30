@@ -35,6 +35,7 @@ var (
 	ErrExists        = errors.New("remote item already exists")
 	ErrFileOperation = errors.New("remote file operation failed")
 	ErrSpecialMode   = fmt.Errorf("%w: special permission bits", ErrProtected)
+	ErrAttributes    = fmt.Errorf("%w: unverified SFTP attributes", ErrProtected)
 	validMode        = regexp.MustCompile(`^[0-7]{3}$`)
 )
 
@@ -116,6 +117,30 @@ func fileErr(err error) error {
 	default:
 		return ErrFileOperation
 	}
+}
+
+// Losing the acknowledgement to a final SFTP operation is different
+// from a negative status reply. Do not encourage retrying a possible write.
+func mutationReply(err error) error {
+	var status *sftp.StatusError
+	if errors.Is(err, sftp.ErrSSHFxConnectionLost) || errors.Is(err, sftp.ErrSSHFxNoConnection) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.ErrClosedPipe) ||
+		errors.As(err, &status) && (status.FxCode() == sftp.ErrSSHFxConnectionLost || status.FxCode() == sftp.ErrSSHFxNoConnection) {
+		return ErrUncertain
+	}
+	return fileErr(err)
+}
+
+const permissionBits = os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky
+
+func verifyMode(fi os.FileInfo, err error, want os.FileMode) error {
+	if err != nil {
+		return ErrUncertain
+	}
+	if fi.Mode()&(permissionBits|os.ModeType) != want {
+		return ErrPartial
+	}
+	return nil
 }
 
 func DirectoryList(ctx context.Context, c *sftp.Client, p string) (Directory, error) {
@@ -289,7 +314,11 @@ func checkedStat(c *sftp.Client, p string) (os.FileInfo, error) {
 		checked = make(chan error, 1)
 		go func() {
 			physical, err := c.RealPath(dir)
-			if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				// Only the leaf may be absent. A missing parent must not
+				// satisfy absent() even if LSTAT also returned ENOENT.
+				checked <- ErrChanged
+			} else if err != nil {
 				checked <- fileErr(err)
 			} else if physical != dir {
 				checked <- ErrProtected
@@ -367,7 +396,7 @@ func ChangeFile(c *sftp.Client, a FileChange) error {
 	switch a.Action {
 	case "mkdir":
 		if err := c.Mkdir(a.Path); err != nil {
-			return fileErr(err)
+			return mutationReply(err)
 		}
 		// Check the newly created leaf before a path-based SETSTAT. Do not
 		// remove an unknown replacement or clear an inherited setgid bit.
@@ -375,19 +404,21 @@ func ChangeFile(c *sftp.Client, a FileChange) error {
 		if err != nil || !fi.IsDir() || fi.Mode()&(os.ModeSetuid|os.ModeSticky) != 0 {
 			return ErrPartial
 		}
-		if err := c.Chmod(a.Path, 0700|(fi.Mode()&os.ModeSetgid)); err != nil {
+		mode := 0700 | (fi.Mode() & os.ModeSetgid)
+		if err := c.Chmod(a.Path, mode); err != nil {
 			return ErrPartial
 		}
-		return nil
+		fi, err = checkedStat(c, a.Path)
+		return verifyMode(fi, err, os.ModeDir|mode)
 	case "create":
 		return publish(c, a.Path, strings.NewReader(a.Content), int64(len(a.Content)), nil, "")
 	case "rename":
-		return fileErr(c.Rename(a.Path, a.Target))
+		return mutationReply(c.Rename(a.Path, a.Target))
 	case "delete":
 		if info.Kind == "dir" {
-			return fileErr(c.RemoveDirectory(a.Path))
+			return mutationReply(c.RemoveDirectory(a.Path))
 		}
-		return fileErr(c.Remove(a.Path))
+		return mutationReply(c.Remove(a.Path))
 	case "chmod":
 		mode, _ := strconv.ParseUint(a.Mode, 8, 32)
 		if info.Kind == "file" {
@@ -402,33 +433,25 @@ func ChangeFile(c *sftp.Client, a FileChange) error {
 			if err != nil || fileInfo(a.Path, opened).Version != info.Version {
 				return ErrChanged
 			}
-			return fileErr(f.Chmod(os.FileMode(mode)))
+			if err := f.Chmod(os.FileMode(mode)); err != nil {
+				return mutationReply(err)
+			}
+			after, err := f.Stat()
+			return verifyMode(after, err, os.FileMode(mode))
 		}
-		return fileErr(c.Chmod(a.Path, os.FileMode(mode)))
+		if err := c.Chmod(a.Path, os.FileMode(mode)); err != nil {
+			return mutationReply(err)
+		}
+		after, err := checkedStat(c, a.Path)
+		return verifyMode(after, err, os.ModeDir|os.FileMode(mode))
 	case "edit":
 		return publish(c, a.Path, strings.NewReader(a.Content), int64(len(a.Content)), &info, a.Digest)
 	}
 	return ErrInput
 }
 
-// Upload accepts only new files. A temporary file in the same directory is
-// restricted before the first byte is written. Version 3 RENAME is used for
-// new files, POSIX replacement only for a verified text edit.
-func Upload(c *sftp.Client, p string, r io.Reader, size int64) error {
-	if !mutable(p) {
-		return ErrProtected
-	}
-	if size < 0 || size > MaxTransfer {
-		return ErrTooLarge
-	}
-	if err := absent(c, p); err != nil {
-		return err
-	}
-	return publish(c, p, r, size, nil, "")
-}
-
 func publish(c *sftp.Client, p string, r io.Reader, size int64, previous *FileInfo, expect string) error {
-	return publishVerified(c, p, previous, expect, func(f *sftp.File) error {
+	return publishVerified(c, p, size, previous, expect, func(f *sftp.File) error {
 		n, err := io.Copy(f, io.LimitReader(r, size+1))
 		if err != nil || n != size {
 			return ErrFileOperation
@@ -441,21 +464,39 @@ func publish(c *sftp.Client, p string, r io.Reader, size int64, previous *FileIn
 // data is written before mode 0600 is set. Only an explicit edit is allowed
 // to replace an existing target. Failures remove the unpublished name while
 // the transport is still available.
-func publishVerified(c *sftp.Client, p string, previous *FileInfo, expect string, write func(*sftp.File) error, verify func(string) error) error {
+func publishVerified(c *sftp.Client, p string, size int64, previous *FileInfo, expect string, write func(*sftp.File) error, verify func(string) error) error {
 	tmp := path.Join(path.Dir(p), ".portal-"+rand.Text()+".tmp")
 	f, err := c.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL)
 	if err != nil {
 		return fileErr(err)
 	}
 	published := false
+	var staged os.FileInfo
 	defer func() {
-		if !published {
+		if published {
+			return
+		}
+		// Best effort only. Never intentionally clean up a different
+		// object if a concurrent process has replaced the temporary path.
+		if staged == nil {
+			staged, _ = f.Stat()
 			f.Close()
+		}
+		if staged == nil || !staged.Mode().IsRegular() {
+			return
+		}
+		if current, err := checkedStat(c, tmp); err == nil && fileInfo(tmp, current).Version == fileInfo(tmp, staged).Version {
 			c.Remove(tmp)
 		}
 	}()
 	if err := f.Chmod(0600); err != nil {
 		return fileErr(err)
+	}
+	// Some servers acknowledge an attribute request without applying it.
+	// Inspect the open handle before sending even the first content byte.
+	initial, err := f.Stat()
+	if verifyMode(initial, err, 0600) != nil || initial.Size() != 0 {
+		return ErrAttributes
 	}
 	if err := write(f); err != nil {
 		return err
@@ -488,10 +529,16 @@ func publishVerified(c *sftp.Client, p string, previous *FileInfo, expect string
 			return fileErr(err)
 		}
 	}
-	staged, err := f.Stat()
-	if err != nil || !staged.Mode().IsRegular() {
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() != size {
 		return ErrChanged
 	}
+	actual := fileInfo(tmp, info)
+	if previous == nil && actual.Mode != "600" || previous != nil &&
+		(actual.Mode != previous.Mode || actual.UID != previous.UID || actual.GID != previous.GID) {
+		return ErrAttributes
+	}
+	staged = info
 	if err := f.Close(); err != nil {
 		return fileErr(err)
 	}
@@ -519,7 +566,7 @@ func publishVerified(c *sftp.Client, p string, previous *FileInfo, expect string
 		err = c.Rename(tmp, p)
 	}
 	if err != nil {
-		return fileErr(err)
+		return mutationReply(err)
 	}
 	published = true
 	return nil

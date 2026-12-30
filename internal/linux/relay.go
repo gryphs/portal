@@ -101,7 +101,7 @@ func Relay(ctx context.Context, source, destination *sftp.Client, from, to, vers
 		}
 		// Abort when the original path was replaced or its size, timestamp,
 		// permissions or owner changed during the transfer.
-		now, err := source.Lstat(from)
+		now, err := checkedStat(source, from)
 		if err != nil || fileInfo(from, now).Version != version {
 			return ErrChanged
 		}
@@ -110,7 +110,7 @@ func Relay(ctx context.Context, source, destination *sftp.Client, from, to, vers
 		}
 		return ctx.Err()
 	}
-	if err := publishVerified(destination, to, nil, "", write, verify); err != nil {
+	if err := publishVerified(destination, to, info.Size, nil, "", write, verify); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(sum.Sum(nil)), nil

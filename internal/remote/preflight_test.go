@@ -94,6 +94,10 @@ func TestFileAuthorizationBindsPayloadAndBothEnds(t *testing.T) {
 			_, err := c.Upload("/new", strings.NewReader("hello"), 5, "")
 			return err
 		}},
+		{linux.UploadChange("/new", 5, version), func(_ context.Context, c *Tools) error {
+			_, err := c.Upload("/new", strings.NewReader("hello"), 5, strings.Repeat("b", 64))
+			return err
+		}},
 		{src, func(ctx context.Context, c *Tools) error {
 			return p.Tools(ctx, "other", 1, dst, func(_ context.Context, d *Tools) error {
 				_, err := c.Relay(d, "/other", "/to", version, nil)

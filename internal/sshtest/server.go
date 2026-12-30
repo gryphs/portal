@@ -81,7 +81,7 @@ func WithPrompt(t testing.TB, exec ExecFunc, prompt string) *Server {
 		Port:        listener.Addr().(*net.TCPAddr).Port,
 		Fingerprint: ssh.FingerprintSHA256(host.PublicKey()),
 		PrivateKey:  string(pem.EncodeToMemory(private)), EncryptedKey: string(pem.EncodeToMemory(encrypted)),
-		prompt: prompt, exec: exec, files: sftp.InMemHandler(), conns: map[net.Conn]bool{},
+		prompt: prompt, exec: exec, files: Files(), conns: map[net.Conn]bool{},
 	}
 	config := &ssh.ServerConfig{
 		PasswordCallback: func(m ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {

@@ -122,6 +122,9 @@ func (t *Tools) ChangeFile(a linux.FileChange) error {
 }
 
 func (t *Tools) Upload(path string, r io.Reader, size int64, expected string) (sum string, err error) {
+	if !linux.IsSHA256(expected) {
+		return "", linux.ErrProtected
+	}
 	err = t.sftp(t.ctx, linux.Write, true, linux.UploadChange(path, size, expected), func(c *sftp.Client) error {
 		var e error
 		sum, e = linux.UploadVerified(t.ctx, c, path, r, size, expected)

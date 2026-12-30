@@ -214,7 +214,7 @@ func stagedFile(to string, size int64, edit *linux.FileInfo, verify bool) []stri
 	commands := []string{
 		"REALPATH / LSTAT  " + name,
 		"OPEN  <同目录随机临时文件>  CREATE | EXCL | WRITE",
-		"FSETSTAT  <临时文件句柄>  0600",
+		"FSETSTAT / FSTAT  <临时文件句柄>  确认权限 0600 和大小为零",
 	}
 	if size >= 0 {
 		commands = append(commands, fmt.Sprintf("WRITE  <临时文件句柄>  %d 字节", size))
@@ -224,7 +224,7 @@ func stagedFile(to string, size int64, edit *linux.FileInfo, verify bool) []stri
 	if edit != nil {
 		commands = append(commands, "OPEN / FSTAT / READ  "+name+"  核对原内容", fmt.Sprintf("FSETSTAT  <临时文件句柄>  UID %d / GID %d（如需） · 0%s", edit.UID, edit.GID, edit.Mode))
 	}
-	commands = append(commands, "fsync@openssh.com（如支持） / FSTAT / CLOSE")
+	commands = append(commands, "fsync@openssh.com（如支持） / FSTAT / CLOSE  核对大小、权限和属主")
 	if verify {
 		commands = append(commands, "OPEN / FSTAT / READ  <临时文件>  回读校验 SHA-256")
 	}
@@ -234,7 +234,7 @@ func stagedFile(to string, size int64, edit *linux.FileInfo, verify bool) []stri
 	} else {
 		commands = append(commands, "RENAME  <临时文件> → "+name+"  不覆盖")
 	}
-	return append(commands, "REMOVE  <未发布的临时文件>（失败时尝试清理）")
+	return append(commands, "失败时尝试核对并清理临时文件 · LSTAT / REMOVE（库在失败后可能尝试 RMDIR）")
 }
 
 func filePreview(a linux.FileChange) previewWork {
@@ -252,7 +252,7 @@ func filePreview(a linux.FileChange) previewWork {
 		case "mkdir":
 			p.Title = "新建目录"
 			p.Impact = "仅新建此目录，设为 0700 并保留继承的 setgid。初始权限取决于节点。"
-			p.Commands = append(p.Commands, "MKDIR  "+name, "REALPATH / LSTAT  "+name, "SETSTAT  "+name+"  0700（保留继承的 setgid）")
+			p.Commands = append(p.Commands, "MKDIR  "+name, "REALPATH / LSTAT  "+name, "SETSTAT  "+name+"  0700（保留继承的 setgid）", "REALPATH / LSTAT  "+name+"  核对权限")
 		case "create", "edit":
 			size := int64(len(a.Content))
 			p.field("新内容大小", fmt.Sprintf("%d 字节", size))
@@ -275,9 +275,9 @@ func filePreview(a linux.FileChange) previewWork {
 			p.field("权限", "0"+info.Mode+" → 0"+a.Mode)
 			p.Impact = "仅修改此对象的访问权限。请检查是否扩大了其他用户的访问范围。"
 			if info.Kind == "file" {
-				p.Commands = append(p.Commands, "OPEN / FSTAT  "+name, "FSETSTAT  <已核对的文件句柄>  0"+a.Mode)
+				p.Commands = append(p.Commands, "OPEN / FSTAT  "+name, "FSETSTAT  <已核对的文件句柄>  0"+a.Mode, "FSTAT / CLOSE  核对权限")
 			} else {
-				p.Commands = append(p.Commands, "SETSTAT  "+name+"  0"+a.Mode)
+				p.Commands = append(p.Commands, "SETSTAT  "+name+"  0"+a.Mode, "REALPATH / LSTAT  "+name+"  核对权限")
 			}
 		case "delete":
 			p.ConfirmLabel = "确认永久删除"
@@ -288,6 +288,9 @@ func filePreview(a linux.FileChange) previewWork {
 				op = "RMDIR"
 			}
 			p.Commands = append(p.Commands, op+"  "+name)
+			if info.Kind != "dir" {
+				p.Commands = append(p.Commands, "REMOVE 失败后，SFTP 库还可能尝试 RMDIR / STAT  "+name)
+			}
 		}
 		return p, nil
 	}

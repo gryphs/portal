@@ -17,7 +17,7 @@ func TestVerifiedRelay(t *testing.T) {
 			for _, size := range []int{0, 55, transferBlock*3 + 10517} {
 				data := bytes.Repeat([]byte{0x85, 0, 0x82, 0x41}, size/4)
 				from, to := "/data.bin", "/copy.bin"
-				if err := Upload(src, from, bytes.NewReader(data), int64(len(data))); err != nil {
+				if err := seedFile(src, from, bytes.NewReader(data), int64(len(data))); err != nil {
 					t.Fatal(err)
 				}
 				stat, err := src.Lstat(from)
@@ -73,7 +73,7 @@ func TestVerifiedRelay(t *testing.T) {
 func TestRelayRefusesChangedSource(t *testing.T) {
 	testFiles(t, func(src *sftp.Client) {
 		testFiles(t, func(dst *sftp.Client) {
-			if err := Upload(src, "/source", strings.NewReader("abc"), 3); err != nil {
+			if err := seedFile(src, "/source", strings.NewReader("abc"), 3); err != nil {
 				t.Fatal(err)
 			}
 			fi, _ := src.Lstat("/source")
