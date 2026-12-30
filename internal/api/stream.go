@@ -16,8 +16,17 @@ type streamOutput struct {
 	ring                []byte
 	head, offered, tail uint64
 	changed             chan struct{}
+	flight              flight
 	ended               bool
 	status              int
+}
+
+// On reattach keep the byte positions, but discard measurements from the old
+// network path. The sender and reader of the previous socket have both left.
+func (s *streamOutput) attach(wire *terminalWire) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.flight = flight{wire: wire}
 }
 
 func (s *streamOutput) changedLocked() {
@@ -92,6 +101,7 @@ func (s *streamOutput) acknowledge(offset int) bool {
 		clear(s.ring[s.head%terminalWindow:][:first])
 		clear(s.ring[:count-first])
 		s.head = pos
+		s.flight.parsed(pos)
 		s.changedLocked()
 	}
 	return true
@@ -116,10 +126,19 @@ func (s *streamOutput) read(ctx context.Context, offset uint64, b []byte) (n, ex
 			return 0, 0, errInput
 		}
 		if offset < s.tail {
-			n = min(len(b), int(s.tail-offset))
+			room := s.flight.room(int(offset - s.head))
+			if room == 0 {
+				s.flight.limited = true
+				if err := s.waitLocked(ctx); err != nil {
+					return 0, 0, err
+				}
+				continue
+			}
+			n = min(len(b), int(s.tail-offset), room)
 			k := copy(b[:n], s.ring[offset%terminalWindow:])
 			copy(b[k:n], s.ring)
 			s.offered = max(s.offered, offset+uint64(n))
+			s.flight.sent(offset + uint64(n))
 			s.mu.Unlock()
 			return n, 0, nil
 		}

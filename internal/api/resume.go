@@ -184,7 +184,7 @@ func (p *protectedPTY) serve(ws *websocket.Conn, wire chan struct{}, offset uint
 	ctx, detach := context.WithCancel(p.ctx)
 	defer detach()
 	ws.SetReadLimit(32 << 10)
-	msg := map[string]any{"type": "ready", "id": p.record.info.ID, "resumed": secret == "", "grace": int(resumeGrace.Seconds())}
+	msg := map[string]any{"type": "ready", "id": p.record.info.ID, "resumed": secret == "", "grace": int(resumeGrace.Seconds()), "codec": outputCodec}
 	if secret != "" {
 		msg["secret"] = secret
 	}
@@ -195,16 +195,19 @@ func (p *protectedPTY) serve(ws *websocket.Conn, wire chan struct{}, offset uint
 	secret = ""
 	ready = true
 	p.record.detachedUntil.Store(0)
+	transport := &terminalWire{ws: ws}
+	p.stream.attach(transport)
+	defer p.stream.attach(nil)
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		defer detach()
-		if p.server.readTerminal(ctx, ws, p.shell, p.stdin, p.record, p.stream.acknowledge) {
+		if p.server.readTerminal(ctx, transport, p.shell, p.stdin, p.record, p.stream.acknowledge) {
 			// Explicit close, revocation and protocol violations never detach.
 			p.cancel()
 		}
 	})
-	wg.Go(func() { keepTerminal(ctx, ws, detach, p.record) })
-	p.pump(ctx, ws, offset)
+	wg.Go(func() { transport.keep(ctx, detach, p.record) })
+	p.pump(ctx, transport, offset)
 	detach()
 	// SSH stdin can be blocked while a remote program is not reading.
 	// A stuck writer must not outlive the session or overlap its successor.
@@ -213,22 +216,19 @@ func (p *protectedPTY) serve(ws *websocket.Conn, wire chan struct{}, offset uint
 	watchdog.Stop()
 }
 
-func (p *protectedPTY) pump(ctx context.Context, ws *websocket.Conn, offset uint64) {
-	buf := make([]byte, 32<<10)
+func (p *protectedPTY) pump(ctx context.Context, wire *terminalWire, offset uint64) {
+	buf := make([]byte, terminalFrame)
 	defer clear(buf)
 	for {
 		n, code, err := p.stream.read(ctx, offset, buf)
 		if errors.Is(err, io.EOF) {
-			sendControl(ctx, ws, map[string]any{"type": "exit", "code": code})
+			sendControl(ctx, wire.ws, map[string]any{"type": "exit", "code": code})
 			return
 		}
 		if err != nil {
 			return
 		}
-		write, stop := context.WithTimeout(ctx, 10*time.Second)
-		err = ws.Write(write, websocket.MessageBinary, buf[:n])
-		stop()
-		if err != nil {
+		if err := wire.write(ctx, buf[:n]); err != nil {
 			return
 		}
 		offset += uint64(n)

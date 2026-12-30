@@ -36,6 +36,7 @@ function add(component,root,extras=[]){
 const goLicenses={
   'github.com/boombuler/barcode':'MIT',
   'github.com/coder/websocket':'ISC',
+  'github.com/klauspost/compress':'BSD-3-Clause',
   'github.com/kr/fs':'BSD-3-Clause',
   'github.com/pkg/sftp':'BSD-2-Clause',
   'github.com/pquerna/otp':'Apache-2.0',

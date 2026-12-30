@@ -4,6 +4,7 @@ go 1.26.5
 
 require (
 	github.com/coder/websocket v1.8.17
+	github.com/klauspost/compress v1.21.0
 	github.com/pkg/sftp v1.13.13
 	github.com/pquerna/otp v1.5.0
 	go.etcd.io/bbolt v1.5.1
