@@ -12,8 +12,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"portal/internal/identity"
 	"portal/internal/inventory"
 	"portal/internal/linux"
 	"portal/internal/remote"
@@ -97,6 +99,71 @@ func TestWriteNeedsMatchingConfirmationOnly(t *testing.T) {
 			t.Fatal("sensitive audit data")
 		}
 	}
+}
+
+func TestToolRoutesAfterProofTimeout(t *testing.T) {
+	c := fixture(t)
+	login := c.login("admin", loginPassword)
+	host := c.addHost(sshtest.New(t, fixtureCommand))
+	dest := c.addNamedHost("web-02", sshtest.New(t, fixtureCommand))
+	version := strings.Repeat("a", 64)
+	// Advance only the in-process HTTP handler's clock. Leave the external
+	// SSH fixture and its timers alone. Stale revisions let us observe the
+	// node guard after session authorization, without any real network I/O.
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(time.Until(login.VerifiedAt.Add(identity.ProofTimeout + time.Second)))
+		if session, err := c.server.auth.Lookup(c.cookie.Value); err != nil || session.Fresh(time.Now()) {
+			t.Fatal("expected a live session outside the proof window")
+		}
+		call := func(method, feature, body, revision string, status int, code string) {
+			t.Helper()
+			id := host.ID
+			if feature == "refresh" {
+				id = "missing" // Refresh accepts no revision. Stop at the sampler lookup.
+			}
+			req := httptest.NewRequest(method, testURL+"/api/hosts/"+id+"/"+feature, strings.NewReader(body))
+			req.RemoteAddr = "127.0.0.1:2345"
+			req.AddCookie(c.cookie)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Origin", testURL)
+			req.Header.Set("X-Portal-Session", login.ID)
+			req.Header.Set("X-Portal-CSRF", login.CSRF)
+			req.Header.Set("X-Portal-Revision", revision)
+			if feature == "files/upload?path=/new" {
+				req.Header.Set("Content-Type", "application/octet-stream")
+				req.Header.Set("X-Portal-SHA256", version)
+			}
+			rec := httptest.NewRecorder()
+			// Exercise the real registered route and its session middleware.
+			// The listening server's lifecycle belongs to the outer clock.
+			c.server.mux.ServeHTTP(rec, req)
+			var result problem
+			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != status || result.Code != code {
+				t.Fatalf("%s %s returned %d %q, want %d %q", method, feature, rec.Code, result.Code, status, code)
+			}
+		}
+		for _, path := range []string{"services", "services/detail?name=nginx.service", "processes", "processes/detail?pid=1",
+			"logs?source=system&limit=1&priority=3", "security", "firewall", "files?path=/", "files/text?path=/file",
+			"files/checksum?path=/file&version=" + version, "files/download?path=/file"} {
+			call("GET", path, "", "0", 409, "conflict")
+		}
+		call("POST", "disk", `{"path":"/","kind":"usage"}`, "0", 409, "conflict")
+		call("POST", "refresh", "{}", "", 404, "not_found")
+		for feature, body := range map[string]string{
+			"services":      `{"name":"nginx.service","action":"restart"}`,
+			"security/jail": `{"action":"maxretry","expected":"4","value":"5"}`,
+			"firewall":      `{"action":"add","backend":"ufw","port":443,"protocol":"tcp","policy":"allow","source":"any","family":"dual","version":"` + version + `"}`,
+			"files":         `{"action":"mkdir","path":"/new"}`,
+			"files/relay":   `{"source":"/file","destination":"/new","target":"` + dest.ID + `","targetRevision":1,"version":"` + version + `"}`,
+		} {
+			call("POST", feature+"/preview", body, "0", 409, "conflict")
+			call("POST", feature, body, "0", 409, "conflict")
+		}
+		call("POST", "files/upload/preview", `{"items":[{"path":"/new","size":1,"digest":"`+version+`"}]}`, c.rev, 200, "")
+		call("POST", "files/upload?path=/new", "x", c.rev, 403, "approval")
+		// The separate interactive ticket policy is still effective.
+		call("POST", "terminal/ticket", "{}", c.rev, 403, "verify")
+	})
 }
 
 func TestToolAccessIndependentOfRecentAuthentication(t *testing.T) {
