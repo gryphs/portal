@@ -260,3 +260,25 @@ func TestGroupAndCoreFileVisibility(t *testing.T) {
 		t.Fatal("followed group symlink")
 	}
 }
+
+func TestStartupLimitSpansFiles(t *testing.T) {
+	f := newProbeFixture(t)
+	for _, name := range []string{"a", "b", "c"} {
+		f.put("etc/cron.d/"+name, strings.Repeat("@reboot root /tmp/secret\n", 90))
+	}
+	out, s := f.run()
+	if s.Startup.Status != Partial || len(s.Startup.Items) != 128 || s.StartupFiles != 5 || s.Logins.Status != Complete || s.Listeners.Status != Complete {
+		t.Fatal("startup overflow disturbed independent sections", s.Startup.Status, s.StartupFiles)
+	}
+	if bytes.Count(out, []byte(" temporary\n")) != 129 { // 128 startup hits and one service
+		t.Fatal("per-file cap multiplied by file count")
+	}
+	calls := 0
+	rows := readEvidence(probeSection{Complete, bytes.Repeat([]byte("bad\n"), 500000)}, 3, false, func([]string) (string, string, bool) {
+		calls++
+		return "", "", false
+	})
+	if rows.Status != Invalid || calls > 32 {
+		t.Fatal("unbounded invalid row processing", calls)
+	}
+}

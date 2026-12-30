@@ -159,7 +159,7 @@ threads() {
     END {if ($0!="#exit 0" || !count) exit 1; if (partial) exit 10}'
 }
 
-startup() {
+startup_files() {
   cd -P /etc && [ "$PWD" = /etc ] || return 77
   [ ! -L cron.d ] || return 77
   count=0
@@ -194,6 +194,20 @@ startup() {
   [ "$count" -gt 0 ] || { [ "$status" = 0 ] && return 127; return 77; }
   printf 'files %s\n' "$count"
   return "$status"
+}
+
+startup() {
+  # Apply the limit across files as well as within a single file. Keep the
+  # file count and producer status even when a noisy job fills the budget.
+  produce startup_files | awk '
+    /^#exit / || !NF {next}
+    $1=="files" {print; next}
+    ++n<=128 {print}
+    END {
+      if ($0 !~ /^#exit [0-9]+$/) exit 1
+      if ($2!=0) exit $2
+      if (n>128) exit 10
+    }'
 }
 
 accounts() {

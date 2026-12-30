@@ -75,7 +75,7 @@ export const checkNotes: Record<Check['id'],string> = {
   units: '核对 systemd 中已加载的服务、主程序位置、单元文件位置及部分安全服务的失败状态。可疑服务名与主进程持续高 CPU 同时出现时升为高风险。最多 2,048 个服务。',
   enabled: '检查已启用的 systemd 服务和定时器。首次完整采集建立基线，新增项持续提示 30 分钟。',
   threads: '比较同一启动周期、PID、TID 和启动时刻的 CPU 计数。至少两个连续区间都达到单核 80%，累计满 4 分钟才提示。最多 4,096 个线程。',
-  startup: '检查 /etc/crontab、/etc/cron.d 和 /etc/rc.local 中的临时路径及下载后直接执行的特征，限 64 个文件、共 1 MiB。不会回传命令内容。',
+  startup: '检查 /etc/crontab、/etc/cron.d 和 /etc/rc.local 中的临时路径及下载后直接执行的特征。限 64 个文件、共 1 MiB，最多返回 128 个命中位置。不会回传命令内容。',
   accounts: '检查 /etc/passwd 中的 UID 0、空口令字段与部分系统账号的 shell。新增可交互账号提示 30 分钟。系统服务账号异常启用 shell 且近 15 分钟成功登录时升为高风险。只检查本地账号。',
   groups: '核对 /etc/group 和 /etc/passwd 中 root、sudo、wheel、docker、lxd 的主组和附加组成员。新增成员提示 30 分钟，同一账号近 15 分钟成功登录 SSH 时升为高风险。实际权限取决于节点授权配置。',
   permissions: '检查 /etc 下账号、授权、SSH、系统服务和启动路径的所有者与模式位。只读元数据，未分析 ACL、继承权限或其他路径。',
@@ -101,7 +101,7 @@ export function explain({rule,count,value}:Finding):Rule {
     case 'ssh.volume': return ['多个来源集中认证失败','15 分钟内共失败 '+count+' 次','对照来源分布和认证日志，排查批量重试或异常登录活动。']
     case 'ssh.rootPassword': return ['Root 使用密码登录','15 分钟内成功 '+count+' 次','确认高权限登录经过授权，并核对来源与时段。']
     case 'ssh.empty': return ['SSH 允许空密码','全局配置允许空密码认证','核对密码认证与账号策略，确认实际匹配的 SSH 规则。']
-    case 'ssh.root': return ['允许 Root 直接登录','全局配置未限制 Root 登录方式','确认管理入口确有需要，核对授权的维护账号和密钥。']
+    case 'ssh.root': return ['允许 Root 直接登录','全局配置中 PermitRootLogin 为 yes','确认管理入口确有需要，核对授权的维护账号和密钥。']
     case 'service.temporary': return ['服务主程序位于临时目录','可执行文件位于 /tmp、/var/tmp 或 /dev/shm','核对服务来源、归属用户及近期部署记录，确认该运行位置是否符合预期。']
     case 'service.fragment': return ['服务定义位于临时目录','systemd 单元文件路径指向临时目录','检查单元文件路径、所有者和安装来源。']
     case 'service.miner': return ['服务主程序名称可疑','文件名命中挖矿或异常进程特征','核对文件来源与实际用途，并结合 CPU 用量判断。仅名称命中不能确认入侵。']

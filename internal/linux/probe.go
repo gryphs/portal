@@ -177,7 +177,15 @@ func readEvidence[T any](p probeSection, limit int, required bool, parse func([]
 		return e
 	}
 	seen := map[string]bool{}
+	remaining := 2*limit + 16
 	for line := range bytes.SplitSeq(p.data, []byte{'\n'}) {
+		// Cap work even for a malformed peer sending a flood of empty,
+		// duplicate or rejected rows inside an otherwise bounded frame.
+		if remaining == 0 {
+			e.Status = Partial
+			break
+		}
+		remaining--
 		if len(line) == 0 {
 			continue
 		}
