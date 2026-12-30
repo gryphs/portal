@@ -83,6 +83,7 @@ export function Console({ session: me, light, toggle, logout, signedOut, showRec
   const alarms=useAlertSummary()
   const pendingAlerts=alarms.data?.pending??0
   const hosts = useMemo(() => fleet.data || [], [fleet.data])
+  const highRiskHosts = hosts.filter(h=>h.security?.level==='high'&&!h.security.stale).length
   useEffect(()=>{
     if(fleet.isSuccess)transfers.reconcile(hosts.filter(h=>canManage(me.profile,h.id)))
   },[transfers,fleet.isSuccess,hosts,me.profile])
@@ -209,8 +210,9 @@ export function Console({ session: me, light, toggle, logout, signedOut, showRec
               {available.map(id=>{
                 const Icon = icons[id]
                 const current = id===page || (id==='hosts' && page==='detail')
-                const badge = id==='terminal' ? termCount : id==='hosts' ? hosts.length : id==='alerts'?pendingAlerts:0
-                const item=<button type="button" key={id} className={cx('nav-item',current && 'nav-current',id==='alerts'&&badge>0&&'alerts-pending')} onClick={()=>go(id)}
+                const badge = id==='terminal' ? termCount : id==='hosts' ? hosts.length : id==='alerts'?pendingAlerts:id==='security'?highRiskHosts:0
+                const item=<button type="button" key={id} className={cx('nav-item',current && 'nav-current',(id==='alerts'||id==='security')&&badge>0&&'alerts-pending')} onClick={()=>go(id)}
+                  title={id==='security'&&badge>0?badge+' 个节点有高风险线索':undefined}
                   aria-current={current?'page':undefined} aria-label={pageNames[id]}>
                   <Icon/><span>{pageNames[id]}</span>{badge>0 && <small>{badge}</small>}
                 </button>

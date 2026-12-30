@@ -14,7 +14,7 @@ const labels:Record<string,string>={
   'auth.password':'密码验证','auth.otp':'动态口令验证','auth.recovery':'使用恢复码','access.denied':'访问受限','audit.verify':'校验审计链','audit.export':'导出审计记录',
   'user.create':'创建成员','user.expiry':'修改访问期限','user.access':'修改权限','user.delete':'删除成员','user.disable':'停用成员','user.password':'修改密码','user.password.local':'本机重设密码','user.recover.local':'本机恢复账号',
   'mfa.policy':'调整两步验证策略','mfa.recovery':'重新生成恢复码','mfa.enable':'开启两步验证','mfa.disable':'关闭两步验证','host.probe':'获取指纹','host.create':'添加节点','host.update':'更新节点','host.rotate':'更换凭据','host.delete':'移除节点',
-  'service.update':'受管服务更新',
+  'service.update':'受管服务更新','security.probe':'手动安全探测',
   'alert.open':'触发告警','alert.resolve':'结束告警','alert.acknowledge':'确认告警','alert.rules':'修改告警规则','alert.mute':'设置维护静默','alert.unmute':'取消维护静默',
   'snippet.create':'新建个人命令','snippet.update':'编辑个人命令','snippet.delete':'删除个人命令',
   'workspace.save':'保存工作区','workspace.delete':'删除工作区',

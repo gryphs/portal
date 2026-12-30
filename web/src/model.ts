@@ -92,7 +92,10 @@ export interface NodeInfo extends Endpoint {
   revision: number
   disabled: boolean
 }
-export interface Host extends NodeInfo { state: HostState }
+export type SecurityLevel = 'high' | 'review' | 'clear' | 'unknown'
+export interface SecurityRisk { level: SecurityLevel; high: number; review: number; complete: number; total: number }
+export interface SecuritySummary extends SecurityRisk { at: string; stale: boolean }
+export interface Host extends NodeInfo { state: HostState; security?: SecuritySummary }
 export interface HostDetails { host: NodeInfo; state: HostState; history: Point[] }
 export interface AuditEvent {
   seq: number

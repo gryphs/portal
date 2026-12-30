@@ -1,0 +1,300 @@
+.security-platform { container: posture / inline-size }
+.security-platform [data-level], .probe-host [data-level] { --signal: var(--muted) }
+.security-platform [data-level=high], .probe-host [data-level=high] { --signal: var(--red) }
+.security-platform [data-level=review], .probe-host [data-level=review] { --signal: var(--amber) }
+.security-platform [data-level=clear], .probe-host [data-level=clear] { --signal: var(--green) }
+.security-platform .probe-run { min-width: 116px }
+.probe-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.probe-hero {
+  --beam: #5de8fb;
+  --fg: #f3f9ff;
+  --body: #d7e5f6;
+  --muted: #a4bad2;
+  --line: #86c3ff30;
+  --blue: #86dfff;
+  --red: #ff8296;
+  --green: #41eac3;
+  --amber: #ffbf74;
+  position: relative; isolation: isolate; overflow: hidden;
+  color: var(--body); border-radius: 16px; border: 1px solid #335677;
+  background: radial-gradient(ellipse at 9% 55%, #0c9ab537, transparent 46%),
+    radial-gradient(ellipse at 90% 92%, #5939be29, transparent 61%), linear-gradient(110deg,#0c2338,#0b1528 56%,#101930);
+  display: grid; grid-template-columns: minmax(0,1.08fr) minmax(0,1fr); align-items: center;
+  font-variant-numeric: tabular-nums; box-shadow: inset 0 1px #bcf6ff0b, 0 5px 16px #091a3212;
+}
+.probe-hero::before, .probe-hero::after { content: ''; position: absolute; pointer-events: none; z-index: -1 }
+.probe-hero::before {
+  inset: 0; mask-image: linear-gradient(90deg, #000 0%, #0002 50%, #0005 100%);
+  background-image: linear-gradient(#71d9ff0e 1px, transparent 1px), linear-gradient(90deg,#71d9ff0e 1px, transparent 1px);
+  background-size: 30px 30px;
+}
+.probe-hero::after { top: 0; width: 70%; left: -20%; height: 1px; background: linear-gradient(90deg,transparent,#58edff,transparent) }
+.probe-summary { padding: 21px clamp(18px,2.4cqw,38px); display: flex; align-items: center; gap: clamp(20px,2.7cqw,46px) }
+.probe-radar { position: relative; color: var(--beam); flex: 0 0 clamp(130px,15cqw,193px); aspect-ratio: 1; display: grid; place-items: center }
+.probe-radar > svg:first-of-type, .probe-sweep { width: 100%; height: 100%; position: absolute; inset: 0 }
+.probe-radar > svg.lucide { width: 21%; height: 21%; color: #b7f6ff; filter: drop-shadow(0 0 6px #43efffad) }
+.probe-sweep {
+  border-radius: 100%; background: conic-gradient(from 25deg, transparent 68%, #2beaff12 80%, #62e9ff38 99%, #62e9ff9c 99.7%, transparent);
+  mask-image: radial-gradient(closest-side, transparent 34%,black 40%,black 81%,transparent 86%); animation: probe-orbit 8s linear infinite;
+}
+.probe-arc { stroke: var(--signal); stroke-width: 3px; stroke-linecap: round; opacity: .8 }
+.probe-node { fill: var(--signal); stroke: none; filter: drop-shadow(0 0 4px var(--signal)) }
+.probe-verdict { min-width: 0 }
+.probe-eyebrow { display: flex; align-items: center; color: var(--beam); gap: 7px; font-size: 12px; font-weight: 500; letter-spacing: .06em }
+.probe-eyebrow .lucide { height: 15px; width: 15px }
+.probe-eyebrow span { color: #85abc6; font-size: 11px }
+.probe-verdict h2 { font-size: clamp(23px,2.2cqw,32px); margin-block: 4px 16px; font-weight: 650; letter-spacing: .01em }
+.probe-kpis { display: flex; gap: clamp(15px,2cqw,32px); white-space: nowrap; font-size: 12px; color: var(--muted) }
+.probe-kpis > * { display: block; text-align: left; position: relative; line-height: 1.6 }
+.probe-kpis > * + * { padding-left: clamp(15px,2cqw,32px); border-left: 1px solid var(--line) }
+.probe-kpis b { display: block; font-size: clamp(21px,2cqw,28px); font-weight: 600; color: var(--signal,var(--fg)); line-height: 1.1; margin-bottom: 5px }
+.probe-kpis b small { font-size: 15px; font-weight: 460; color: var(--muted) }
+.probe-kpis .lucide { width: 12px; height: 12px; vertical-align: middle; margin-left: 1px }
+.probe-kpis button:hover { color: var(--beam) }
+.probe-chart { border-left: 1px solid var(--line); padding-inline: clamp(24px,3cqw,44px); min-width: 0; margin-block: 22px }
+.probe-chart h3 { font-weight: 550; font-size: 15px }
+.probe-chart h3 .lucide { color: var(--beam) }
+.probe-chart h3 small { font-weight: 400; font-size: 11px; color: var(--muted); margin-left: 6px }
+.probe-chart .link { font-size: 12px; white-space: nowrap }
+.probe-legend { display: flex; align-items: center; gap: 18px; font-size: 12px; color: var(--muted); margin-block: 10px 12px }
+.probe-legend span { display: inline-flex; gap: 6px; align-items: center }
+.probe-legend i { width: 8px; height: 8px; border-radius: 2px; background: var(--green) }
+.probe-legend span:nth-child(2) i { background: var(--red) }
+.probe-legend b { color: var(--fg); font-size: 16px; font-weight: 570 }
+.probe-legend .probe-hover { margin-left: auto; font-size: 11px }
+.probe-bars {
+  display: flex; height: 74px; gap: 2%; padding-inline: 1.4%;
+  background: repeating-linear-gradient(to top,#9dd8ff1c 0 1px,transparent 1px 33.333%);
+  border-bottom: 1px solid #99c9ff26;
+}
+.probe-bars > div { flex: 1; display: flex; justify-content: flex-end; flex-direction: column; min-width: 0; position: relative; border-radius: 3px 3px 0 0 }
+.probe-bars > div::before { content: ''; position: absolute; inset: auto 0 0; height: 2px; background: #52718d97 }
+.probe-bars > div.hovered { background: #b1dbff24 }
+.probe-bars i { position: relative; background: linear-gradient(0deg,#ff729b98,var(--red)); border-radius: 3px 3px 0 0; transition: height .35s var(--ease) }
+.probe-bars i+i { background: linear-gradient(0deg,#21b7ba,var(--green)); border-radius: 1px 1px 0 0 }
+.probe-axis { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); margin-top: 6px }
+.probe-no-auth { min-height: 110px; display: grid; align-items: center; font-size: 13px; color: var(--muted) }
+.probe-schedule { grid-column: 1/-1; display: flex; gap: 10px 22px; background: #0813226b; border-top: 1px solid var(--line); padding: 9px 22px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--muted) }
+.probe-schedule span { display: inline-flex; align-items: center; gap: 7px }
+.probe-schedule time { font: 11px var(--mono); color: var(--body) }
+.probe-schedule .lucide { width: 14px; height: 14px }
+.probe-schedule .probe-indicator { color: var(--green); font-weight: 520 }
+.probe-indicator .dot { width: 6px; height: 6px; box-shadow: 0 0 6px currentColor; animation: probe-pulse 3s ease-in-out infinite }
+.probe-schedule .probe-indicator.old { color: var(--amber) }
+.probe-schedule .icon-btn { margin-left: auto }
+.probing .probe-sweep { animation-duration: 1.8s }
+.probing .probe-indicator { color: var(--beam) }
+.probe-old .probe-sweep, .probe-old .probe-indicator .dot, .motion-off .probe-sweep, .motion-off .probe-indicator .dot { animation-play-state: paused }
+@keyframes probe-orbit { to { transform: rotate(360deg) } }
+@keyframes probe-pulse { 50% { box-shadow: 0 0 0 5px #54e6cc18, 0 0 10px currentColor } }
+
+.probe-planes { display: grid; gap: 12px; grid-template-columns: repeat(5,minmax(0,1fr)) }
+.probe-tile {
+  display: grid; position: relative; align-items: center; gap: 9px 8px; grid-template-columns: auto 1fr auto;
+  background: linear-gradient(130deg,color-mix(in srgb,var(--signal) 6%,transparent),transparent 65%), var(--surface);
+  text-align: left; border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; box-shadow: var(--card-shadow);
+}
+.probe-tile:hover, .probe-tile[aria-pressed=true] { border-color: color-mix(in srgb,var(--signal) 64%,var(--line)) }
+.probe-tile[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--signal),inset 0 0 24px color-mix(in srgb,var(--signal) 8%,transparent) }
+.plane-icon { display: grid; align-items: center; color: var(--signal) }
+.plane-icon .lucide { width: 19px; height: 19px }
+.probe-tile strong { color: var(--fg); font-size: 14px; white-space: nowrap }
+.plane-level { display: inline-flex; color: var(--signal); align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; font-weight: 500 }
+.plane-level .dot { width: 6px; height: 6px }
+.plane-note, .plane-count { font-size: 12px; color: var(--muted); white-space: nowrap }
+.plane-note { grid-column: 1 / 3 }
+.plane-count { text-align: right; font-variant-numeric: tabular-nums }
+.plane-steps { grid-column: 1 / -1; display: flex; gap: 4px; padding-top: 4px }
+.plane-steps i { height: 3px; background: var(--track); border-radius: 3px; flex: 1 }
+.plane-steps .complete { background: var(--signal); opacity: .75 }
+.plane-steps .partial, .plane-steps .warming { background: repeating-linear-gradient(120deg,var(--signal) 0 3px,transparent 3px 6px); opacity: .55 }
+
+.probe-detail { display: grid; grid-template-columns: minmax(0,2.25fr) minmax(268px,1fr); align-items: start; gap: var(--gap) }
+.probe-evidence:focus-visible, .probe-coverage:focus-visible, .security-controls:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px }
+.probe-evidence, .probe-coverage, .security-controls { scroll-margin-block: 14px }
+.probe-views, .probe-filter { display: flex; padding: 0 20px; align-items: center; gap: 10px; flex-wrap: wrap }
+.probe-views { justify-content: space-between; border-bottom: 1px solid var(--line); min-height: 57px }
+.probe-views .segments { background: none; padding: 0; border: 0; gap: clamp(16px,2.4cqw,35px); margin-bottom: -1px; border-radius: 0 }
+.probe-views .segments button { padding: 15px 0; position: relative; font-size: 13px; font-weight: 500; border-radius: 0; border-bottom: 2px solid transparent; min-height: 57px }
+.probe-views .segments button[aria-pressed=true] { border-color: var(--blue); background: transparent; box-shadow: none; color: var(--blue); font-weight: 600 }
+.probe-views .segments button:focus-visible { outline-offset: -2px }
+.probe-views .segments .lucide { width: 16px; height: 16px }
+.probe-filter { padding-block: 13px; font-size: 13px; border-bottom: 1px solid var(--hairline) }
+.probe-filter .select-wrap { font-size: 12px; min-height: 32px; border-color: var(--line); background: var(--surface) }
+.probe-filter .search-box { width: min(250px,100%) }
+.probe-finding { font-size: 13px; overflow-wrap: anywhere }
+.probe-finding + .probe-finding, .probe-check + .probe-check, .probe-check-group + .probe-check-group, .probe-event + .probe-event, .probe-record + .probe-record { border-top: 1px solid var(--hairline) }
+.probe-finding summary, .probe-check summary { list-style: none; align-items: center; transition: background .2s }
+.probe-finding summary::-webkit-details-marker, .probe-check summary::-webkit-details-marker { display: none }
+.probe-finding summary:hover, .probe-finding[open], .probe-check summary:hover, .probe-check[open] { background: var(--hover) }
+.probe-finding summary:focus-visible, .probe-check summary:focus-visible { outline-offset: -2px }
+.probe-finding summary { display: grid; grid-template-columns: 63px minmax(0,1.3fr) minmax(0,1fr) 64px 14px; gap: 12px; padding: 15px 20px }
+.finding-title { display: grid; gap: 4px; min-width: 0 }
+.finding-title b { color: var(--fg); font-weight: 550; font-size: 13px }
+.finding-title span { font-size: 12px; color: var(--muted); line-height: 1.65 }
+.finding-level { display: inline-flex; gap: 6px; color: var(--signal); align-items: center; font-size: 12px; white-space: nowrap; font-weight: 550 }
+.finding-level .dot { width: 6px; height: 6px }
+.probe-finding bdi { color: var(--body); font-size: 12px; min-width: 0 }
+.finding-plane { justify-self: end; font-size: 12px; color: var(--muted) }
+.probe-finding summary > .lucide, .probe-check summary > .lucide:last-child { color: var(--subtle); width: 14px; height: 14px; transition: transform .18s }
+.probe-finding[open] summary > .lucide, .probe-check[open] summary > .lucide:last-child { transform: rotate(180deg) }
+.finding-guide { padding: 0 25px 16px 95px; line-height: 1.75; font-size: 12px }
+.finding-guide strong { color: var(--fg); margin-right: 10px }
+.finding-guide .actions:not(:empty) { margin-top: 11px }
+.probe-footnote { color: var(--muted); padding: 14px 20px; border-top: 1px solid var(--hairline); font-size: 12px; line-height: 1.7; display: flex; gap: 8px; align-items: flex-start }
+.probe-footnote .lucide { width: 14px; height: 14px; margin-top: 3px }
+.probe-coverage { padding-bottom: 6px }
+.probe-coverage > .row { padding: 0 18px; height: 58px; border-bottom: 1px solid var(--line) }
+.probe-coverage h2 { font-size: 14px }
+.probe-coverage h2 .lucide { color: var(--aqua) }
+.probe-coverage .link { font-size: 12px }
+.probe-check { font-size: 13px; --indicator: var(--amber) }
+.probe-check[data-coverage=complete] { --indicator: var(--green) }
+.probe-check[data-coverage=warming] { --indicator: var(--blue) }
+.probe-check summary { display: flex; gap: 9px; padding: 13px 18px }
+.probe-check summary > .lucide:first-child { color: var(--indicator); width: 16px; height: 16px }
+.probe-check .check-value { color: var(--indicator); margin-left: auto; font-size: 12px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums }
+.probe-check[data-coverage=complete] .check-value { color: var(--muted) }
+.probe-check p { font-size: 12px; line-height: 1.8; padding: 0 18px 13px; color: var(--muted); overflow-wrap: anywhere }
+.probe-sources { display: flex; align-items: center; gap: 7px; padding: 12px 20px; flex-wrap: wrap }
+.probe-sources button { display: grid; grid-template-columns: auto auto; flex: 1 1 120px; text-align: left; gap: 6px 12px; padding: 10px; font-size: 11px; color: var(--muted); border-radius: 8px; background: var(--hover); border: 1px solid transparent }
+.probe-sources button:hover,.probe-sources button[aria-pressed=true] { border-color: var(--blue); background: var(--accent-bg) }
+.probe-sources bdi { grid-column: 1/-1; color: var(--body); overflow-wrap: anywhere; font-size: 12px }
+.probe-event, .probe-record { display: grid; gap: 10px; padding: 13px 20px; align-items: center; font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+.probe-event { grid-template-columns: 64px 62px minmax(0,1.6fr) minmax(0,1fr) minmax(80px,1fr) }
+.probe-event .flag { justify-self: start }
+.probe-event code { text-align: right }
+.probe-record { grid-template-columns: 114px 32px 54px minmax(0,1fr) auto }
+.probe-record time, .probe-event time, .probe-events code { color: var(--muted) }
+.probe-record .record-level, .probe-host strong { color: var(--signal); font-weight: 550 }
+.probe-host { width: 100%; padding: 12px 10px; display: grid; grid-template-columns: minmax(0,1fr) minmax(118px,.6fr) 75px 16px; text-align: left; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); font-size: 13px }
+.probe-host:hover:not(:disabled), .probe-host[aria-current] { background: var(--hover) }
+.probe-host b,.probe-host small { display: block }
+.probe-host small,.probe-host .status { margin-top: 6px }
+.probe-host .lucide, .probe-host small, .probe-host time { color: var(--muted); font-size: 12px }
+.probe-fleet .search-box { width: 100%; margin-bottom: 12px }
+.security-controls { margin-top: 27px }
+.security-controls > header { margin-bottom: 16px; gap: 15px; flex-wrap: wrap }
+.security-controls > header > div { min-width: 0 }
+.security-controls h2 { font-size: 15px }
+.security-controls > header h2 { font-size: 19px; margin-bottom: 4px }
+.security-controls .jail-panel .row .btn { flex-shrink: 0 }
+.security-controls .jail-panel .search-box { flex: 1 }
+.security-controls .security-numbers > div { min-width: 0; overflow-wrap: anywhere; text-align: center }
+.security-controls .security-numbers b { max-width: 100%; font-size: clamp(16px,2vw,21px) }
+
+@container posture (max-width: 1090px) {
+  .probe-planes { gap: 9px }
+  .probe-tile { padding: 14px; gap: 7px }
+  .plane-level { grid-column: 1/3; grid-row: 3 }
+  .probe-tile strong { grid-column: 2/-1 }
+  .plane-steps, .plane-note { grid-column: 1/-1 }
+  .plane-count { grid-row: 3; grid-column: 3 }
+  .plane-steps { grid-row: 4 }
+  .probe-summary { gap: 16px; padding-inline: 16px }
+  .probe-legend .probe-hover { display: none }
+}
+@container posture (max-width: 960px) {
+  .probe-detail { grid-template-columns: minmax(0,1fr) }
+  .probe-check summary, .probe-finding summary { padding-block: 12px }
+  .probe-radar { flex-basis: 114px }
+  .probe-chart { padding-inline: 20px }
+  .probe-summary { gap: 12px }
+  .probe-kpis { gap: 12px }
+  .probe-kpis > * + * { padding-left: 12px }
+  .probe-schedule .probe-elapsed { display: none }
+}
+@container posture (max-width: 815px) {
+  .probe-hero { grid-template-columns: minmax(0,1fr) }
+  .probe-summary { justify-content: center; padding: 14px 20px; gap: clamp(20px,7cqw,65px) }
+  .probe-radar { flex-basis: clamp(115px,23cqw,148px) }
+  .probe-verdict h2 { font-size: 24px; margin-block: 4px 12px }
+  .probe-kpis { gap: clamp(12px,4cqw,30px) }
+  .probe-kpis > * + * { padding-left: clamp(12px,4cqw,30px) }
+  .probe-chart { margin: 0 20px; padding: 13px 0 12px; border-left: none; border-top: 1px solid var(--line) }
+  .probe-chart h3 { font-size: 13px }
+  .probe-legend { margin-block: 5px 8px }
+  .probe-bars { height: 56px }
+  .probe-schedule { gap: 8px 14px; padding-inline: 20px }
+  .probe-planes { grid-template-columns: repeat(6,minmax(0,1fr)) }
+  .probe-tile { grid-column: span 2 }
+  .probe-tile:nth-last-child(-n+2) { grid-column: span 3 }
+}
+@container posture (max-width: 660px) {
+  .security-platform .page-heading .actions { width: 100%; gap: 6px }
+  .security-platform .page-heading .btn { flex: 1 1 0; padding-inline: 6px; font-size: 12px; gap: 4px }
+  .security-platform .page-heading .probe-run { flex-basis: 18px; min-width: 0 }
+  .probe-schedule { font-size: 11px; display: grid; grid-template-columns: auto 1fr auto; gap: 4px 12px; padding-block: 10px }
+  .probe-schedule span:nth-child(3), .probe-schedule span:nth-child(4) { grid-row: 2 }
+  .probe-schedule span:nth-child(3) { grid-column: 1 / 3 }
+  .probe-schedule span:nth-child(4) { grid-column: 3; justify-self: end }
+  .probe-schedule .icon-btn { grid-column: 3; grid-row: 1 }
+  .probe-schedule time { font-size: 10px }
+  .probe-views, .probe-filter { padding-inline: 14px }
+  .probe-views .small { display: none }
+  .probe-finding summary { grid-template-columns: auto minmax(0,1fr) 15px; gap: 6px 12px; padding-inline: 14px }
+  .probe-finding summary > .lucide { grid-area: 1/3/3 }
+  .finding-title { grid-column: 2; grid-row: 1 }
+  .finding-plane { grid-row: 2; grid-column: 1; align-self: start; font-size: 11px }
+  .probe-finding bdi { grid-row: 2; grid-column: 2; color: var(--aqua) }
+  .finding-guide { padding: 0 16px 14px }
+  .probe-footnote { padding-inline: 14px }
+  .probe-sources { padding: 12px 14px }
+  .probe-event { grid-template-columns: 61px 55px minmax(0,1fr); gap: 8px; padding: 13px 14px }
+  .probe-event code { grid-area: 2/1/3/3; text-align: left; font-size: 11px }
+  .probe-record { grid-template-columns: 106px auto auto; padding: 12px 14px; font-size: 12px; gap: 7px }
+  .probe-record span:nth-child(4) { grid-column: 1 / 3 }
+  .probe-record .record-level, .probe-record code { justify-self: end }
+  .probe-filter .search-box { flex: 1; min-width: 135px }
+  .probe-filter .search-box + .grow { display: none }
+}
+@container posture (max-width: 509px) {
+  .probe-planes { grid-template-columns: 1fr; gap: 6px }
+  .probe-tile, .probe-tile:nth-last-child(-n+2) { grid-column: auto; grid-template-columns: 20px 1fr auto auto; gap: 8px; padding: 12px 14px; border-radius: 9px }
+  .probe-tile strong { font-size: 13px; grid-column: 2 }
+  .plane-note, .plane-steps { display: none }
+  .plane-count { grid-row: 1; grid-column: 3 }
+  .plane-level { grid-row: 1; grid-column: 4; width: 66px; justify-content: end }
+  .probe-summary { padding-inline: 12px; gap: 13px }
+  .probe-radar { flex-basis: 32cqw }
+  .probe-verdict h2 { font-size: 21px }
+  .probe-kpis { gap: 11px; font-size: 11px }
+  .probe-kpis > * + * { padding-left: 11px }
+  .probe-kpis b { font-size: 20px }
+  .probe-kpis b small { font-size: 12px }
+  .probe-chart { margin-inline: 15px }
+  .probe-chart .row { flex-wrap: wrap; gap: 6px }
+  .probe-chart h3 { gap: 4px }
+  .probe-chart h3 small { margin-left: 2px }
+  .probe-schedule { padding-inline: 14px; gap: 3px 7px }
+  .probe-schedule span { gap: 4px }
+  .probe-views .segments { width: 100%; gap: 5px; justify-content: space-between }
+  .probe-views .segments button { font-size: 12px; gap: 4px }
+}
+@container posture (max-width: 353px) {
+  .security-platform .page-heading .btn:not(.probe-run) .lucide, .probe-views .segments .lucide { display: none }
+  .security-platform .page-heading .probe-run { flex-basis: 35px }
+  .probe-summary { gap: 10px; padding-inline: 8px }
+  .probe-radar { flex-basis: 29cqw }
+  .probe-verdict h2 { font-size: 19px }
+  .probe-kpis { gap: 8px }
+  .probe-kpis > * + * { padding-left: 8px }
+  .probe-schedule { grid-template-columns: auto 1fr auto }
+  .probe-schedule span:nth-child(4) { grid-row: 3; grid-column: 1/4; justify-self: start }
+  .probe-filter { gap: 7px }
+  .probe-filter .grow { display: none }
+  .probe-filter .select-wrap { margin-left: auto }
+  .probe-filter .search-box { flex-basis: 100% }
+  .probe-filter .search-box ~ .select-wrap { width: 100% }
+}
+@media (max-width: 550px) {
+  .probe-host { grid-template-columns: minmax(0,1fr) 113px 16px; gap: 7px; padding-inline: 6px }
+  .probe-host time { display: none }
+  .security-controls > header .actions { width: 100% }
+  .security-controls > header .btn { font-size: 12px; padding-inline: 7px; flex: 1 1 auto }
+  .security-controls .jail-panel .card-heading { flex-wrap: wrap }
+}
+@media (prefers-reduced-motion: reduce) {
+  .probe-sweep, .probe-indicator .dot { animation: none }
+  .probe-schedule .icon-btn { display: none }
+}

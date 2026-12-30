@@ -1,11 +1,13 @@
 import { useWrite } from './WriteApproval'
 import { useState } from 'react'
-import { Ban, BrickWall, CircleCheck, FileClock, ListFilter, LockKeyhole, Network, Plus, Server, Settings2, ShieldCheck, UserRound } from 'lucide-react'
+import { Ban, BrickWall, CircleCheck, FileClock, ListFilter, LockKeyhole, Network, Plus, RefreshCw, Server, Settings2, ShieldCheck, UserRound } from 'lucide-react'
 import { toast } from 'sonner'
 import { message, needsRefresh } from '../api'
 import { useWorkspace } from '../workspace'
 import { Actions, Button, CardHeading, Empty, Field, Modal, Notice, SearchBox, Select, TextInput } from '../ui'
-import { Flag, Result, ToolHeader, usePages, useRemote, type Target } from './shared'
+import { clock } from '../format'
+import { Flag, Result, usePages, useRemote, type Target } from './shared'
+import SecurityPlatform from './security/Platform'
 import './security.css'
 
 type Policy={permitRootLogin:string;passwordAuthentication:string;pubkeyAuthentication:string;permitEmptyPasswords:string;maxAuthTries:number;x11Forwarding:string;kbdInteractiveAuthentication:string}
@@ -141,13 +143,28 @@ function Listeners({report}:{report:Report}){
   </section>
 }
 export default function Security({node}:Target){
+  return <>
+    <SecurityPlatform key={node.revision} node={node}/>
+    <section id="security-controls" className="security-controls" tabIndex={-1} aria-label="防护工具">
+      {node.state.status==='blocked'?<Notice tone="warning">自动连接已暂停。请在节点概览核实连接状态后再使用防护工具。</Notice>:<SecurityControls node={node} key={node.revision}/>}
+    </section>
+  </>
+}
+
+function SecurityControls({node}:Target){
   const query=useRemote<Report>(node,'security')
   const {go}=useWorkspace()
   return <>
-    <ToolHeader node={node} query={query} noTerminal>
-      <Button icon={FileClock} onClick={()=>go('logs',node,'sshd.service')}>SSHD 日志</Button>
-      <Button icon={BrickWall} onClick={()=>go('firewall',node)}>防火墙</Button>
-    </ToolHeader>
+    <header className="row">
+      <div><h2>防护工具</h2>
+        <p className="muted small wrap-text">{node.name} · {query.dataUpdatedAt?'读取于 '+clock(new Date(query.dataUpdatedAt).toISOString()):'独立读取节点配置'}</p>
+      </div>
+      <div className="actions">
+        <Button icon={FileClock} onClick={()=>go('logs',node,'sshd.service')}>SSHD 日志</Button>
+        <Button icon={BrickWall} onClick={()=>go('firewall',node)}>防火墙</Button>
+        <Button busy={query.isFetching} icon={RefreshCw} onClick={()=>void query.refetch()}>刷新配置</Button>
+      </div>
+    </header>
     <Result query={query}>{report=><div className="stack">
       <div className="grid-two">
         <SSHPolicy value={report.ssh}/>
