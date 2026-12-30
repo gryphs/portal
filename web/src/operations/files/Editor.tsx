@@ -1,3 +1,4 @@
+import { useWrite } from '../WriteApproval'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import CodeMirror, { EditorState, EditorView, keymap, type ReactCodeMirrorRef } from '@uiw/react-codemirror'
 import { useSyntax } from './syntax'
@@ -6,7 +7,7 @@ import { unifiedMergeView } from '@codemirror/merge'
 import { oneDark } from '@codemirror/theme-one-dark'
 import { FileDiff, FilePlus2, Save, Search, WrapText } from 'lucide-react'
 import { toast } from 'sonner'
-import { message, nodePost } from '../../api'
+import { message } from '../../api'
 import { bytes, join, platformKey } from '../../format'
 import { LiteralPath, Actions, Button, IconButton, Modal, Notice, Select, TextInput, useConfirm } from '../../ui'
 import { Result, useRemote, type Target } from '../shared'
@@ -32,6 +33,7 @@ function Document({node,path,close,saved,file}:Props&{file?:TextFile}){
   const confirm=useConfirm()
   const ref=useRef<ReactCodeMirrorRef>(null)
   const [name,setName]=useState(file?.name||'')
+  const write=useWrite()
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const [diff,setDiff]=useState(false)
@@ -72,14 +74,9 @@ function Document({node,path,close,saved,file}:Props&{file?:TextFile}){
   }
   async function save(){
     if(invalid)return
-    if(file&&!await confirm({title:'保存远程文件？',description:<>
-      即将更新 <strong>{node.name}</strong> 上的文件。
-      <p className="target-command mono"><LiteralPath value={target}/></p>
-      将校验原内容并原子替换。所有者和普通权限会保留，扩展属性、ACL 和硬链接关系可能变化。
-    </>,confirm:'写入文件'}))return
     setBusy(true);setError('')
     try{
-      await nodePost(node,'files',{action:file?'edit':'create',path:target,version:file?.version,digest:file?.digest,content:output})
+      if(!await write(node,'files',{action:file?'edit':'create',path:target,version:file?.version,digest:file?.digest,content:output}))return
       toast.success(file?'已保存 '+name:'已创建 '+name)
       saved()
     }catch(err){setError(message(err))}finally{setBusy(false)}

@@ -1,21 +1,22 @@
+import { useWrite } from './WriteApproval'
 import { useMemo, useState } from 'react'
 import { Ban, Boxes, CirclePlay, CircleStop, Ellipsis, FileClock, LockKeyhole, Power, RefreshCcw, RotateCw, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
-import { message, nodePost } from '../api'
+import { message } from '../api'
 import { useWorkspace } from '../workspace'
 import { canInspect, enabled, ServiceDetail, states } from './ServiceDetail'
-import { Button, Empty, Item, Menu, MenuDivider, SearchBox, Select, Tip, useConfirm } from '../ui'
+import { Button, Empty, Item, Menu, MenuDivider, SearchBox, Select, Tip } from '../ui'
 import { Flag, Result, ToolHeader, usePages, useRemote, type Target } from './shared'
 
 type Unit={name:string;description:string;active:string;sub:string;enabled:string;protected:boolean;manageable:boolean}
 const commands={
-  start:['启动',CirclePlay,'服务将立即启动。'],
-  stop:['停止',CircleStop,'服务将停止运行，现有连接可能中断。'],
-  restart:['重启',RotateCw,'服务将停止后重新启动，可能短暂中断业务。'],
-  reload:['重载配置',RefreshCcw,'请事先检查配置。服务需要支持 reload。'],
-  enable:['启用自启',Power,'服务将在系统启动时运行，当前的运行状态不变。'],
-  disable:['禁用自启',Ban,'下次启动系统时将不再自动启动，当前的运行状态不变。'],
-} satisfies Record<string,[string,LucideIcon,string]>
+  start:['启动',CirclePlay],
+  stop:['停止',CircleStop],
+  restart:['重启',RotateCw],
+  reload:['重载配置',RefreshCcw],
+  enable:['启用自启',Power],
+  disable:['禁用自启',Ban],
+} satisfies Record<string,[string,LucideIcon]>
 type Command=keyof typeof commands
 const validForLogs=/^[a-zA-Z0-9_][a-zA-Z0-9_.@:-]{0,245}\.service$/
 
@@ -27,7 +28,7 @@ export default function Services({node}:Target){
   const [state,setState]=useState('')
   const [start,setStart]=useState('')
   const [busy,setBusy]=useState('')
-  const confirm=useConfirm()
+  const write=useWrite()
   const filtered=useMemo(()=>{
     const word=text.toLowerCase().trim()
     return (query.data||[]).filter(u=>(!state||u.active===state)&&(!start||u.enabled===start)&&
@@ -36,15 +37,14 @@ export default function Services({node}:Target){
   const {items,reset,pagination}=usePages(filtered)
   async function change(u:Unit,key:Command) {
     if(busy)return
-    const [label,,detail]=commands[key]
-    if(!await confirm({title:label+'服务？',description:<><p>目标节点 <strong>{node.name}</strong></p><p className="target-command mono">systemctl {key} {u.name}</p>{detail}</>,
-      confirm:label,danger:['stop','restart','disable'].includes(key)}))return
+    const [label]=commands[key]
     setBusy(u.name)
     try{
-      await nodePost(node,'services',{action:key,name:u.name})
+      if(!await write(node,'services',{action:key,name:u.name}))return
       toast.success(u.name+' 已完成'+label)
-    } catch(err){toast.error(message(err))}
-    finally{await query.refetch();setBusy('')}
+    }catch(err){toast.error(message(err),{duration:10_000})}
+    finally{setBusy('')}
+    void query.refetch()
   }
   return <>
     <ToolHeader node={node} query={query}/>

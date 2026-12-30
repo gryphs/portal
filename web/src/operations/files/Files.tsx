@@ -1,3 +1,4 @@
+import { useWrite } from '../WriteApproval'
 import { lazy, Suspense, useMemo, useState } from 'react'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import { toast } from 'sonner'
@@ -6,15 +7,15 @@ import {
   Eye, EyeOff, FilePlus2, FolderOpen, FolderPlus, HardDrive,
   KeyRound, LockKeyhole, Pencil, PencilLine, RefreshCw, Shield, Trash2, Upload, type LucideIcon,
 } from 'lucide-react'
-import { message, nodePost } from '../../api'
+import { message } from '../../api'
 import { bytes, cx, dateTime, dirname } from '../../format'
 import { useWorkspace } from '../../workspace'
-import { LiteralPath, Button, Empty, IconButton, Item, Loading, Menu, MenuDivider, Modal, Notice, SearchBox, Tip, useConfirm } from '../../ui'
+import { LiteralPath, Button, Empty, IconButton, Item, Loading, Menu, MenuDivider, Modal, Notice, SearchBox, Tip } from '../../ui'
 import { Result, ToolHeader, usePages, useRemote, type Target } from '../shared'
 import { ActionDialog } from './Actions'
 import { Transfer } from './Transfer'
 import { Relay } from './Relay'
-import { maxEdit, maxTransfer, names, protectedPath, type Action, type Directory, type Entry } from './model'
+import { maxEdit, maxTransfer, protectedPath, type Action, type Directory, type Entry } from './model'
 import { FileIcon, Breadcrumbs, Details, useFilePick } from './Widgets'
 import './files.css'
 
@@ -35,7 +36,7 @@ export default function Files({node}:Target){
   const [sort,setSort]=useState<Sort>('name')
   const [direction,setDirection]=useState(1)
   const [deleting,setDeleting]=useState(false)
-  const confirm=useConfirm()
+  const write=useWrite()
   const query=useRemote<Directory>(node,'files?path='+encodeURIComponent(path))
   const visible=useMemo(()=>{
     const word=text.trim().toLowerCase()
@@ -60,16 +61,13 @@ export default function Files({node}:Target){
     reset();setText('');setPath(to)
   }
   async function erase(entry:Entry){
-    if(deleting||!await confirm({title:'永久删除'+names[entry.kind]+'？',description:<>
-      即将从节点 <strong>{node.name}</strong> 删除
-      <p className="target-command mono"><LiteralPath value={entry.path}/></p>
-      {entry.kind==='dir'?'只允许删除空目录。':entry.kind==='link'?'仅删除链接本身。':''}操作无法撤销，请先确认已有备份。
-    </>,match:entry.name,danger:true,confirm:'永久删除'}))return
+    if(deleting)return
     setDeleting(true)
     try{
-      await nodePost(node,'files',{action:'delete',path:entry.path,version:entry.version})
+      if(!await write(node,'files',{action:'delete',path:entry.path,version:entry.version}))return
       toast.success('已删除 '+entry.name)
-    }catch(err){toast.error(message(err))}finally{setDeleting(false);void query.refetch()}
+    }catch(err){toast.error(message(err),{duration:10_000})}finally{setDeleting(false)}
+    void query.refetch()
   }
   const info=(entry:Entry)=>setSheet({type:'info',entry})
   const open=(entry:Entry)=>{

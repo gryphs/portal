@@ -34,6 +34,12 @@ export function registerProofPrompt(fn: (() => Promise<boolean>) | null) { promp
 export function message(error: unknown) {
   return error instanceof Error ? error.message : '操作未完成，请稍后再试'
 }
+export function needsRefresh(error:unknown) {
+  return error instanceof APIError && ['conflict','partial','uncertain'].includes(error.code)
+}
+function missingReceipt(){
+  return new APIError('uncertain','写入结果待核实，未收到完整回执。请刷新并核对节点后再操作。')
+}
 
 interface Options {
   method?: string
@@ -43,6 +49,7 @@ interface Options {
   verify?: boolean
   quiet?: boolean
   stream?: boolean
+  approval?: string
 }
 
 function failure(raw: unknown, status: number, quiet?: boolean, retry?: string|null) {
@@ -65,6 +72,7 @@ export async function api<T = void>(path: string, opts: Options = {}): Promise<T
     headers['Content-Type'] = 'application/json'
   }
   if (opts.revision != null) headers['X-Portal-Revision'] = String(opts.revision)
+  if(opts.approval)headers['X-Portal-Confirmation']=opts.approval
   let res: Response
   try {
     res = await fetch('/api/' + path, {
@@ -74,7 +82,8 @@ export async function api<T = void>(path: string, opts: Options = {}): Promise<T
     })
   } catch (error) {
     if (opts.signal?.aborted) throw error
-    throw new APIError('network', '无法连接 Portal，请检查网络和 HTTPS 证书')
+    if(opts.approval)throw missingReceipt()
+    throw new APIError('network','无法连接 Portal，请检查网络和 HTTPS 证书')
   }
   if(sessionAtStart!==csrf){
     void res.body?.cancel().catch(()=>{})
@@ -84,11 +93,12 @@ export async function api<T = void>(path: string, opts: Options = {}): Promise<T
   if (res.status === 204) return undefined as T
   const body = await res.json().catch(() => undefined)
   if(sessionAtStart!==csrf)throw new APIError('expired','当前页面的会话已切换')
+  if(opts.approval&&body===undefined)throw missingReceipt()
   if (!res.ok) {
     const err = failure(body, res.status, opts.quiet || sessionAtStart !== csrf, res.headers.get('Retry-After'))
     // Only the pre-operation proof gate can cause a repeat. A transport
     // failure never triggers replay of an SSH operation.
-    if (err.code === 'verify' && opts.verify !== false && sessionAtStart === csrf && !opts.signal?.aborted && promptForProof && await promptForProof()) {
+    if (err.code === 'verify' && !opts.approval && opts.verify !== false && sessionAtStart === csrf && !opts.signal?.aborted && promptForProof && await promptForProof()) {
       if (sessionAtStart !== csrf) throw new APIError('expired', '会话已切换，请重新确认')
       return api<T>(path, { ...opts, verify: false })
     }
@@ -105,41 +115,38 @@ export const nodePath = (node: NodeInfo, feature: string) => 'hosts/' + node.id 
 export const nodePost = <T = void>(node: NodeInfo, feature: string, body: unknown, signal?: AbortSignal) =>
   post<T>(nodePath(node, feature), body, { revision: node.revision, signal })
 
-export async function upload(node: NodeInfo, path: string, file: File, digest:string, progress: (fraction: number) => void, signal: AbortSignal, retry = true): Promise<void> {
+export function upload(node: NodeInfo, path: string, file: File, digest:string, approval:string, progress: (fraction: number) => void, signal: AbortSignal): Promise<void> {
   const original = csrf
-  try {
-    await new Promise<void>((resolve, reject) => {
-      if (signal.aborted) { reject(new Error('上传已取消')); return }
-      const req = new XMLHttpRequest()
-      const abort = () => req.abort()
-      signal.addEventListener('abort', abort, { once: true })
-      req.open('POST', '/api/' + nodePath(node, 'files/upload') + '?path=' + encodeURIComponent(path))
-      req.setRequestHeader('X-Portal-Session', sessionID)
-      req.setRequestHeader('X-Portal-CSRF', csrf)
-      req.setRequestHeader('X-Portal-Revision', String(node.revision))
-      req.setRequestHeader('Content-Type', 'application/octet-stream')
-      req.setRequestHeader('X-Portal-SHA256',digest)
-      req.responseType = 'json'
-      req.upload.onprogress = e => { if (e.lengthComputable) progress(e.loaded / e.total) }
-      req.onload = () => {
-        if(req.status!==204){reject(failure(req.response,req.status,original!==csrf,req.getResponseHeader('Retry-After')));return}
-        if(original!==csrf||signal.aborted){reject(new Error('传输已中止，请检查文件状态'));return}
-        if(req.getResponseHeader('X-Portal-SHA256')!==digest){
-          reject(new Error('未收到一致的校验结果，请检查远端文件'));return
-        }
-        resolve()
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) { reject(new Error('上传已取消')); return }
+    const req = new XMLHttpRequest()
+    const abort = () => req.abort()
+    signal.addEventListener('abort', abort, { once: true })
+    req.open('POST', '/api/' + nodePath(node, 'files/upload') + '?path=' + encodeURIComponent(path))
+    req.setRequestHeader('X-Portal-Session', sessionID)
+    req.setRequestHeader('X-Portal-CSRF', csrf)
+    req.setRequestHeader('X-Portal-Revision', String(node.revision))
+    req.setRequestHeader('Content-Type', 'application/octet-stream')
+    req.setRequestHeader('X-Portal-SHA256',digest)
+    req.setRequestHeader('X-Portal-Confirmation',approval)
+    req.responseType = 'json'
+    req.upload.onprogress = e => { if (e.lengthComputable) progress(e.loaded / e.total) }
+    req.onload = () => {
+      if(req.status!==204){
+        reject(req.response?failure(req.response,req.status,original!==csrf,req.getResponseHeader('Retry-After')):missingReceipt())
+        return
       }
-      req.onerror = () => reject(new APIError('network', '上传中断，请核对远程文件状态'))
-      req.onabort = () => reject(new Error('上传已取消'))
-      req.onloadend = () => signal.removeEventListener('abort', abort)
-      req.send(file)
-    })
-  } catch (err) {
-    if (retry && err instanceof APIError && err.code === 'verify' && promptForProof && await promptForProof() && original === csrf) {
-      return upload(node, path, file, digest, progress, signal, false)
+      if(original!==csrf||signal.aborted){reject(new Error('传输已中止，请检查文件状态'));return}
+      if(req.getResponseHeader('X-Portal-SHA256')!==digest){
+        reject(new APIError('uncertain','未收到一致的校验结果，请检查远端文件'));return
+      }
+      resolve()
     }
-    throw err
-  }
+    req.onerror = () => reject(missingReceipt())
+    req.onabort = () => reject(new Error('上传已取消'))
+    req.onloadend = () => signal.removeEventListener('abort', abort)
+    req.send(file)
+  })
 }
 
 export function downloadFile(node:NodeInfo, path:string, version:string, signal:AbortSignal, progress:(fraction:number)=>void):Promise<Blob>{
@@ -178,11 +185,11 @@ type RelayMessage=RelayProgress | {phase:'done';digest:string} | {phase:'failed'
 // A 200 response means streaming started. A transfer succeeds only after
 // the server publishes the verified destination and sends the final digest.
 export async function relayFile(node:NodeInfo,target:NodeInfo,source:string,destination:string,version:string,
-  signal:AbortSignal,progress:(value:RelayProgress)=>void):Promise<string>{
+  approval:string,signal:AbortSignal,progress:(value:RelayProgress)=>void):Promise<string>{
   const response=await post<Response>(nodePath(node,'files/relay'),{
     target:target.id,targetRevision:target.revision,source,destination,version,
-  },{stream:true,revision:node.revision,signal})
-  if (!response.body||!response.headers.get('Content-Type')?.startsWith('application/x-ndjson'))throw new APIError('format','平台未返回传输进度')
+  },{stream:true,revision:node.revision,signal,approval,verify:false})
+  if (!response.body||!response.headers.get('Content-Type')?.startsWith('application/x-ndjson'))throw missingReceipt()
   const reader=response.body.pipeThrough(new TextDecoderStream()).getReader()
   let rest=''
   try{
@@ -206,5 +213,5 @@ export async function relayFile(node:NodeInfo,target:NodeInfo,source:string,dest
   }finally{
     await reader.cancel().catch(()=>{})
   }
-  throw new APIError('network','未收到最终回执，请先检查目标目录，再决定是否重试')
+  throw missingReceipt()
 }

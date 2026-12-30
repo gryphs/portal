@@ -1,8 +1,9 @@
+import { useWrite } from './WriteApproval'
 import { useState } from 'react'
-import { BrickWall, Check, ChevronDown, LockKeyhole, Plus, Shield, Trash2 } from 'lucide-react'
+import { BrickWall, ChevronDown, LockKeyhole, Plus, Shield, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { message, nodePost } from '../api'
-import { Actions, Button, CardHeading, CopyButton, Empty, Field, Modal, Notice, SearchBox, Segments, Select, TextInput, Tip, useConfirm } from '../ui'
+import { message, needsRefresh } from '../api'
+import { Actions, Button, CardHeading, CopyButton, Empty, Field, Modal, Notice, SearchBox, Segments, Select, TextInput, Tip } from '../ui'
 import { Flag, Result, ToolHeader, usePages, useRemote, type Target } from './shared'
 import './security.css'
 
@@ -22,7 +23,7 @@ function RuleEditor({node,state,close,onSaved,protectedPorts}:FormProps){
   const [source,setSource]=useState('')
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
-  const [review,setReview]=useState(false)
+  const write=useWrite()
   const from=limit==='network'?source.trim():'any'
   const family=ufw?(limit==='any'?state.ufwFamily:from.includes(':')?'ipv6':'ipv4'):undefined
   const unknown=ufw&&(!family||family==='ipv6'&&state.ufwFamily!=='dual')
@@ -30,24 +31,20 @@ function RuleEditor({node,state,close,onSaved,protectedPorts}:FormProps){
   const invalid=!from||blocked||unknown||Number(port)<1||Number(port)>65535||!Number.isInteger(Number(port))||limit==='network'&&['any','Anywhere'].includes(from)
   async function submit(){
     if(busy||invalid)return
-    if(!review){setReview(true);return}
     setBusy(true);setError('')
     try{
-      await nodePost(node,'firewall',{backend:state.backend,version:state.version,action:'add',port:Number(port),protocol,policy,source:from,family})
+      if(!await write(node,'firewall',{backend:state.backend,version:state.version,action:'add',port:Number(port),protocol,policy,source:from,family}))return
       toast.success('已添加规则');onSaved()
-    }catch(err){setError(message(err))}finally{setBusy(false)}
+    }catch(err){
+      if(needsRefresh(err)){
+        toast.error(message(err),{duration:10_000})
+        onSaved()
+      }else setError(message(err))
+    }finally{setBusy(false)}
   }
-  return <Modal title={review?'确认入站规则':'添加入站规则'} description={node.name+' · '+names[state.backend]+(state.zone?' · '+state.zone:'')} onClose={close} locked={busy}>
+  return <Modal title="添加入站规则" description={node.name+' · '+names[state.backend]+(state.zone?' · '+state.zone:'')} onClose={close} locked={busy}>
     <form onSubmit={e=>{e.preventDefault();void submit()}}>
       <div className="form-stack">
-        {review?<>
-          <div className="rule-preview">
-            <Flag tone={policy==='allow'?'success':'error'}>{policy==='allow'?'放行':'拒绝'}</Flag>
-            <strong className="mono">{port}/{protocol.toUpperCase()}</strong>
-            <span className="wrap-text">来源&nbsp; {from==='any'?'所有地址':from} {family&&familyNames[family]}</span>
-          </div>
-          <Notice tone="warning">规则将立即生效并持久保存。{from==='any'&&'来源覆盖全部地址。'}修改前请核实业务影响，并保留备用管理通道。</Notice>
-        </>:<>
           {ufw&&<Segments label="策略" value={policy} options={[['allow','放行'],['deny','拒绝']]} onChange={setPolicy}/>}
           <div className="form-columns">
             <Field label="目标端口"><TextInput type="number" autoFocus min={1} max={65535} value={port} onChange={e=>setPort(e.target.value)} required placeholder="1–65535"/></Field>
@@ -59,12 +56,11 @@ function RuleEditor({node,state,close,onSaved,protectedPorts}:FormProps){
           </Field>
           {blocked&&<Notice tone="error">此 TCP 端口受保护，请选择其他端口。</Notice>}
           {unknown&&<Notice tone="warning">无法确认此地址族的生效范围。请核对 UFW 的 IPv6 设置或指定单个 IPv4 来源。</Notice>}
-        </>}
         {error&&<Notice tone="error">{error}</Notice>}
       </div>
       <Actions>
-        <Button onClick={()=>{if(review){setReview(false);setError('')}else close()}} disabled={busy}>{review?'上一步':'取消'}</Button>
-        <Button variant="primary" icon={review?Check:Shield} type="submit" disabled={invalid} busy={busy}>{review?'应用规则':'检查规则'}</Button>
+        <Button onClick={close} disabled={busy}>取消</Button>
+        <Button variant="primary" icon={Shield} type="submit" disabled={invalid} busy={busy}>检查规则</Button>
       </Actions>
     </form>
   </Modal>
@@ -74,23 +70,20 @@ function Rules({state,node,refresh}:Target&{state:Data;refresh:()=>void}){
   const [q,setQ]=useState('')
   const [adding,setAdding]=useState(false)
   const [busy,setBusy]=useState(false)
-  const confirm=useConfirm()
+  const write=useWrite()
   const supported=['ufw','firewalld'].includes(state.backend)
   const knownPort=Number.isInteger(state.sshPort)&&state.sshPort>0&&state.sshPort<=65535
   const editable=state.active&&supported&&knownPort
   const ports=[...new Set([22,node.port,state.sshPort,11888].filter(Boolean))]
   const {items,pagination,reset}=usePages(state.rules.filter(r=>(r.port+'/'+r.protocol+' '+r.source+' '+r.policy+' '+(r.family||'')).includes(q.trim().toLowerCase())))
   async function erase(r:Rule) {
-    if(!await confirm({title:'移除入站规则？',description:<>
-      节点 <strong>{node.name}</strong> · {names[state.backend]}
-      <p className="target-command mono">{r.policy.toUpperCase()} {r.port}/{r.protocol} · {r.source==='any'?'所有地址':r.source} {r.changeFamily&&familyNames[r.changeFamily]}</p>
-      移除规则将立即改变入站访问，可能影响业务或开放端口。请确认备用管理通道可用。
-    </>,confirm:'移除规则',danger:true}))return
+    if(busy)return
     setBusy(true)
     try{
-      await nodePost(node,'firewall',{action:'remove',backend:state.backend,version:state.version,port:r.port,protocol:r.protocol,policy:r.policy,source:r.source,family:r.changeFamily})
+      if(!await write(node,'firewall',{action:'remove',backend:state.backend,version:state.version,port:r.port,protocol:r.protocol,policy:r.policy,source:r.source,family:r.changeFamily}))return
       toast.success('已移除规则')
-    }catch(err){toast.error(message(err))}finally{setBusy(false);refresh()}
+    }catch(err){toast.error(message(err),{duration:10_000})}finally{setBusy(false)}
+    refresh()
   }
   return <div className="stack">
     <section className="card firewall-overview">

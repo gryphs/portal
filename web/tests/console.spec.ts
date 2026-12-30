@@ -15,6 +15,25 @@ const [edge,api] = state.nodes
 const button = (root:Page|Locator, name:string) => root.getByRole('button',{name,exact:true})
 const nav = (page:Page,name:string) => button(page.getByRole('navigation'),name).click()
 
+async function reviewWrite(page:Page,expected:string){
+  const review=page.locator('.write-review')
+  const commands=review.locator('.write-commands')
+  await expect(commands).toBeVisible()
+  await expect(commands).not.toHaveAttribute('open','')
+  await expect(review.locator('input')).toHaveCount(0)
+  await expect(review.locator('.modal-heading p')).toContainText('@')
+  await commands.locator('summary').first().click()
+  await expect(commands.locator('.resolved-commands')).toContainText(expected)
+  await expect(review).not.toContainText('测试文本')
+  return review
+}
+
+async function confirmWrite(page:Page,expected:string,label='确认执行'){
+  const review=await reviewWrite(page,expected)
+  await button(review,label).click()
+  await expect(review).toHaveCount(0)
+}
+
 async function login(page:Page) {
   await page.getByPlaceholder('输入平台账号').fill(state.admin)
   await page.getByPlaceholder('输入密码').fill(state.login)
@@ -302,6 +321,7 @@ async function terminal(page:Page) {
   const sideFile="team's log.txt"
   await side.locator('input[type=file]').setInputFiles({name:sideFile,mimeType:'text/plain',buffer:Buffer.from('first line')})
   await button(d,'上传 1 个文件').click()
+  await confirmWrite(page,sideFile)
   await expect(d).toContainText('已上传')
   await button(d,'关闭').last().click()
   await button(side,sideFile+' 操作').click()
@@ -382,8 +402,23 @@ async function compact(page:Page, selector:string) {
 
 async function files(page:Page) {
   await nav(page,'文件管理')
-  await button(page,'新建文件').click()
+  let writes=0
+  page.on('request',req=>{if(req.method()==='POST'&&req.url().endsWith('/files'))writes++})
   const d=page.getByRole('dialog'),f='portal-ui.json'
+  await button(page,'新建目录').click()
+  const oddName='  保留  空白 '
+  await d.getByLabel('目录名称').fill(oddName)
+  await button(d,'创建目录').click()
+  const cancelled=await reviewWrite(page,'MKDIR')
+  const literal=cancelled.locator('.write-fields .literal-path')
+  expect(await literal.textContent()).toBe('/'+oddName)
+  await expect(literal.locator('mark').last()).toBeVisible()
+  expect(await literal.evaluate(el=>getComputedStyle(el).whiteSpace)).toBe('break-spaces')
+  await page.keyboard.press('Escape')
+  await expect(cancelled).toHaveCount(0)
+  await button(d,'取消').click()
+  expect(writes).toBe(0)
+  await button(page,'新建文件').click()
   const original='{"title":"测试文本"}\n'
   await d.getByLabel('文件名').fill(f)
   await d.locator('.cm-content').click()
@@ -394,7 +429,9 @@ async function files(page:Page) {
   await language.selectOption({label:'自动 · JSON'})
   await expect(d.locator('.cm-content')).toContainText('测试文本')
   await button(d,'创建文件').click()
+  await confirmWrite(page,'RENAME')
   await expect(d).toBeHidden()
+  expect(writes).toBe(1)
   await compact(page,'.files-table')
   await page.getByText(f,{exact:true}).click()
   await expect(d.locator('.cm-content')).toContainText('测试文本')
@@ -404,7 +441,7 @@ async function files(page:Page) {
   await button(page,'对比更改').click()
   await expect(d.locator('.cm-changedLine').first()).toBeVisible()
   await button(d,'保存修改').click()
-  await button(page,'写入文件').click()
+  await confirmWrite(page,'posix-rename@openssh.com')
   await expect(d).toBeHidden()
   await button(page,'下载 '+f).click()
   const ready=page.waitForEvent('download')
@@ -416,6 +453,7 @@ async function files(page:Page) {
   await page.getByRole('menuitem',{name:'重命名或移动'}).click()
   await d.getByLabel('名称',{exact:true}).fill('changed.json')
   await button(d,'保存修改').click()
+  await confirmWrite(page,'"/portal-ui.json" → "/changed.json"')
   await expect(d).toBeHidden()
   await button(page,'changed.json 更多操作').click()
   await page.getByRole('menuitem',{name:'复制到其他节点'}).click()
@@ -425,23 +463,30 @@ async function files(page:Page) {
   await expect(d.getByText('没有子目录，可使用当前目录。')).toBeVisible()
   await d.getByLabel('目标文件名').fill('replica.json')
   await button(d,'开始复制').click()
+  const relay=await reviewWrite(page,'/replica.json')
+  await expect(relay).toContainText('目标节点 · 写')
+  await expect(relay).toContainText('/changed.json')
+  await button(relay,'确认执行').click()
   await expect(d.getByText(/已复制并通过 SHA-256 核验/)).toBeVisible()
   await button(d,'关闭').last().click()
   await button(page,'changed.json 更多操作').click()
   await page.getByRole('menuitem',{name:'删除'}).click()
-  await expect(button(d,'永久删除')).toBeDisabled()
-  await d.getByRole('textbox').fill('changed.json')
-  await button(d,'永久删除').click()
+  await confirmWrite(page,'REMOVE  "/changed.json"','确认永久删除')
   await expect(page.locator('.files-table').getByText('changed.json')).toHaveCount(0)
   // Exceed the native one-shot threshold. Compare the worker with a separate
   // implementation, then check the receipt, the download and the saved file.
   const buffer=Buffer.alloc(3*1024*1024+15,'Portal 文件校验')
   const expected=createHash('sha256').update(buffer).digest('hex')
   const file='large.bin'
-  await page.locator('input[type="file"]').setInputFiles({name:file,mimeType:'application/octet-stream',buffer})
-  await button(d,'上传 1 个文件').click()
-  await expect(d).toContainText('已核验 SHA-256',{timeout:15000})
-  await d.getByText('查看摘要').click()
+  await page.locator('input[type="file"]').setInputFiles([{name:file,mimeType:'application/octet-stream',buffer},
+    {name:'extra.txt',mimeType:'text/plain',buffer:Buffer.from('extra')}])
+  await button(d,'上传 2 个文件').click()
+  const batch=await reviewWrite(page,'/large.bin')
+  await expect(batch.locator('.write-fields')).toContainText('/extra.txt')
+  await expect(batch).not.toContainText(expected)
+  await button(batch,'确认执行').click()
+  await expect(d.locator('.file-verified')).toHaveCount(2,{timeout:15000})
+  await d.getByText('查看摘要').first().click()
   await expect(d).toContainText('WebAssembly')
   await expect(d).toContainText(expected)
   await button(d,'关闭').last().click()
@@ -459,6 +504,39 @@ async function files(page:Page) {
   await button(d,'关闭').last().click()
 }
 
+async function reviewErrors(page:Page){
+  await nav(page,'文件管理')
+  const d=page.getByRole('dialog')
+  const review=page.locator('.write-review')
+  let submissions=0
+  await page.route('**/files',async route=>{
+    if(route.request().method()!=='POST')return route.continue()
+    submissions++
+    await route.abort('connectionreset')
+  })
+  await button(page,'新建目录').click()
+  await d.getByLabel('目录名称').fill('review-test')
+  await page.route('**/files/preview',route=>route.abort('failed'),{times:1})
+  await button(d,'创建目录').click()
+  await expect(review).toContainText('无法连接 Portal')
+  await expect(button(review,'确认执行')).toBeDisabled()
+  await button(review,'取消').click()
+  expect(submissions).toBe(0)
+  await button(d,'创建目录').click()
+  await confirmWrite(page,'MKDIR')
+  await expect(d).toContainText('写入结果待核实')
+  expect(submissions).toBe(1)
+  await button(d,'创建目录').click()
+  await reviewWrite(page,'MKDIR')
+  // Simulate a tab waking after the review window. Only this test page's
+  // clock changes, never the isolated server or the workstation.
+  await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+4*60_000})
+  await button(review,'确认执行').click()
+  await expect(review).toContainText('预览已失效')
+  await expect(button(review,'确认执行')).toBeDisabled()
+  expect(submissions).toBe(1)
+}
+
 // Hold just one real upload at the browser boundary while other page
 // components unmount. No fake success or untrusted TLS fetch is used.
 async function background(page:Page){
@@ -474,6 +552,7 @@ async function background(page:Page){
   const enqueue=async (name:string)=>{
     await page.locator('input[type="file"]').setInputFiles({name,mimeType:'text/plain',buffer:Buffer.from(name)})
     await button(d,'上传 1 个文件').click()
+    await confirmWrite(page,name)
   }
   await nav(page,'文件管理')
   const src=page.locator('.target-name')
@@ -514,6 +593,12 @@ async function background(page:Page){
 
 async function modules(page:Page) {
   const d=page.getByRole('dialog')
+  let reauth=0,serviceWrites=0
+  page.on('request',req=>{
+    if(req.method()!=='POST')return
+    if(req.url().endsWith('/session/verify'))reauth++
+    if(req.url().endsWith('/services'))serviceWrites++
+  })
   await nav(page,'系统服务')
   await compact(page,'.unit-table')
   await button(page,'ssh.service 详情').click()
@@ -547,9 +632,24 @@ async function modules(page:Page) {
   await button(d,'关闭').last().click()
   await button(page,'nginx.service 操作').click()
   await page.getByRole('menuitem',{name:'停止',exact:true}).click()
-  await expect(d).toContainText('systemctl stop nginx.service')
-  await button(d,'停止').click()
+  const command='systemctl --no-ask-password --no-pager stop -- nginx.service'
+  const review=await reviewWrite(page,command)
+  await expect(review).toContainText('legacy.service')
+  await review.getByText('读 · 写前检查').click()
+  await expect(review).toContainText('portal:service-details')
+  await review.getByText('写 · 固定脚本').click()
+  await expect(review).toContainText('portal:service-change')
+  expect(await review.locator('details details').last().locator('pre').last().textContent()).toBe('stop\nnginx.service\n')
+  await page.setViewportSize({width:320,height:680})
+  await expect.poll(()=>review.evaluate(el=>Math.max(el.scrollWidth-el.clientWidth,document.documentElement.scrollWidth-innerWidth))).toBeLessThanOrEqual(1)
+  await button(review,'取消').click()
+  await page.setViewportSize({width:1440,height:940})
+  expect(serviceWrites).toBe(0)
+  await button(page,'nginx.service 操作').click()
+  await page.getByRole('menuitem',{name:'停止',exact:true}).click()
+  await confirmWrite(page,command)
   await expect(page.locator('.unit-table tr').filter({hasText:'nginx.service'})).toContainText('dead')
+  expect(serviceWrites).toBe(1)
   await nav(page,'系统日志')
   await expect(page.getByText(/配置已加载/).first()).toBeVisible()
   await nav(page,'存储分析')
@@ -570,8 +670,44 @@ async function modules(page:Page) {
   await expect(page.getByText(/archive.tar/).first()).toBeVisible()
   await nav(page,'安全中心')
   await expect(page.getByText(/192.0.2.123/).first()).toBeVisible()
+  await page.locator('.jail-params button').filter({hasText:'4 次'}).click()
+  await expect(d).toContainText('当前值 · 4 次')
+  await expect(d.getByRole('combobox')).toHaveValue('')
+  await expect(button(d,'调整失败阈值')).toBeDisabled()
+  await button(d,'取消').click()
+  await page.locator('.jail-params button').filter({hasText:'永久'}).click()
+  await expect(d).toContainText('当前值 · 永久')
+  await expect(button(d,'调整封禁时长')).toBeDisabled()
+  await d.getByRole('combobox').selectOption('600')
+  await button(d,'调整封禁时长').click()
+  const jail=await reviewWrite(page,'fail2ban-client set sshd bantime 600')
+  await expect(jail).toContainText('永久 → 600 秒')
+  await button(jail,'确认执行').click()
+  await expect(page.locator('.jail-params')).toContainText('10 分钟')
+  // Use a different fixture to exercise a second host's inspection budget.
+  const selected=await page.locator('.switch-node').innerText()
+  const destination=selected===api.name?edge.name:api.name
+  await page.locator('.switch-node').click()
+  await d.getByText(destination,{exact:true}).click()
+  await expect(page.locator('.switch-node')).toHaveText(destination)
   await nav(page,'防火墙')
-  await expect(page.getByText(/443/).first()).toBeVisible()
+  const firewallRows=page.locator('.data-table tbody tr')
+  await expect(firewallRows.filter({hasText:'22/TCP'})).toContainText('受保护')
+  await expect(firewallRows.filter({hasText:'80/TCP'})).toContainText('仅查看')
+  const pair=firewallRows.filter({hasText:'443/TCP'})
+  await expect(pair).toHaveCount(2)
+  await expect(pair.first()).toContainText('IPv4')
+  await expect(pair.last()).toContainText('IPv6')
+  await button(pair.last(),'移除双栈').click()
+  const dual=await reviewWrite(page,'ufw delete allow 443/tcp')
+  await expect(dual.locator('.write-fields')).toContainText('IPv4')
+  await expect(dual.locator('.write-fields')).toContainText('IPv6')
+  await expect(dual).toContainText('ufw --dry-run delete allow 443/tcp')
+  await expect(dual.locator('.write-commands details')).toHaveCount(3)
+  await button(dual,'确认同时变更 IPv4 和 IPv6').click()
+  await expect(pair).toHaveCount(0)
+  await expect(firewallRows.filter({hasText:'22/TCP'})).toContainText('受保护')
+  expect(reauth).toBe(0)
   await nav(page,'审计日志')
   await button(page,'校验完整性').click()
   await expect(page.getByText(/最近一次校验于/)).toBeVisible()
@@ -779,6 +915,7 @@ test('standalone HTTPS • multi-host administration',async({page})=>{
     ['scoped rollups, chart inspection and CSV export',trends],
     ['WSS, focus, split, drag, search, paste, navigation and close',terminal],
     ['SFTP file editing, compare, download, move and delete',files],
+    ['failed review, missing receipt and expired confirmation',reviewErrors],
     ['background SFTP, queue cancellation, logout protection and terminal focus',background],
     ['systemd, journal, disk, access controls and audit',modules],
     ['alert rule, handling, targeted maintenance and reactivation',alerts],

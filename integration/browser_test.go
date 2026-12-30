@@ -213,7 +213,7 @@ func TestRedactReport(t *testing.T) {
 
 func commands(i int, name string) sshtest.ExecFunc {
 	var step, userTime atomic.Int64
-	var active atomic.Bool
+	var active, banChanged, ruleRemoved atomic.Bool
 	active.Store(true)
 	return func(cmd string, in io.Reader, out, _ io.Writer) uint32 {
 		raw, err := io.ReadAll(io.LimitReader(in, 8192))
@@ -281,6 +281,7 @@ Requires=sysinit.target system.slice
 Wants=network-online.target
 WantedBy=multi-user.target
 TriggeredBy=%s.socket
+Conflicts=legacy.service
 `, unit, unit, state, unit, strings.TrimSuffix(unit, ".service"))
 		case strings.Contains(cmd, "portal:service-change"):
 			if strings.HasPrefix(input, "stop\n") {
@@ -307,9 +308,25 @@ TriggeredBy=%s.socket
 				json.NewEncoder(out).Encode(obj)
 			}
 		case strings.Contains(cmd, "portal:security"):
-			io.WriteString(out, strings.Join([]string{"127.0.0.1", "permitrootlogin prohibit-password\npasswordauthentication no\npubkeyauthentication yes\npermitemptypasswords no\nmaxauthtries 6\nx11forwarding no\nkbdinteractiveauthentication no", "Status for the jail: sshd\nTotal failed: 42\nTotal banned: 6\nBanned IP list: 192.0.2.123\nbantime: 600\nmaxretry: 5", "ss\ntcp LISTEN 0 512 0.0.0.0:443 0.0.0.0:*\n", "admin pts/0 2026-12-29 12:00", "AppArmor Y"}, "\x00"))
-		case strings.Contains(cmd, "portal:firewall"):
-			io.WriteString(out, "22\x00ufw\x00Status: active\n22/tcp ALLOW IN Anywhere\n443/tcp ALLOW IN Anywhere\n80/tcp ALLOW IN Anywhere\n")
+			duration := "-1"
+			if banChanged.Load() {
+				duration = "600"
+			}
+			io.WriteString(out, strings.Join([]string{"127.0.0.1", "permitrootlogin prohibit-password\npasswordauthentication no\npubkeyauthentication yes\npermitemptypasswords no\nmaxauthtries 6\nx11forwarding no\nkbdinteractiveauthentication no", "Status for the jail: sshd\nTotal failed: 42\nTotal banned: 6\nBanned IP list: 192.0.2.123\nbantime: " + duration + "\nmaxretry: 4", "tcp LISTEN 0 512 0.0.0.0:443 0.0.0.0:*\nss\n", "admin pts/0 2026-12-29 12:00", "AppArmor Y"}, "\x00"))
+		case strings.Contains(cmd, "portal:fail2ban-change"):
+			if input != "bantime\n600\n-1\n" || !banChanged.CompareAndSwap(false, true) {
+				return 75
+			}
+		case strings.Contains(cmd, "portal:firewall\n"):
+			io.WriteString(out, "22\x00ufw\x00Status: active\n22/tcp ALLOW IN Anywhere\n80/tcp ALLOW IN Anywhere\n")
+			if !ruleRemoved.Load() {
+				io.WriteString(out, "443/tcp ALLOW IN Anywhere\n443/tcp (v6) ALLOW IN Anywhere (v6)\n")
+			}
+			io.WriteString(out, "\x00dual")
+		case strings.Contains(cmd, "portal:ufw-change"):
+			if input != "remove\nallow\n443\ntcp\nany\ndual\n" || !ruleRemoved.CompareAndSwap(false, true) {
+				return 75
+			}
 		case strings.Contains(cmd, "portal:disk"):
 			switch {
 			case strings.Contains(cmd, "-type f"):

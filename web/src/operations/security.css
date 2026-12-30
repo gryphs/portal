@@ -24,8 +24,6 @@
 .firewall-raw summary { display: flex; align-items: center; gap: 10px; padding: 17px 20px; font-weight: 500; color: var(--fg) }
 .firewall-raw:not([open]) summary .lucide { transform: rotate(-90deg) }
 .firewall-raw .row { padding: 0 21px 12px }
-.rule-preview { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: var(--hover); padding: 15px; border-radius: 10px }
-.rule-preview > .wrap-text { width: 100%; color: var(--muted); font-size: 13px }
 @media (max-width: 700px) {
   .firewall-overview { flex-wrap: wrap; padding: 16px }
   .firewall-overview .grow { flex-basis: calc(100% - 65px) }

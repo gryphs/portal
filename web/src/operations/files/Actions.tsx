@@ -1,7 +1,8 @@
+import { useWrite } from '../WriteApproval'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { LiteralPath, Actions, Button, Field, Modal, Notice, TextInput } from '../../ui'
-import { message, nodePost } from '../../api'
+import { message } from '../../api'
 import { dirname, join } from '../../format'
 import type { Target } from '../shared'
 import { type Action, type Entry, protectedPath, validName, validPath } from './model'
@@ -31,6 +32,7 @@ export function ActionDialog({node,path,entry,action,close,saved}:Props) {
   const [name,setName]=useState(entry?.name||'')
   const [targetDir,setTargetDir]=useState(entry?dirname(entry.path):path)
   const [mode,setMode]=useState(entry?.mode||'600')
+  const write=useWrite()
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const target=join(targetDir,name)
@@ -40,8 +42,8 @@ export function ActionDialog({node,path,entry,action,close,saved}:Props) {
     if(!valid||busy)return
     setBusy(true);setError('')
     try{
-      await nodePost(node,'files',{action,path:entry?.path||target,version:entry?.version,
-        target:action==='rename'?target:undefined,mode:action==='chmod'?mode:undefined})
+      if(!await write(node,'files',{action,path:entry?.path||target,version:entry?.version,
+        target:action==='rename'?target:undefined,mode:action==='chmod'?mode:undefined}))return
       toast.success(action==='mkdir'?'目录已创建':action==='rename'?'路径已更新':'权限已更新')
       saved()
     }catch(err){setError(message(err))}finally{setBusy(false)}

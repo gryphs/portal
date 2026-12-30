@@ -7,6 +7,7 @@ import { canManage, type Host } from '../../model'
 import { LiteralPath, Actions, Button, Empty, Field, IconButton, Loading, Modal, Notice, Select, TextInput } from '../../ui'
 import { useWorkspace } from '../../workspace'
 import { useRemote, type Target } from '../shared'
+import { useWriteApproval } from '../WriteApproval'
 import { type Directory, type Entry, maxTransfer, protectedPath, validName, validPath } from './model'
 
 function FolderPicker({node,path,choose}:{node:Host;path:string;choose:(dir:string)=>void}){
@@ -35,17 +36,25 @@ export function Relay({node,entry,close}:Target&{entry:Entry;close:()=>void}){
   const [browse,setBrowse]=useState(false)
   const [name,setName]=useState(entry.name)
   const [error,setError]=useState('')
+  const [busy,setBusy]=useState(false)
+  const confirm=useWriteApproval()
   const stale=target&&!candidates.some(h=>h.id===target.id&&h.revision===target.revision)
   const destination=join(folder,name)
   const valid=!!target&&!stale&&validPath(folder)&&validName(name)&&validPath(destination)
     &&!protectedPath(destination)&&entry.size<=maxTransfer
-  function start(){
-    if(!target||!valid)return
-    const err=transfers.enqueue({kind:'relay',node,target,path:folder,entry,destination},[pending(entry)])
-    if(err)setError(err)
-    else close()
+  async function start(){
+    if(!target||!valid||busy)return
+    setBusy(true);setError('')
+    try{
+      const payload={target:target.id,targetRevision:target.revision,source:entry.path,destination,version:entry.version}
+      const approvals=await confirm(node,'files/relay',payload,target)
+      if(!approvals)return
+      const err=transfers.enqueue({kind:'relay',node,target,path:folder,entry,destination},[pending(entry)],[{approval:approvals[0]}])
+      if(err)setError(err)
+      else close()
+    }catch(err){setError(message(err))}finally{setBusy(false)}
   }
-  return <Modal title="复制到其他节点" description="通过平台中转。浏览器只接收进度和校验结果。" onClose={close} className="relay-modal">
+  return <Modal title="复制到其他节点" description="通过平台中转。浏览器只接收进度和校验结果。" onClose={close} locked={busy} className="relay-modal">
     <div className="form-stack">
       <div className="relay-end">
         <div className="row"><span className="inline min-zero"><Server/><b className="truncate">{node.name}</b></span><span className="mono truncate">{connection(node)}</span></div>
@@ -72,8 +81,8 @@ export function Relay({node,entry,close}:Target&{entry:Entry;close:()=>void}){
       </>}
     </div>
     <Actions>
-      <Button onClick={close}>{!candidates.length?'关闭':'取消'}</Button>
-      {!!candidates.length&&<Button variant="primary" icon={ArrowRightLeft} disabled={!valid} onClick={start}>开始复制</Button>}
+      <Button disabled={busy} onClick={close}>{!candidates.length?'关闭':'取消'}</Button>
+      {!!candidates.length&&<Button variant="primary" icon={ArrowRightLeft} busy={busy} disabled={!valid} onClick={start}>开始复制</Button>}
     </Actions>
   </Modal>
 }

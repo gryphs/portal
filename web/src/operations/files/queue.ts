@@ -29,8 +29,11 @@ export function pending(file:File|Entry,local?:File):Part {
 }
 
 type Snapshot={jobs:Job[];view:string}
+type Permit={approval:string;checksum?:LocalChecksum}
 export class Transfers {
   private snapshot:Snapshot={jobs:[],view:''}
+  // Keep one-use approvals out of the observable job list and receipts.
+  private permits=new Map<string,Permit[]>()
   private current?:{id:string;abort:AbortController}
   private listeners=new Set<()=>void>()
   private readonly session:string
@@ -56,12 +59,15 @@ export class Transfers {
     if(job?.state!=='running')return
     this.patch(id,{index,items:job.items.map((item,k)=>k===index?{...item,...patch}:item)})
   }
-  enqueue(plan:Plan,items:Part[]) {
+  enqueue(plan:Plan,items:Part[],permits:Permit[]=[]) {
     if(!isCurrentSession(this.session))return '会话已切换，请重新登录'
     if(!items.length||items.length>25||!items.some(item=>!item.error))return '请检查文件列表'
+    if(plan.kind!=='download'&&(permits.length!==items.filter(item=>!item.error).length||
+      permits.some(p=>!p.approval||plan.kind==='upload'&&!p.checksum)))return '已确认的写入与传输列表不匹配，请重新核对'
     if(this.count()>=8)return '最多同时安排 8 个任务，请等待已有任务完成'
     const id=crypto.randomUUID()
     const job:Job={...plan,id,items,index:-1,state:'queued',created:new Date().toISOString()}
+    if(plan.kind!=='download')this.permits.set(id,permits)
     const pending=this.snapshot.jobs.filter(inFlight)
     const history=this.snapshot.jobs.filter(j=>!inFlight(j)).slice(-19)
     this.set([...history,...pending,job],id)
@@ -69,6 +75,7 @@ export class Transfers {
     return ''
   }
   private finish(id:string,reason?:string){
+    this.permits.delete(id)
     const job=this.snapshot.jobs.find(j=>j.id===id)
     if(!job||!inFlight(job))return
     // Release every File handle, including skipped and cancelled entries.
@@ -102,6 +109,7 @@ export class Transfers {
   }
   reset=()=>{
     this.current?.abort.abort()
+    this.permits.clear()
     this.set([],'')
   }
   private schedule(){
@@ -161,16 +169,19 @@ export class Transfers {
           }
           case 'upload': {
             if(!item.local)throw new Error('本地文件不可用，请重新选择')
-            phase('读取本地摘要')
-            proof=await localChecksum(item.local,signal,progress)
+            const permit=this.permits.get(id)?.shift()
+            if(!permit?.checksum)throw new APIError('approval','请重新确认本文件的写入操作')
+            proof=permit.checksum
             phase('正在上传')
             if(signal.aborted||!isCurrentSession(this.session))return
-            await upload(node,join(path,item.name),item.local,proof.digest,progress,signal)
+            await upload(node,join(path,item.name),item.local,proof.digest,permit.approval,progress,signal)
             break
           }
           case 'relay': {
+            const permit=this.permits.get(id)?.shift()
+            if(!permit)throw new APIError('approval','请重新确认跨节点复制')
             phase('验证两端连接')
-            const digest=await relayFile(node,job.target,job.entry.path,job.destination,job.entry.version,signal,step=>{
+            const digest=await relayFile(node,job.target,job.entry.path,job.destination,job.entry.version,permit.approval,signal,step=>{
               phase(step.phase==='verify'?'正在回读核验':'正在复制')
               if(step.total>0)progress(step.completed/step.total)
             })
@@ -182,8 +193,8 @@ export class Transfers {
       }catch(err){
         if(signal.aborted)return
         update({error:message(err),local:undefined})
-        if(err instanceof APIError&&['verify','expired','csrf','forbidden','network'].includes(err.code)){
-          this.finish(id,'本批次已停止，请检查连接和权限')
+        if(err instanceof APIError&&['approval','uncertain','denied','verify','expired','csrf','forbidden','network'].includes(err.code)){
+          this.finish(id,'本批次已停止，请核对节点状态和访问权限')
           return
         }
       }

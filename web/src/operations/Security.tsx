@@ -1,9 +1,10 @@
+import { useWrite } from './WriteApproval'
 import { useState } from 'react'
 import { Ban, BrickWall, CircleCheck, FileClock, ListFilter, LockKeyhole, Network, Plus, Server, Settings2, ShieldCheck, UserRound } from 'lucide-react'
 import { toast } from 'sonner'
-import { message, nodePost } from '../api'
+import { message, needsRefresh } from '../api'
 import { useWorkspace } from '../workspace'
-import { Actions, Button, CardHeading, Empty, Field, Modal, Notice, SearchBox, Select, TextInput, useConfirm } from '../ui'
+import { Actions, Button, CardHeading, Empty, Field, Modal, Notice, SearchBox, Select, TextInput } from '../ui'
 import { Flag, Result, ToolHeader, usePages, useRemote, type Target } from './shared'
 import './security.css'
 
@@ -52,7 +53,7 @@ function JailPanel({node,report,refresh}:Target&{report:Report;refresh:()=>void}
   const [busy,setBusy]=useState(false)
   const [filter,setFilter]=useState('')
   const [error,setError]=useState('')
-  const confirm=useConfirm()
+  const write=useWrite()
   const {items,reset,pagination}=usePages(jail.banned.filter(ip=>ip.includes(filter.trim())),8)
   const change=(mode:Mode,ip?:string)=>{
     setDialog(mode)
@@ -63,12 +64,16 @@ function JailPanel({node,report,refresh}:Target&{report:Report;refresh:()=>void}
   async function submit(){
     if(!dialog||busy||!value.trim()||value===expected) return
     const v=value.trim()
-    if(dialog==='banip'&&!await confirm({title:'确认封禁此来源？',description:<><p>节点 <strong>{node.name}</strong> 会把 <code>{v}</code> 加入 sshd 封禁列表。请确认该 IP 未用于管理连接。</p></>,danger:true,confirm:'封禁 IP'}))return
     setBusy(true);setError('')
     try{
-      await nodePost(node,'security/jail',{action:dialog,value:v,expected})
+      if(!await write(node,'security/jail',{action:dialog,value:v,expected}))return
       setDialog(null);toast.success(actions[dialog]+' 成功');refresh()
-    }catch(err){setError(message(err))}finally{setBusy(false)}
+    }catch(err){
+      if(needsRefresh(err)){
+        toast.error(message(err),{duration:10_000})
+        setDialog(null);refresh()
+      }else setError(message(err))
+    }finally{setBusy(false)}
   }
   const duration=(v:string)=>banTimes.find(([s])=>s===v)?.[1]||(v==='-1'?'永久':v+' 秒')
   return <section className="card jail-panel">

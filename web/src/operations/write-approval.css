@@ -1,0 +1,21 @@
+.write-review .modal-heading p { font: 12px/1.6 var(--mono); white-space: break-spaces; overflow-wrap: anywhere }
+.write-title { display: flex; align-items: center; gap: 9px }
+.write-title .lucide { color: var(--amber); width: 21px; height: 21px; flex-shrink: 0 }
+.write-review .form-stack { gap: 14px }
+.write-fields { margin: 0; border-block: 1px solid var(--hairline); padding-block: 7px; max-height: 27dvh; overflow-y: auto }
+.write-fields div { display: grid; grid-template-columns: minmax(78px, 23%) 1fr; gap: 12px; align-items: baseline; padding-block: 5px }
+.write-fields dt { color: var(--muted); font-size: 12px }
+.write-fields dd { min-width: 0; margin: 0; white-space: break-spaces; overflow-wrap: anywhere; font: 13px/1.6 var(--mono); color: var(--fg) }
+.write-commands { border: 1px solid var(--line); background: var(--input); border-radius: 10px; min-width: 0 }
+.write-commands summary { display: flex; align-items: center; gap: 7px; min-height: 39px; color: var(--blue); cursor: pointer; font-size: 13px; padding: 8px 12px; list-style: none }
+.write-commands summary::-webkit-details-marker { display:none }
+.write-commands:not([open]) > summary svg, .write-commands details:not([open]) summary svg { transform: rotate(-90deg) }
+.write-commands details { border-top: 1px solid var(--hairline) }
+.write-commands details summary, .write-commands p { font-size: 12px; color: var(--muted) }
+.write-commands p { padding: 0 12px 9px }
+.write-commands pre { overflow: auto; margin: 0 12px 11px; max-height: 32dvh; font: 12px/1.7 var(--mono); color: var(--body); white-space: break-spaces; overflow-wrap: anywhere; user-select: text; font-variant-ligatures: none }
+.write-commands .resolved-commands { color: var(--fg) }
+@media(max-width: 480px) {
+  .write-fields div { grid-template-columns: 1fr; gap: 2px }
+  .write-review .modal-heading h2 { font-size: 17px }
+}

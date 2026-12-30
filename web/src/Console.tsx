@@ -15,6 +15,7 @@ import { canManage, roleNames, type Host, type Page, type Session } from './mode
 import { Button, Empty, ErrorState, IconButton, Item, Loading, Menu, MenuDivider, Modal, Status, Tip, useConfirm } from './ui'
 import { hostPages, nodeSearch, pageNames, Workspace, useWorkspace, type LocationInfo, type TermRequest } from './workspace'
 import { useAlertSummary } from './alerts/data'
+import { WriteApprovalProvider } from './operations/WriteApproval'
 import { Transfers } from './operations/files/queue'
 import { TransferButton, TransferHub } from './operations/files/TransferHub'
 import { HostForm } from './nodes/HostForm'
@@ -191,6 +192,7 @@ export function Console({ session: me, light, toggle, logout, signedOut, showRec
     hostsError:fleet.error, go, choose, connect, openMany, edit:(node,rotate)=>setForm({node,rotate}), removeHost, refresh,
     pick:(choose,activeOnly)=>setPicker({choose,activeOnly}), logout:attemptLogout, signedOut, showRecovery,
   }}>
+    <WriteApprovalProvider>
     <div className={cx('console',collapsed && 'compact',mobile && 'nav-open',full && isTerm && 'focus-terminal')}>
       {mobile && <button className="mobile-backdrop" onClick={()=>setMobile(false)} aria-label="关闭导航"/>}
       <aside className="sidebar">
@@ -270,6 +272,7 @@ export function Console({ session: me, light, toggle, logout, signedOut, showRec
       <TransferHub/>
       {form && <HostForm node={form.node} rotate={form.rotate} onClose={()=>setForm(null)}/>}
     </div>
+    </WriteApprovalProvider>
   </Workspace.Provider>
 }
 
