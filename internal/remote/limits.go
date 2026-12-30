@@ -73,10 +73,11 @@ var rules = [activities]rule{
 }
 
 type budget struct {
-	buckets [activities]*rate.Limiter
-	active  [activities]int
-	stream  *rate.Limiter
-	last    time.Time
+	buckets   [activities]*rate.Limiter
+	active    [activities]int
+	stream    *rate.Limiter
+	last      time.Time
+	scanAfter time.Time
 }
 
 // Endpoint keys are normalized address:port, independent of the SSH login,
@@ -119,6 +120,10 @@ func (l *limits) admit(key string, kind activity) (*permit, error) {
 		h = &budget{}
 	}
 	r := rules[kind]
+	if kind == scan && now.Before(h.scanAfter) {
+		l.denied++
+		return nil, &RateLimitError{RetryAfter: h.scanAfter.Sub(now)}
+	}
 	if r.concurrent > 0 && h.active[kind] >= r.concurrent || r.global > 0 && l.total.active[kind] >= r.global {
 		l.busy++
 		return nil, ErrBusy
@@ -151,6 +156,18 @@ func (l *limits) admit(key string, kind activity) (*permit, error) {
 	h.active[kind]++
 	l.total.active[kind]++
 	return &permit{limits: l, host: h, kind: kind}, nil
+}
+
+// Closing an SSH channel does not guarantee that the remote process has
+// stopped. Keep this endpoint's scan slot unavailable for the remote timeout
+// window if we lost the exit status. The executing scan still owns its
+// permit, so the endpoint budget cannot be swept while recording this.
+func (l *limits) deferScan(key string, delay time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if h := l.hosts[key]; h != nil {
+		h.scanAfter = l.now().Add(delay)
+	}
 }
 
 // BeginToolRequest is separate from network work. It bounds body decoding,

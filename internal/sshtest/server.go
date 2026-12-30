@@ -23,23 +23,24 @@ const Password = "test-only-random-fixture-password"
 type ExecFunc func(command string, in io.Reader, out, stderr io.Writer) uint32
 
 type Server struct {
-	Port         int
-	Fingerprint  string
-	PrivateKey   string
-	EncryptedKey string
-	AuthRequests atomic.Int64
-	Connections  atomic.Int64
-	Globals      atomic.Int64
-	Execs        atomic.Int64
-	Subsystems   atomic.Int64
-	Shells       atomic.Int64
-	Resizes      atomic.Int64
-	prompt       string
-	exec         ExecFunc
-	files        sftp.Handlers
-	mu           sync.Mutex
-	conns        map[net.Conn]bool
-	wg           sync.WaitGroup
+	Port           int
+	Fingerprint    string
+	PrivateKey     string
+	EncryptedKey   string
+	AuthRequests   atomic.Int64
+	Connections    atomic.Int64
+	Globals        atomic.Int64
+	Execs          atomic.Int64
+	Subsystems     atomic.Int64
+	RefuseSessions atomic.Bool
+	Shells         atomic.Int64
+	Resizes        atomic.Int64
+	prompt         string
+	exec           ExecFunc
+	files          sftp.Handlers
+	mu             sync.Mutex
+	conns          map[net.Conn]bool
+	wg             sync.WaitGroup
 }
 
 func Signer(t testing.TB) (ssh.Signer, ed25519.PrivateKey) {
@@ -129,6 +130,10 @@ func WithPrompt(t testing.TB, exec ExecFunc, prompt string) *Server {
 				for ch := range chans {
 					if ch.ChannelType() != "session" {
 						ch.Reject(ssh.UnknownChannelType, "session only")
+						continue
+					}
+					if s.RefuseSessions.Load() {
+						ch.Reject(ssh.ResourceShortage, "no capacity")
 						continue
 					}
 					stream, reqs, err := ch.Accept()

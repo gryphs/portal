@@ -287,3 +287,71 @@ func TestGlobalThrottleDoesNotAllocateRejectedKeys(t *testing.T) {
 	}
 	slot.release()
 }
+
+func TestUnconfirmedScanCooldown(t *testing.T) {
+	unblock := make(chan struct{})
+	started := make(chan struct{})
+	defer close(unblock)
+	var count atomic.Int32
+	p, _, node := testPool(t, func(_ string, in io.Reader, out, _ io.Writer) uint32 {
+		io.Copy(io.Discard, in)
+		if count.Add(1) == 1 {
+			close(started)
+			<-unblock // A remote process still running after local cancellation.
+		}
+		return 77
+	})
+	advance := budgetClock(p.limits)
+	scanDir := func(_ context.Context, c *Tools) error {
+		_, err := linux.DiskUsage(c, "/")
+		return err
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- p.Tools(ctx, "n", 1, linux.Change{}, scanDir) }()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("scan did not start")
+	}
+	cancel()
+	if err := result(t, done); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	p.Invalidate("n")
+	advance(60 * time.Second)
+	err := p.Tools(t.Context(), "other-id", 1, linux.Change{}, scanDir)
+	var limited *RateLimitError
+	if !errors.As(err, &limited) || limited.Seconds() != 5 || node.Execs.Load() != 1 {
+		t.Fatal("allowed overlapping scan", err)
+	}
+	if err := p.Tools(t.Context(), "other-id", 1, linux.Change{}, func(_ context.Context, c *Tools) error {
+		_, err := c.Directory("/")
+		return err
+	}); err != nil {
+		t.Fatal("also suppressed unrelated reads", err)
+	}
+	advance(5 * time.Second)
+	for range 2 {
+		if err := p.Tools(t.Context(), "other-id", 1, linux.Change{}, scanDir); !errors.Is(err, linux.ErrPermission) {
+			t.Fatal("retained cooldown after confirmed exit", err)
+		}
+	}
+}
+
+func TestChannelResourceShortage(t *testing.T) {
+	p, _, node := testPool(t, nil)
+	directory := func(_ context.Context, c *Tools) error {
+		_, err := c.Directory("/")
+		return err
+	}
+	node.RefuseSessions.Store(true)
+	if _, err := p.Collect(t.Context(), "n", 1, nil); !errors.Is(err, ErrBusy) {
+		t.Fatal("reported explicit capacity refusal as an offline host", err)
+	}
+	node.RefuseSessions.Store(false)
+	if err := p.Tools(t.Context(), "n", 1, linux.Change{}, directory); err != nil || node.Connections.Load() != 1 {
+		t.Fatal("replaced a healthy transport", err)
+	}
+}

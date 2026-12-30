@@ -163,6 +163,9 @@ func (l *link) dispatch(parent context.Context, plan linux.Plan) ([]byte, error)
 			if errors.As(err, &exit) {
 				return &linux.ExecError{Status: exit.ExitStatus()}
 			}
+			if plan.Workload == linux.Scan {
+				l.pool.limits.deferScan(l.target.Network(), plan.Timeout)
+			}
 			return ErrConnect
 		}
 		return nil
@@ -200,6 +203,10 @@ func (c *connection) session(parent context.Context, fn func(context.Context, *s
 	if err != nil {
 		if cause := context.Cause(ctx); cause != nil {
 			return cause
+		}
+		var rejected *ssh.OpenChannelError
+		if errors.As(err, &rejected) && rejected.Reason == ssh.ResourceShortage {
+			return ErrBusy
 		}
 		return ErrConnect
 	}
