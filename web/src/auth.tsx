@@ -20,6 +20,7 @@ interface AuthFrameProps {
 }
 export function AuthFrame({ light, toggle, children }: AuthFrameProps) {
   const [help, setHelp] = useState(false)
+  const direct = location.port === '11888'
   return <main className="auth-page">
     <div className="auth-top">
       <Brand/>
@@ -33,13 +34,15 @@ export function AuthFrame({ light, toggle, children }: AuthFrameProps) {
       <section className="auth-card">{children}</section>
     </div>
     <footer className="auth-footer">
-      <span><ShieldCheck/>TLS 1.3 <i/> HTTPS · 11888</span>
+      <span><ShieldCheck/>{direct ? 'TLS 1.3' : '反向代理'} <i/> HTTPS · {location.port || '443'}</span>
       <button type="button" onClick={() => setHelp(true)}>验证证书与账号恢复</button>
     </footer>
     {help && <Modal title="验证证书与账号恢复" onClose={() => setHelp(false)}>
       <div className="form-stack">
         <h3>首次访问</h3>
-        <p>在平台主机运行 <code>portal cert</code>，将显示的 SHA-256 指纹与浏览器证书详情逐字核对。若指纹不一致，请勿输入凭据。</p>
+        {direct
+          ? <p>在平台主机运行 <code>portal cert</code>，将显示的 SHA-256 指纹与浏览器证书详情逐字核对。若指纹不一致，请勿输入凭据。</p>
+          : <p>请向管理员确认访问域名，并检查浏览器是否信任该域名的 HTTPS 证书。若出现证书警告，请勿输入凭据。<code>portal cert</code> 显示的是代理连接 Portal 时使用的本机证书。</p>}
         <h3>无法登录</h3>
         <p>这里使用 Portal 平台账号。忘记密码时，请联系平台主机管理员。管理员可在停止服务后使用 <code>portal reset-password</code> 恢复访问。</p>
         <p>无法使用验证器时，可在动态口令栏输入绑定时保存的一次性恢复码。</p>

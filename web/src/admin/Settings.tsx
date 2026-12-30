@@ -138,6 +138,7 @@ function Sessions(){
 }
 type SystemInfo={
   historyWriteFailed:boolean;version:string;certificate:{fingerprint:string;expires:string;names:string[]};sshNetworks:string[]|null;webNetworks:string[];clientIP:string
+  proxyDomains:string[]
   ingress?:{active:number;limit:number;perPeer:number;denied:number;busy:number}
   sshTools:{active:number;perHost:number;inUse:number;idle:number;reused:number;cacheHits:number;coalesced:number;rateLimited:number;busy:number;hostMiB:number;totalMiB:number}
   inventory:boolean;eventLimit:number;idleSeconds:number;sessionSeconds:number;sampleSeconds:number;maxConnections:number
@@ -175,7 +176,8 @@ function System(){
           <div><dt>Web 连接</dt><dd>{s.ingress.active} / {s.ingress.limit} · 单 IP 上限 {s.ingress.perPeer}</dd></div>
           <div><dt>启动后拒绝连接</dt><dd>网段限制 {s.ingress.denied.toLocaleString()} · 并发已满 {s.ingress.busy.toLocaleString()}</dd></div>
         </>}
-        <div><dt>Web 入口网段</dt><dd>{s.webNetworks?.join('、')||'应用未限制来源，建议配合管理网或 VPN'}</dd></div>
+        <div><dt>Web 直连网段</dt><dd>{s.webNetworks?.join('、')||'应用未限制来源，建议配合管理网或 VPN'}</dd></div>
+        <div><dt>本机反向代理域名</dt><dd>{s.proxyDomains?.join('、')||'未启用'}</dd></div>
         <div><dt>SSH 允许网段</dt><dd>{s.sshNetworks?.join('、')||'默认策略，未配置网段白名单'}</dd></div>
       </dl>
     </section>
@@ -200,7 +202,7 @@ function System(){
           <div><dt>覆盖地址</dt><dd className="mono">{s.certificate.names.join(' · ')}</dd></div>
           <div><dt>SHA-256 指纹</dt><dd className="mono"><span>{s.certificate.fingerprint}</span><CopyButton text={s.certificate.fingerprint}/></dd></div>
         </dl>
-        <p>首次访问或换证时，请在平台主机运行 <code>portal cert</code>，用独立渠道核对浏览器展示的证书指纹。</p>
+        <p>在平台主机运行 <code>portal cert</code> 核对指纹。直连时浏览器使用此证书。通过域名反向代理时，浏览器使用代理的域名证书，代理使用此证书验证 Portal。</p>
       </div>
     </section>
   </>}</Result>
