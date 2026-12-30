@@ -2,7 +2,7 @@
 
 初次审查基线为 `39cbdac`，原始报告保留在提交 `c78bd63`。下文记录整改后的行为，覆盖后台采集、工具 API、功能界面、SFTP 和 Web SSH。简版见[审查摘要](SSH_AUDIT_SUMMARY.md)。
 
-**15 类固定脚本中，11 类读、4 类写。** 读写按节点实际影响划分，与 HTTP 方法无关。登录与节点权限检查通过后，读操作直接执行。所有内部写操作都按危险操作处理，展示节点、账号、影响和可展开的执行内容，用户点击一次即可确认，无需再次输入密码、动态口令或文件名。读取也可能产生登录记录、文件访问时间变化或 I/O 负载。
+**16 类固定脚本中，12 类读、4 类写。** 读写按节点实际影响划分，与 HTTP 方法无关。登录与节点权限检查通过后，读操作直接执行。所有内部写操作都按危险操作处理，展示节点、账号、影响和可展开的执行内容，用户点击一次即可确认，无需再次输入密码、动态口令或文件名。读取也可能产生登录记录、文件访问时间变化或 I/O 负载。
 
 ## 审查问题与处理结果
 
@@ -49,7 +49,8 @@
 | [日志与内核](../internal/linux/logs.go) | `journalctl -q --no-pager --output=json --output-fields=… -n N -p P --since W`，可选 `-k` 或 `-u UNIT` | 1–1000 行，优先级 0–7，时间窗 15m/1h/6h/24h/7d，受限服务名。关键词筛选和导出在浏览器，须防泄露。 |
 | [目录占用](../internal/linux/disk.go) | `du -x -B1 --max-depth=1 --null -- .` | 进入并核对指定绝对路径，排除 /proc、/sys、/dev 作为起点。显示一层仍需遍历子树。 |
 | [大文件](../internal/linux/disk.go) | `find . -xdev -type f -size +Bc -printf …` | 路径同上。1–1048576 MiB 换算为字节减一。按逻辑大小统计，可能遍历[同设备绑定挂载](https://man7.org/linux/man-pages/man1/find.1.html)。 |
-| [安全巡检](../internal/linux/security.go) | `sshd -T` 成功后用 `grep` 选取指定项，`fail2ban-client status/get` 查 sshd，`ss -H -lntu`，`who` 接 `head -n 50`，`getenforce` 或 `cat` | 查 SSH_CONNECTION 来源、封禁、登录、监听和安全模块。全局配置不含特定 Match 条件。监听列表读取失败标为未知。 |
+| [主动安全探测](../internal/linux/probe.sh) | date、journalctl 或 tail、sshd -T、systemctl、ps、getconf、stat、awk、ss，读取可见的 procfs、账号组和部分启动文件 | 无外部参数。按节点时间回看 15 分钟。仅回传筛选字段和计数，失败用户名、口令字段、命令行和脚本内容不回传。限制 2 MiB、18 秒。服务器仍能伪造结果。 |
+| [防护工具](../internal/linux/security.go) | `sshd -T` 成功后用 `grep` 选取指定项，`fail2ban-client status/get` 查 sshd，`ss -H -lntu`，`who` 接 `head -n 50`，`getenforce` 或 `cat` | 查 SSH_CONNECTION 来源、封禁、登录、监听和安全模块。全局配置不含特定 Match 条件。监听列表读取失败标为未知。 |
 | [防火墙状态](../internal/linux/firewall.go) | `firewall-cmd` 的 `--state`、`--get-default-zone`、`--list-ports`、`--list-all`，或 `ufw status verbose` 与 `awk` 读取 `/etc/default/ufw` 中的 IPV6 设置、`nft list ruleset`、`iptables-save` | 从 SSH_CONNECTION 取实际端口。默认区查运行时及永久端口，视图有限，规则敏感。nftables 和 iptables 只读。 |
 
 扫描用 `timeout -k 3 55`、`nice -n 15` 和可选的 `ionice -c 3 -p $$` 限时降优先级，仍可能有高 I/O 或结果不全。
@@ -70,7 +71,7 @@
 ### 登记和调度
 
 - **连接验证，无远程命令。** 管理员[探测指纹](../internal/remote/dial.go)在认证前停止。新增或换凭据时先核对指纹再登录，可能增加失败计数。[地址、端口和用户名](../internal/remote/target.go)经校验后按策略直连解析出的 IP。默认可达内网和公网单播地址。建议限制网段、独立核实指纹，慎用默认的 root。[只读指纹命令](../web/src/nodes/HostForm.tsx) `ssh-keygen -lf /etc/ssh/KEY -E sha256` 仅供复制。公钥文件名来自固定表，未知类型不提供通配命令。自定义路径请从可信控制台核实。
-- **后台只读。** [轮询与刷新](../internal/monitor/monitor.go)共用采样脚本。历史、告警计算、布局和命令收藏本身不发命令。本机安装不经 SSH。
+- **后台只读。** [轮询与刷新](../internal/monitor/monitor.go)共用指标脚本。[安全探测](../internal/monitor/security.go)在节点上线后每 2 分钟调度独立的固定脚本，手动新任务间隔至少 15 秒。读取报告不会重新发出命令。历史、告警计算、布局和命令收藏本身不发命令。本机安装不经 SSH。
 - **工具授权。** [API](../internal/api/server.go)校验会话、节点范围和操作权，观察员不能调用工具或终端。写入另需 CSRF、节点版本、一次性确认和审计。固定写命令在[同一 SSH 连接](../internal/remote/exec.go)上实时预检并重验结果，不用读缓存。节点 ID 写锁不涵盖其他登记项、终端或外部进程。
 
 ### SFTP · 文件管理与终端侧栏
@@ -93,4 +94,4 @@
 
 ## 验证范围
 
-[固定命令清单测试](../internal/linux/command_test.go)检查读写分类、参数数量、预检声明及内外层 shell 语法。[接口测试](../internal/api/approval_test.go)覆盖单次确认、过期、会话隔离和状态变化。另用测试时钟使有效登录超过 10 分钟，检查查询、刷新、预览及写入路由均不要求重新验证身份。[浏览器流程](../web/tests/console.spec.ts)覆盖取消、窄屏命令展开、文件传输、权限变更及防火墙部分生效。测试使用临时目录、模拟 SSH/SFTP 端和受控工具替身。未连接生产节点，未修改实际防火墙或封禁策略。测试和剩余限制见[迭代记录](CHANGELOG.md)。
+[固定命令清单测试](../internal/linux/command_test.go)检查读写分类、参数数量、预检声明及内外层 shell 语法。[巡检脚本测试](../internal/linux/probe_test.go)用隔离的日志、账号、进程和服务数据核对字段过滤、读取限制和失败状态。[探测接口测试](../internal/api/security_test.go)检查权限、版本、冷却、审计和历史脱敏。[接口测试](../internal/api/approval_test.go)覆盖单次确认、过期、会话隔离和状态变化。另用测试时钟使有效登录超过 10 分钟，检查查询、刷新、预览及写入路由均不要求重新验证身份。[浏览器流程](../web/tests/console.spec.ts)覆盖取消、窄屏命令展开、文件传输、权限变更及防火墙部分生效。测试使用临时目录、模拟 SSH/SFTP 端和受控工具替身。未连接生产节点，未修改实际防火墙或封禁策略。测试和剩余限制见[迭代记录](CHANGELOG.md)。

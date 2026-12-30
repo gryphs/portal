@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [接入节点](#首次接入) · [监控与告警](#监控与告警) · [终端和文件](#终端和文件) · [系统运维](#系统运维) · [权限与审计](#权限与审计) · [手机视图](#手机视图)
 
-以下 17 张图片来自 Portal 1.0.0 的浏览器实拍。分屏终端和系统服务连接隔离的 Ubuntu 24.04 虚拟机，使用真实 OpenSSH 和 systemd。其他界面使用本机隔离实例、六个 SSH 协议测试端和示例数据。新安装的平台没有预置节点，截图中的回环地址、端口、指纹和告警阈值只用于演示。
+以下 20 张图片均为浏览器实拍。安全平台的 4 张图片来自[当前源码构建](../README.md#从源码构建)，其余图片来自 Portal 1.0.0。分屏终端和系统服务连接隔离的 Ubuntu 24.04 虚拟机，使用真实 OpenSSH 和 systemd。其他界面使用本机隔离实例、六个 SSH 协议测试端和示例数据。新安装的平台没有预置节点，截图中的回环地址、端口、指纹、登录事件和风险线索只用于演示。
 
 ## 首次接入
 
@@ -78,11 +78,15 @@
 
 ![Ubuntu 主机的 SSH 服务详情、触发单元和依赖关系](screenshots/real-unit.png)
 
-### 安全中心
+### 安全平台
 
-并排查看 SSH 登录策略和 Fail2Ban 状态，向下检查监听端口和登录用户。实际可见项取决于节点已有工具和登录权限。
+先看左侧导航中有高风险线索的节点数，再从「节点态势」选择要核查的主机。雷达下方的五张卡片可按平面筛选。展开风险线索查看依据和复核建议，展开「检查覆盖」了解每项规则和数据缺口。原有 SSH 策略与 Fail2Ban 管理入口在「防护工具」中。
 
-![浅色模式下的 sshd 策略、Fail2Ban 统计、监听端口与登录用户](screenshots/security.png)
+![五个安全平面、最近 15 分钟的 SSH 认证分布、可疑服务和风险线索](screenshots/security.png)
+
+本例中，地址 `198.51.100.27` 在多次连续失败后登录成功。展开「多次失败后登录成功」线索，点击「查看认证记录」可按该来源核查登录时间、账号和认证方式。共享出口可能对应多人，处置前请核实具体身份。失败记录会隐去尝试的用户名。[查看判定依据和局限](OPERATIONS.md#安全平台)
+
+![浅色模式下按来源统计成功与失败次数，并查看认证记录](screenshots/security-logins.png)
 
 ## 权限与审计
 
@@ -105,5 +109,11 @@
 | 集群概览 | 文件管理 | 进程监控 |
 | :---: | :---: | :---: |
 | [![手机上的资源概览和趋势图](screenshots/mobile.png)](screenshots/mobile.png) | [![窄屏文件列表和每行操作](screenshots/mobile-files.png)](screenshots/mobile-files.png) | [![浅色模式下的进程卡片和资源占用](screenshots/mobile-processes.png)](screenshots/mobile-processes.png) |
+
+安全平台在窄屏下按行列出五个平面。切到「探测历史」，从每轮的图标和文字查看风险变化，展开一轮可核对各平面的检查数量。重叠时间窗口内的线索不跨轮累加。
+
+| 节点安全态势 | 分平面探测历史 |
+| :---: | :---: |
+| [![手机上的安全态势和单节点巡检计划](screenshots/mobile-security.png)](screenshots/mobile-security.png) | [![手机上的探测历史，按平面展示等级和完整检查数量](screenshots/mobile-security-history.png)](screenshots/mobile-security-history.png) |
 
 [返回首页](../README.md) · [开始安装](DEPLOYMENT.md) · [测试环境与验证范围](VERIFICATION.md)

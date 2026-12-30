@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>在浏览器中管理多台 Linux 服务器</strong><br>
-  分屏 SSH · SFTP · 监控告警 · 权限审计
+  分屏 SSH · SFTP · 监控告警 · 安全巡检 · 权限审计
 </p>
 
 <p align="center">
@@ -133,20 +133,23 @@ sudo /usr/local/bin/portal health \
 | [监控](docs/OPERATIONS.md#概览历史和告警) | 分组、标签、收藏、资源与网络趋势、CSV 导出、阈值与离线告警、确认接手和维护静默 |
 | [文件](docs/FILES.md) | SFTP 传输队列、跨主机复制、SHA-256 回读校验、CodeMirror 编辑与差异预览、权限管理。单文件上限 512 MiB |
 | [存储](docs/PREVIEW.md#存储分析) | 查看挂载点和空间，按需扫描目录占用，根据环形图沿目录逐层下钻，按大小查找文件 |
-| [系统](docs/OPERATIONS.md) | 查看和控制 systemd 服务，定位关联进程与日志，检查 SSH 策略与端口，管理受支持的 Fail2Ban 和防火墙规则 |
+| [系统](docs/OPERATIONS.md) | 查看和控制 systemd 服务，定位关联进程与日志，管理受支持的 Fail2Ban 和防火墙规则 |
+| [安全平台](docs/OPERATIONS.md#安全平台) | 默认每 2 分钟只读巡检在线节点，也可手动探测。按 SSH、服务、系统、身份和网络五个平面核查异常登录、可疑自启、持续高 CPU、关键路径权限和监听风险 |
 | [权限](docs/ACCESS.md) | 按节点和时限授权、TOTP 与恢复码、撤销会话、盘点登录密钥复用、复核审计历史 |
 
 **常用快捷键**　`Alt + T` 新建连接，`Alt + Shift + P` 切换终端，`Alt + Shift + G` 搜索全部终端输出，`Alt + Shift + E` 打开文件侧栏。默认断线保护允许原页面在网络中断后最多 45 秒内尝试续接原 PTY。输入不会重放。刷新页面或平台重启后需要新建连接。
 
 ### 界面预览
 
-点击图片查看原图。首屏的分屏终端来自隔离的 Ubuntu 24.04 虚拟机。下图使用隔离测试端与示例数据。[查看全部 17 张截图与操作说明](docs/PREVIEW.md)
+点击图片查看原图。首屏的分屏终端来自隔离的 Ubuntu 24.04 虚拟机。下图使用隔离测试端与示例数据。安全平台来自[当前源码构建](#从源码构建)，v1.0.0 下载包仍使用原安全中心。[查看全部 20 张截图与操作说明](docs/PREVIEW.md)
 
 | 集群资源趋势 | 目录占用分析 |
 | :---: | :---: |
 | [![六节点的资源趋势与可用率](docs/screenshots/fleet.png)](docs/screenshots/fleet.png) | [![目录占用环形图与逐级下钻](docs/screenshots/disk.png)](docs/screenshots/disk.png) |
 | **配置文件差异** | **告警处理状态** |
 | [![SFTP 编辑器中 JSON 文件的修改对比](docs/screenshots/diff.png)](docs/screenshots/diff.png) | [![浅色模式下的 CPU 和根分区告警](docs/screenshots/alerts.png)](docs/screenshots/alerts.png) |
+| **安全平台** | **SSH 认证记录** |
+| [![五个安全平面的风险线索、登录趋势和检查覆盖](docs/screenshots/security.png)](docs/screenshots/security.png) | [![按来源查看 SSH 成功与失败记录](docs/screenshots/security-logins.png)](docs/screenshots/security-logins.png) |
 
 <details>
 <summary>查看成员授权、审计和手机界面</summary>
