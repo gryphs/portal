@@ -113,11 +113,13 @@ func TestEmbeddedReleaseAssets(t *testing.T) {
 	t.Logf("%d assets, %d precompressed", len(list), compressed)
 }
 
-func TestVerificationWorkerPolicy(t *testing.T) {
+func TestWorkerPolicy(t *testing.T) {
 	fixtures := fstest.MapFS{
 		"assets/checksum.worker-123.js": {Data: []byte("worker")},
+		"assets/terminal.worker-123.js": {Data: []byte("worker")},
 		"assets/app-abc.js":             {Data: []byte("app")},
 		"assets/checksum.worker-a.css":  {Data: []byte("test")},
+		"assets/terminal.worker-a.css":  {Data: []byte("test")},
 		"index.html":                    {Data: []byte("html")},
 	}
 	for name := range fixtures {
@@ -128,8 +130,12 @@ func TestVerificationWorkerPolicy(t *testing.T) {
 		if strings.Contains(policy, "'unsafe-eval'") || w.Code != 200 {
 			t.Fatal(name, policy, w.Code)
 		}
-		if name == "assets/checksum.worker-123.js" {
-			if !strings.Contains(policy, "'wasm-unsafe-eval'") || !strings.Contains(policy, "connect-src 'none'") || strings.Contains(policy, "'self'") {
+		if name == "assets/checksum.worker-123.js" || name == "assets/terminal.worker-123.js" {
+			connect := "connect-src 'none';"
+			if name == "assets/terminal.worker-123.js" {
+				connect = "connect-src data:;"
+			}
+			if !strings.Contains(policy, "'wasm-unsafe-eval'") || !strings.Contains(policy, connect) || strings.Contains(policy, "'self'") {
 				t.Fatal(policy)
 			}
 		} else if policy != "script-src 'self'" {

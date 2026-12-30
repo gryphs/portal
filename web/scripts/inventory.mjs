@@ -36,7 +36,7 @@ function add(component,root,extras=[]){
 const goLicenses={
   'github.com/boombuler/barcode':'MIT',
   'github.com/coder/websocket':'ISC',
-  'github.com/klauspost/compress':'BSD-3-Clause',
+  'github.com/klauspost/compress':'BSD-3-Clause AND MIT',
   'github.com/kr/fs':'BSD-3-Clause',
   'github.com/pkg/sftp':'BSD-2-Clause',
   'github.com/pquerna/otp':'Apache-2.0',
@@ -52,7 +52,9 @@ const goLicenses={
 const golib=(name,ver,dir,properties)=>{
   const license=goLicenses[name]
   if(!license)throw new Error('Review Go license for '+name)
-  add({name,version:ver,purl:'pkg:golang/'+name+'@'+ver,licenses:[{license:{id:license}}],properties},dir)
+  const extra=name==='github.com/klauspost/compress'?[read(join(dir,'zstd/internal/xxhash/LICENSE.txt'))]:[]
+  const licenses=license.includes(' AND ')?[{expression:license}]:[{license:{id:license}}]
+  add({name,version:ver,purl:'pkg:golang/'+name+'@'+ver,licenses,properties},dir,extra)
 }
 
 const goroot=go('env','GOROOT')

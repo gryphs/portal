@@ -129,10 +129,15 @@ func serve(files fs.FS) http.Handler {
 				}
 			}
 		}
-		// A file digest worker has no network access and imports no other code.
-		// Limit WebAssembly compilation to this embedded worker, never the page.
-		if strings.HasPrefix(name, "assets/checksum.worker-") && strings.HasSuffix(name, ".js") {
-			h.Set("Content-Security-Policy", "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+		// Only the two self-contained workers may compile WASM. zstddec
+		// reads its embedded module via a data URL. Neither can reach a host.
+		if strings.HasSuffix(name, ".js") {
+			switch {
+			case strings.HasPrefix(name, "assets/checksum.worker-"):
+				h.Set("Content-Security-Policy", "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+			case strings.HasPrefix(name, "assets/terminal.worker-"):
+				h.Set("Content-Security-Policy", "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src data:; base-uri 'none'; frame-ancestors 'none'")
+			}
 		}
 		h.Set("Content-Type", kind)
 		h.Set("Content-Length", strconv.FormatInt(size, 10))

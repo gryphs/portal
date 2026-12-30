@@ -55,7 +55,7 @@ for(const item of bom.components){
   assert.ok(item.name&&item.version&&item.purl&&!packages.has(item.purl)&&notices.includes(item.purl),'Invalid component '+item.purl)
   packages.add(item.purl)
 }
-for(const dep of ['@xterm/xterm','react','hash-wasm','@uiw/react-codemirror']){
+for(const dep of ['@xterm/xterm','react','hash-wasm','zstddec','@uiw/react-codemirror']){
   const name='pkg:npm/'+dep.split('/').map(encodeURIComponent).join('/')+'@'
   assert.ok([...packages].some(pkg=>pkg.startsWith(name)),'Missing component '+dep)
 }
