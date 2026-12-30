@@ -105,6 +105,23 @@ Portal（非特权 Linux 进程）
 4. 实际浏览器在桌面、窄屏、键盘交互下验收。核对静态资源离线可用，验证 HTTPS IP 入口。
 5. 非生产路径验证安装、重装保护、卸载保留数据和恢复。检查单文件依赖、版本、校验和与供应链报告。
 
+### 复测 SSH 开销
+
+在源码目录执行以下测试。它们只使用回环 SSH 替身、进程内 SFTP 端和临时文件，无需登记节点。
+
+```sh
+go test ./internal/remote -count=1 -v \
+  -run 'Test(FleetSamplingReuse|MultiplexExecSFTPAndCancellation|UnconfirmedScanCooldown|DisconnectDoesNotReplayWrite)$'
+go test ./internal/remote -run '^$' -bench '^BenchmarkToolPlane$' \
+  -benchtime=100x -count=3 -benchmem
+go test ./internal/linux -run '^$' -bench '^BenchmarkSFTPText$' \
+  -benchtime=5x -count=3 -benchmem
+```
+
+- 轮询测试让 80 个节点标识共用一个替身，推进限额时钟，保留真实的连接与缓存时钟。比较两轮实际握手次数。线上同地址与端口仍共享限额。
+- 工具基准对相同的服务列表请求分别强制新建连接、只复用连接、允许命中缓存。查看 `dial/op`、`exec/op`、耗时和内存分配。固定响应不包含真实节点执行 systemctl 的耗时。
+- 文件基准在 SFTP 服务端响应方向增加 4 毫秒延迟，比较 1 MiB 文本的渐增缓冲和按大小批量读取。这里只测读取方法，实际流量还受 SSH、网络和双向限速影响。
+
 ## 参考
 
 - [OWASP 密码存储](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)和[会话管理](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
