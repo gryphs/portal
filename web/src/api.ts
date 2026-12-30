@@ -11,10 +11,12 @@ export const queries = new QueryClient({
 export class APIError extends Error {
   code: string
   status: number
-  constructor(code: string, message: string, status = 0) {
+  retryAfter: number
+  constructor(code: string, message: string, status = 0, retryAfter = 0) {
     super(message)
     this.code = code
     this.status = status
+    this.retryAfter = retryAfter
   }
 }
 let csrf = ''
@@ -43,12 +45,14 @@ interface Options {
   stream?: boolean
 }
 
-function failure(raw: unknown, status: number, quiet?: boolean) {
+function failure(raw: unknown, status: number, quiet?: boolean, retry?: string|null) {
   const err = raw as {code?: string; message?: string} | undefined
   if (!quiet && (err?.code === 'expired' || err?.code === 'csrf')) {
     document.dispatchEvent(new CustomEvent('portal:expired'))
   }
-  return new APIError(err?.code || 'http', err?.message || `服务请求失败（${status}）`, status)
+  const seconds=status===429?Number(retry):0
+  return new APIError(err?.code || 'http', err?.message || `服务请求失败（${status}）`, status,
+    Number.isSafeInteger(seconds)&&seconds>0&&seconds<=300?seconds:0)
 }
 
 export async function api<T = void>(path: string, opts: Options = {}): Promise<T> {
@@ -81,7 +85,7 @@ export async function api<T = void>(path: string, opts: Options = {}): Promise<T
   const body = await res.json().catch(() => undefined)
   if(sessionAtStart!==csrf)throw new APIError('expired','当前页面的会话已切换')
   if (!res.ok) {
-    const err = failure(body, res.status, opts.quiet || sessionAtStart !== csrf)
+    const err = failure(body, res.status, opts.quiet || sessionAtStart !== csrf, res.headers.get('Retry-After'))
     // Only the pre-operation proof gate can cause a repeat. A transport
     // failure never triggers replay of an SSH operation.
     if (err.code === 'verify' && opts.verify !== false && sessionAtStart === csrf && !opts.signal?.aborted && promptForProof && await promptForProof()) {
@@ -118,7 +122,7 @@ export async function upload(node: NodeInfo, path: string, file: File, digest:st
       req.responseType = 'json'
       req.upload.onprogress = e => { if (e.lengthComputable) progress(e.loaded / e.total) }
       req.onload = () => {
-        if(req.status!==204){reject(failure(req.response,req.status,original!==csrf));return}
+        if(req.status!==204){reject(failure(req.response,req.status,original!==csrf,req.getResponseHeader('Retry-After')));return}
         if(original!==csrf||signal.aborted){reject(new Error('传输已中止，请检查文件状态'));return}
         if(req.getResponseHeader('X-Portal-SHA256')!==digest){
           reject(new Error('未收到一致的校验结果，请检查远端文件'));return
@@ -159,7 +163,7 @@ export function downloadFile(node:NodeInfo, path:string, version:string, signal:
       }
       let data:unknown
       try{data=JSON.parse(await blob.slice(0,8192).text())}catch{ /* Truncated data must never be published. */ }
-      reject(failure(data,req.status,original!==csrf))
+      reject(failure(data,req.status,original!==csrf,req.getResponseHeader('Retry-After')))
     }
     req.onerror=()=>reject(new APIError('network','下载中断，请刷新后重试'))
     req.onabort=()=>reject(new Error('下载已取消'))

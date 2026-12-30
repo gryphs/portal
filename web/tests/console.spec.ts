@@ -558,6 +558,16 @@ async function modules(page:Page) {
   await button(page,'查找大文件').click()
   await button(page,'开始扫描').click()
   await expect(page.getByText(/archive.tar/).first()).toBeVisible()
+  for(const status of [200,429]){
+    const response=page.waitForResponse(r=>r.url().endsWith('/disk')&&r.request().method()==='POST')
+    await button(page,'开始扫描').click()
+    const reply=await response
+    expect(reply.status()).toBe(status)
+    if(status===429)expect(Number(reply.headers()['retry-after'])).toBeGreaterThan(0)
+  }
+  await expect(page.getByText(/扫描请求已限流.*手动重试.*保留上次/)).toBeVisible()
+  await expect(button(page,'开始扫描')).toBeDisabled()
+  await expect(page.getByText(/archive.tar/).first()).toBeVisible()
   await nav(page,'安全中心')
   await expect(page.getByText(/192.0.2.123/).first()).toBeVisible()
   await nav(page,'防火墙')
@@ -652,6 +662,11 @@ async function factors(page:Page) {
   await expect(ssh).toContainText('单目标 16 MiB/s · 平台 64 MiB/s')
   await button(ssh,'刷新 SSH 状态').click()
   await expect(ssh).toContainText(/超频 [\d,]+ · 并发已满 [\d,]+/)
+  for(const width of [390,320,1440]){
+    await page.setViewportSize({width,height:width===1440?940:844})
+    await expect.poll(()=>ssh.evaluate(el=>Math.max(el.scrollWidth-el.clientWidth,
+      document.documentElement.scrollWidth-innerWidth))).toBeLessThanOrEqual(1)
+  }
   await button(page,'启用两步验证').click()
   const d=page.getByRole('dialog')
   await d.locator('input[type=password]').fill(state.login)
