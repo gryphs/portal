@@ -13,6 +13,10 @@ const (
 	MaxPerHost = 6
 	MaxIdle    = 64
 	IdleTTL    = 90 * time.Second
+
+	// Periodically re-authenticate even a continuously sampled host. Never
+	// interrupt a running transfer or change the transport during a lease.
+	maxLifetime = 30 * time.Minute
 )
 
 // Target must be comparable. Any edit to identity or credentials increases
@@ -30,22 +34,33 @@ type Source interface {
 
 type TerminalWork func(context.Context, *Connection) error
 
-type idleConn struct {
-	conn     *Connection
+type group struct {
+	id      string
+	ctx     context.Context
+	cancel  context.CancelFunc
+	active  int
+	writing bool
+	link    *link
+}
+
+// A link belongs to one generation of one inventory entry. Waiters share a
+// dial but have independent request contexts. ready publishes conn and err
+// exactly once. users includes callers still waiting for the handshake.
+type link struct {
 	target   Target
+	ctx      context.Context
+	cancel   context.CancelFunc
+	ready    chan struct{}
+	conn     *Connection
+	err      error
+	users    int
+	created  time.Time
 	lastUsed time.Time
 }
 
-type group struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	active int
-	idle   *idleConn
-}
-
-// Pool leases each connection to exactly one operation at a time. Closing a
-// canceled operation's socket therefore cannot disrupt another user. PTYs
-// always get dedicated connections.
+// Pool multiplexes tool channels on a single authenticated SSH connection per
+// node. PTYs share the admission and revocation boundary only. The mutex never
+// covers credential loading, dialing, SSH requests or application callbacks.
 type Pool struct {
 	dialer Dialer
 	source Source
@@ -54,176 +69,284 @@ type Pool struct {
 	active int
 	idle   int
 	closed bool
+	wg     sync.WaitGroup
 }
 
 func NewPool(d Dialer, s Source) *Pool {
 	return &Pool{dialer: d, source: s, groups: make(map[string]*group)}
 }
 
-func (p *Pool) take(id string, dedicated bool) (*group, *idleConn, error) {
+func (p *Pool) take(id string, writing bool) (*group, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
-		return nil, nil, context.Canceled
+		return nil, context.Canceled
 	}
 	if p.active >= MaxActive {
-		return nil, nil, ErrBusy
+		return nil, ErrBusy
 	}
 	g := p.groups[id]
 	if g == nil {
 		ctx, cancel := context.WithCancel(context.Background())
-		g = &group{ctx: ctx, cancel: cancel}
+		g = &group{id: id, ctx: ctx, cancel: cancel}
 		p.groups[id] = g
 	}
-	if g.active >= MaxPerHost {
-		return nil, nil, ErrBusy
+	if g.active >= MaxPerHost || writing && g.writing {
+		return nil, ErrBusy
+	}
+	if writing {
+		g.writing = true
 	}
 	p.active++
 	g.active++
-	var idle *idleConn
-	if !dedicated && g.idle != nil {
-		idle = g.idle
-		g.idle = nil
-		p.idle--
-	}
-	return g, idle, nil
+	return g, nil
 }
 
-func (p *Pool) release(id string, g *group, conn *Connection, target Target, cache bool) {
+func (p *Pool) release(g *group, writing bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.active--
 	g.active--
-	if conn != nil {
-		if cache && !p.closed && p.groups[id] == g && g.idle == nil && p.idle < MaxIdle {
-			g.idle = &idleConn{conn: conn, target: target, lastUsed: time.Now()}
-			p.idle++
-		} else {
-			conn.Socket.Close()
-		}
+	if writing {
+		g.writing = false
 	}
-	if g.active == 0 && g.idle == nil && p.groups[id] == g {
-		g.cancel()
-		delete(p.groups, id)
+	p.prune(g)
+}
+
+// lease registers before reading the inventory, so Invalidate also reaches
+// concurrent lookups and in-flight dials. No callback is retried.
+func (p *Pool) lease(ctx context.Context, id string, revision uint64, writing bool, fn func(context.Context, *group, Target) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-}
-
-func (p *Pool) Tools(ctx context.Context, id string, revision uint64, change linux.Change, work Work) error {
-	return p.use(ctx, id, revision, false, func(live context.Context, conn *Connection) error {
-		return work(live, &Tools{ctx: live, conn: conn, port: conn.port, change: change})
-	})
-}
-
-func (p *Pool) Terminal(ctx context.Context, id string, revision uint64, work TerminalWork) error {
-	return p.use(ctx, id, revision, true, work)
-}
-
-// use registers a lease before looking up the target. An inventory mutation
-// calls Invalidate after its transaction commits, canceling in-flight dials as
-// well as established sessions. Only a transport health check may be retried.
-// A work callback is invoked at most once.
-func (p *Pool) use(ctx context.Context, id string, revision uint64, dedicated bool, work TerminalWork) (err error) {
-	g, idle, err := p.take(id, dedicated)
+	g, err := p.take(id, writing)
 	if err != nil {
 		return err
 	}
+	defer p.release(g, writing)
 	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	stop := context.AfterFunc(g.ctx, cancel)
 	defer stop()
-	defer cancel()
-	var conn *Connection
-	var target Target
-	cache := false
-	defer func() { p.release(id, g, conn, target, cache) }()
-	if idle != nil {
-		conn = idle.conn
-	}
-	target, err = p.source.Target(id)
+	target, err := p.source.Target(id)
 	if err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if revision == 0 || target.Revision != revision {
 		return ErrRevision
 	}
-	if idle != nil && (idle.target != target || time.Since(idle.lastUsed) >= IdleTTL || !idle.conn.alive(ctx)) {
-		conn.Socket.Close()
-		conn = nil
-	}
-	if conn == nil {
-		cred, err := p.source.Credential(id, target.Revision)
-		if err != nil {
-			return err
-		}
-		conn, err = p.dialer.Dial(ctx, target.Endpoint, target.Pin, cred)
-		if err != nil {
-			return err
-		}
-	}
-	stopIO := context.AfterFunc(ctx, func() { conn.Socket.Close() })
-	defer stopIO()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	conn.port = target.Port
-	err = work(ctx, conn)
+	err = fn(ctx, g, target)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	cache = err == nil && !dedicated && stopIO()
+	if g.ctx.Err() != nil {
+		return context.Canceled
+	}
 	return err
 }
 
-func (c *Connection) alive(ctx context.Context) bool {
-	stop := context.AfterFunc(ctx, func() { c.Socket.Close() })
-	defer stop()
-	if c.Socket.SetDeadline(time.Now().Add(2*time.Second)) != nil {
-		return false
+func (p *Pool) dial(ctx context.Context, id string, target Target) (*Connection, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	_, _, err := c.SendRequest("keepalive@openssh.com", true, nil)
-	return err == nil && c.Socket.SetDeadline(time.Time{}) == nil && stop()
+	cred, err := p.source.Credential(id, target.Revision)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return p.dialer.Dial(ctx, target.Endpoint, target.Pin, cred)
 }
 
-func (p *Pool) discard(id string, g *group) {
-	if g.idle != nil {
-		g.idle.conn.Socket.Close()
-		g.idle = nil
-		p.idle--
+func (p *Pool) Terminal(ctx context.Context, id string, revision uint64, work TerminalWork) error {
+	return p.lease(ctx, id, revision, false, func(live context.Context, g *group, target Target) error {
+		conn, err := p.dial(live, id, target)
+		if err != nil {
+			return err
+		}
+		defer conn.Socket.Close()
+		stop := context.AfterFunc(live, func() { conn.Socket.Close() })
+		defer stop()
+		if live.Err() != nil || g.ctx.Err() != nil {
+			return context.Canceled
+		}
+		return work(live, conn)
+	})
+}
+
+func (p *Pool) Tools(ctx context.Context, id string, revision uint64, change linux.Change, work Work) error {
+	return p.lease(ctx, id, revision, change != (linux.Change{}), func(live context.Context, g *group, target Target) error {
+		l, err := p.attach(g, target)
+		if err != nil {
+			return err
+		}
+		defer p.detach(g, l)
+		select {
+		case <-live.Done():
+			return live.Err()
+		case <-l.ready:
+		}
+		if l.err != nil {
+			return l.err
+		}
+		if live.Err() != nil || g.ctx.Err() != nil {
+			return context.Canceled
+		}
+		if l.ctx.Err() != nil {
+			return ErrConnect
+		}
+		return work(live, &Tools{ctx: live, conn: l.conn, port: target.Port, change: change})
+	})
+}
+
+func (l *link) expired(now time.Time) bool {
+	return l.users == 0 && (now.Sub(l.lastUsed) >= IdleTTL || now.Sub(l.created) >= maxLifetime)
+}
+
+func (p *Pool) attach(g *group, target Target) (*link, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.groups[g.id] != g {
+		return nil, context.Canceled
 	}
+	now := time.Now()
+	if l := g.link; l != nil {
+		if l.target != target || l.expired(now) {
+			p.disconnect(g)
+		} else {
+			if l.users == 0 {
+				p.idle--
+			}
+			l.users++
+			return l, nil
+		}
+	}
+	ctx, cancel := context.WithCancel(g.ctx)
+	l := &link{target: target, ctx: ctx, cancel: cancel, ready: make(chan struct{}), users: 1, created: now}
+	g.link = l
+	p.wg.Go(func() { p.connect(g, l) })
+	return l, nil
+}
+
+func (p *Pool) connect(g *group, l *link) {
+	conn, err := p.dial(l.ctx, g.id, l.target)
+	if err == nil {
+		tuneToolSocket(conn.Socket)
+	}
+	p.mu.Lock()
+	if g.link != l {
+		// Invalidation, expiry or the last canceled waiter won the race.
+		if conn != nil {
+			conn.Socket.Close()
+		}
+		err = context.Canceled
+	} else if err != nil {
+		p.disconnect(g)
+	} else {
+		l.conn = conn
+	}
+	l.err = err
+	close(l.ready)
+	p.mu.Unlock()
+	if err != nil {
+		return
+	}
+	// The SSH client already consumes the wire. Wait observes its shutdown
+	// without adding a keepalive round trip to every warm request.
+	conn.Wait()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if g.link == l {
+		p.disconnect(g)
+		p.prune(g)
+	}
+}
+
+func (p *Pool) detach(g *group, l *link) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	l.users--
+	if g.link != l || l.users != 0 {
+		return
+	}
+	if l.conn == nil {
+		// No request needs this handshake anymore.
+		p.disconnect(g)
+		return
+	}
+	l.lastUsed = time.Now()
+	p.idle++
+	if l.expired(l.lastUsed) {
+		p.disconnect(g)
+	} else if p.idle > MaxIdle {
+		oldest := g
+		for _, other := range p.groups {
+			if candidate := other.link; candidate != nil && candidate.users == 0 && candidate.lastUsed.Before(oldest.link.lastUsed) {
+				oldest = other
+			}
+		}
+		p.disconnect(oldest)
+		p.prune(oldest)
+	}
+}
+
+// disconnect, prune and discard are called with mu held. Closing the raw
+// socket also unblocks any outstanding channel setup on a retired link.
+func (p *Pool) disconnect(g *group) {
+	if l := g.link; l != nil {
+		g.link = nil
+		l.cancel()
+		if l.conn != nil {
+			if l.users == 0 {
+				p.idle--
+			}
+			l.conn.Socket.Close()
+		}
+	}
+}
+
+func (p *Pool) prune(g *group) {
+	if g.active == 0 && g.link == nil && p.groups[g.id] == g {
+		p.discard(g)
+	}
+}
+
+func (p *Pool) discard(g *group) {
 	g.cancel()
-	delete(p.groups, id)
+	p.disconnect(g)
+	delete(p.groups, g.id)
 }
 
 func (p *Pool) Invalidate(id string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if g := p.groups[id]; g != nil {
-		p.discard(id, g)
+		p.discard(g)
 	}
 }
 
 func (p *Pool) Sweep() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for id, g := range p.groups {
-		if g.idle != nil && time.Since(g.idle.lastUsed) >= IdleTTL {
-			g.idle.conn.Socket.Close()
-			g.idle = nil
-			p.idle--
-		}
-		if g.idle == nil && g.active == 0 {
-			p.discard(id, g)
+	now := time.Now()
+	for _, g := range p.groups {
+		if g.link != nil && g.link.expired(now) {
+			p.disconnect(g)
+			p.prune(g)
 		}
 	}
 }
 
 func (p *Pool) Close() {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.closed = true
-	for id, g := range p.groups {
-		p.discard(id, g)
+	for _, g := range p.groups {
+		p.discard(g)
 	}
+	p.mu.Unlock()
+	p.wg.Wait()
 }

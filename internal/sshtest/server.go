@@ -29,6 +29,9 @@ type Server struct {
 	EncryptedKey string
 	AuthRequests atomic.Int64
 	Connections  atomic.Int64
+	Globals      atomic.Int64
+	Execs        atomic.Int64
+	Subsystems   atomic.Int64
 	Shells       atomic.Int64
 	Resizes      atomic.Int64
 	prompt       string
@@ -115,7 +118,14 @@ func WithPrompt(t testing.TB, exec ExecFunc, prompt string) *Server {
 					return
 				}
 				defer c.Close()
-				go ssh.DiscardRequests(requests)
+				go func() {
+					for req := range requests {
+						s.Globals.Add(1)
+						if req.WantReply {
+							req.Reply(false, nil)
+						}
+					}
+				}()
 				for ch := range chans {
 					if ch.ChannelType() != "session" {
 						ch.Reject(ssh.UnknownChannelType, "session only")
@@ -132,14 +142,20 @@ func WithPrompt(t testing.TB, exec ExecFunc, prompt string) *Server {
 	t.Cleanup(func() {
 		listener.Close()
 		<-done
-		s.mu.Lock()
-		for conn := range s.conns {
-			conn.Close()
-		}
-		s.mu.Unlock()
+		s.Disconnect()
 		s.wg.Wait()
 	})
 	return s
+}
+
+// Disconnect drops established peers while keeping the fixture available for
+// a subsequent, independently authenticated operation.
+func (s *Server) Disconnect() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for conn := range s.conns {
+		conn.Close()
+	}
 }
 
 func (s *Server) serve(ch ssh.Channel, reqs <-chan *ssh.Request) {
@@ -174,6 +190,7 @@ func (s *Server) serve(ch ssh.Channel, reqs <-chan *ssh.Request) {
 			}
 			started = true
 			req.Reply(true, nil)
+			s.Execs.Add(1)
 			status := s.exec(payload.Command, ch, ch, ch.Stderr())
 			ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
 			return
@@ -184,6 +201,7 @@ func (s *Server) serve(ch ssh.Channel, reqs <-chan *ssh.Request) {
 				continue
 			}
 			req.Reply(true, nil)
+			s.Subsystems.Add(1)
 			fs := sftp.NewRequestServer(ch, s.files)
 			fs.Serve()
 			fs.Close()
