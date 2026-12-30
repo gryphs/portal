@@ -124,7 +124,7 @@ function Listeners({report}:{report:Report}){
   const [q,setQ]=useState('')
   const {items,pagination,reset}=usePages(report.listeners.filter(l=>(l.protocol+' '+l.address).includes(q.trim().toLowerCase())),8)
   return <section className="card">
-    <CardHeading title={<span className="inline"><Network/> 监听端口 <span className="count">{report.listeners.length}</span></span>}>
+    <CardHeading title={<span className="inline"><Network/> 监听端口 <span className="count">{report.hasSS?report.listeners.length:'—'}</span></span>}>
       <SearchBox value={q} onChange={v=>{reset();setQ(v)}} placeholder="搜索协议或端口"/>
     </CardHeading>
     {!report.hasSS?<Notice tone="warning">未找到 ss 或监听列表读取失败。</Notice>:!items.length?<Empty icon={ListFilter} title="无匹配结果"/>:<>

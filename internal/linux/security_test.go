@@ -129,7 +129,7 @@ func TestFirewalldReadbackWithoutRollback(t *testing.T) {
 }
 
 func TestSecurityReport(t *testing.T) {
-	f := fakeOps{t: t, dir: t.TempDir(), response: "192.0.2.1\x00permitrootlogin prohibit-password\npasswordauthentication no\nmaxauthtries 3\n\x00Status for the jail: sshd\n|- Total failed: 10\n|- Total banned: 5\n`- Banned IP list: 198.51.100.1 2001:db8::1\nbantime: 3600\nmaxretry: 3\n\x00ss\ntcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\n\x00user pts/1\n\x00SELinux Enforcing"}
+	f := fakeOps{t: t, dir: t.TempDir(), response: "192.0.2.1\x00permitrootlogin prohibit-password\npasswordauthentication no\nmaxauthtries 3\n\x00Status for the jail: sshd\n|- Total failed: 10\n|- Total banned: 5\n`- Banned IP list: 198.51.100.1 2001:db8::1\nbantime: 3600\nmaxretry: 3\n\x00tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\nss\n\x00user pts/1\n\x00SELinux Enforcing"}
 	f.record(t, "fail2ban-client", false)
 	s, err := Security(f)
 	if err != nil || s.SSH.PermitRootLogin != "prohibit-password" || s.SSH.MaxAuthTries != 3 || len(s.Listeners) != 1 || !s.Fail2Ban.Active || s.Fail2Ban.BanTime != 3600 || s.Fail2Ban.TotalFailed != 10 || len(s.Fail2Ban.Banned) != 2 {
@@ -393,5 +393,79 @@ func TestUFWAdditionCannotReplacePolicy(t *testing.T) {
 	a := FirewallChange{Backend: "ufw", Action: "add", Version: s.Version, FirewallRule: FirewallRule{Port: 8443, Protocol: "tcp", Source: "any", Policy: "allow", Family: "dual"}}
 	if _, err := a.resolve(s); !errors.Is(err, ErrRuleScope) {
 		t.Fatal("adding the opposite policy did not require a separate decision", err)
+	}
+}
+
+func TestSecurityRejectsIncompleteReports(t *testing.T) {
+	const prefix = "192.0.2.1\x00\x00Status for the jail: sshd\nbantime: 4294967296\n"
+	const list = "Banned IP list: 192.0.2.2"
+	const listener = "tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\n"
+	for _, lines := range []string{
+		"Currently banned: 0\n" + list,
+		"Currently banned: 2\n" + list,
+		"Currently banned: unknown\n" + list,
+		"Currently banned: 1\nCurrently banned: 1\n" + list,
+		list + "\n" + list,
+		list + " ::ffff:192.0.2.2",
+		list + " invalid",
+		"Currently banned: 0",
+	} {
+		s, err := parseSecurity([]byte(prefix + lines + "\x00\x00\x00"))
+		if err != nil || s.Fail2Ban.HasBanList || len(s.Fail2Ban.Banned) != 0 {
+			t.Fatalf("incomplete list %q: %+v %v", lines, s.Fail2Ban, err)
+		}
+		for _, action := range []string{"banip", "unbanip"} {
+			a := JailChange{Action: action, Value: "192.0.2.2"}
+			if !errors.Is(a.check(s, "192.0.2.3"), ErrChanged) {
+				t.Fatalf("allowed %s for %q", action, lines)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		raw   string
+		valid bool
+		count int
+	}{
+		{"ss\n", true, 0}, {listener + "ss\n", true, 1},
+		{"", false, 0}, {"ss\n" + listener, false, 0}, {listener, false, 0},
+		{listener + "invalid\nss\n", false, 0},
+	} {
+		s, err := parseSecurity([]byte(prefix + "Currently banned: 1\n" + list + "\x00" + tc.raw + "\x00\x00"))
+		if err != nil || s.HasSS != tc.valid || len(s.Listeners) != tc.count || !s.Fail2Ban.HasBanList || !s.Fail2Ban.HasBanTime || s.Fail2Ban.BanTime != 4294967296 {
+			t.Fatalf("report for %q: %+v %v", tc.raw, s, err)
+		}
+	}
+}
+
+func TestSecurityScriptIgnoresFailedTools(t *testing.T) {
+	dir := t.TempDir()
+	for name, stub := range map[string]string{
+		"sshd":            "echo 'permitrootlogin no'; exit 1",
+		"ss":              "echo 'tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:*'; exit 1",
+		"fail2ban-client": "echo 'Status for the jail: sshd'; exit 1",
+		"who":             "exit 0", "head": "exit 0", "getenforce": "echo test",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+stub+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("/usr/bin/grep", filepath.Join(dir, "grep")); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := command(security).Prepare(22)
+	if err != nil {
+		t.Fatal(err)
+	}
+	isolated := strings.Replace(plan.Script, "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "PATH="+dir, 1)
+	if isolated == plan.Script {
+		t.Fatal("unisolated script")
+	}
+	out, err := exec.CommandContext(t.Context(), "/bin/sh", "-c", isolated).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := parseSecurity(out)
+	if err != nil || s.HasSS || len(s.Listeners) != 0 || s.Fail2Ban.Active || s.SSH.PermitRootLogin != "" || s.MAC != "SELinux test" {
+		t.Fatal(s, err)
 	}
 }

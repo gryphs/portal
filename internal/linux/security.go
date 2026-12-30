@@ -22,7 +22,7 @@ type Jail struct {
 	Banned      []string `json:"banned"`
 	TotalFailed uint64   `json:"totalFailed"`
 	TotalBanned uint64   `json:"totalBanned"`
-	BanTime     int      `json:"banTime"`
+	BanTime     int64    `json:"banTime"`
 	MaxRetry    int      `json:"maxRetry"`
 	HasBanTime  bool     `json:"hasBanTime"`
 	HasMaxRetry bool     `json:"hasMaxRetry"`
@@ -48,8 +48,9 @@ const securityScript = `# portal:security
 sep() { printf '\000'; }
 printf '%s' "${SSH_CONNECTION%% *}"
 sep
-if command -v sshd >/dev/null 2>&1; then
-  sshd -T 2>/dev/null | grep -E '^(permitrootlogin|passwordauthentication|pubkeyauthentication|permitemptypasswords|maxauthtries|x11forwarding|kbdinteractiveauthentication) '
+if command -v sshd >/dev/null 2>&1 && config=$(sshd -T 2>/dev/null); then
+  printf '%s\n' "$config" | grep -E '^(permitrootlogin|passwordauthentication|pubkeyauthentication|permitemptypasswords|maxauthtries|x11forwarding|kbdinteractiveauthentication) '
+  unset config
 fi
 sep
 if command -v fail2ban-client >/dev/null 2>&1 && jail=$(fail2ban-client status sshd 2>/dev/null); then
@@ -112,10 +113,12 @@ func parseSecurity(data []byte) (SecurityReport, error) {
 		}
 	}
 	j := &s.Fail2Ban
-	var banTimes, retries, lists int
+	var headers, banTimes, retries, lists, counts int
+	var current string
+	seen := map[netip.Addr]bool{}
 	for line := range strings.SplitSeq(fields[2], "\n") {
 		if strings.TrimSpace(line) == "Status for the jail: sshd" {
-			j.Active = true
+			headers++
 		}
 		label, v, ok := strings.Cut(line, ":")
 		if !ok {
@@ -126,12 +129,17 @@ func parseSecurity(data []byte) (SecurityReport, error) {
 			j.TotalFailed = number(v)
 		case strings.HasSuffix(label, "Total banned"):
 			j.TotalBanned = number(v)
+		case strings.HasSuffix(label, "Currently banned"):
+			counts++
+			current = strings.TrimSpace(v)
 		case strings.HasSuffix(label, "Banned IP list"):
 			lists++
 			j.HasBanList = true
 			for ip := range strings.FieldsSeq(v) {
-				if addr, err := netip.ParseAddr(ip); err == nil && addr.Zone() == "" {
-					j.Banned = append(j.Banned, addr.Unmap().String())
+				if addr, err := netip.ParseAddr(ip); err == nil && addr.Zone() == "" && !seen[addr.Unmap()] {
+					addr = addr.Unmap()
+					seen[addr] = true
+					j.Banned = append(j.Banned, addr.String())
 				} else {
 					j.HasBanList = false
 				}
@@ -139,7 +147,7 @@ func parseSecurity(data []byte) (SecurityReport, error) {
 		case label == "bantime":
 			banTimes++
 			if v = strings.TrimSpace(v); decimal(v, -1, 1<<53-1) {
-				j.BanTime, _ = strconv.Atoi(v)
+				j.BanTime, _ = strconv.ParseInt(v, 10, 64)
 				j.HasBanTime = true
 			}
 		case label == "maxretry":
@@ -150,17 +158,32 @@ func parseSecurity(data []byte) (SecurityReport, error) {
 			}
 		}
 	}
+	j.Active = headers == 1
 	j.HasBanTime = j.HasBanTime && banTimes == 1
 	j.HasMaxRetry = j.HasMaxRetry && retries == 1
-	j.HasBanList = j.HasBanList && lists == 1
-	s.HasSS = strings.HasSuffix(fields[3], "ss\n") || strings.HasPrefix(fields[3], "ss\n")
-	for line := range strings.SplitSeq(fields[3], "\n") {
+	j.HasBanList = j.HasBanList && lists == 1 && (counts == 0 || counts == 1 && current == strconv.Itoa(len(j.Banned)))
+	if !j.HasBanList {
+		j.Banned = []string{}
+	}
+	// Only the marker appended after a successful ss command is authoritative.
+	listeners := fields[3]
+	s.HasSS = listeners == "ss\n" || strings.HasSuffix(listeners, "\nss\n")
+	listeners = strings.TrimSuffix(listeners, "ss\n")
+	for line := range strings.SplitSeq(listeners, "\n") {
+		if !s.HasSS {
+			break
+		}
 		if len(line) > 4096 {
 			return SecurityReport{}, ErrFormat
 		}
 		f := strings.Fields(line)
-		if len(f) < 5 || (f[0] != "tcp" && f[0] != "udp") {
+		if len(f) == 0 {
 			continue
+		}
+		if len(f) < 5 || (f[0] != "tcp" && f[0] != "udp") {
+			s.HasSS = false
+			s.Listeners = []Listener{}
+			break
 		}
 		s.Listeners = append(s.Listeners, Listener{Protocol: f[0], Address: f[4]})
 	}
@@ -247,7 +270,7 @@ func (a JailChange) check(state SecurityReport, clientIP string) error {
 	}
 	switch a.Action {
 	case "bantime":
-		if !j.HasBanTime || strconv.Itoa(j.BanTime) != a.Expected {
+		if !j.HasBanTime || strconv.FormatInt(j.BanTime, 10) != a.Expected {
 			return ErrChanged
 		}
 	case "maxretry":
