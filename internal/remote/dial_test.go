@@ -66,15 +66,15 @@ func TestProbeAndPin(t *testing.T) {
 	d := loopback(t)
 	ep := Endpoint{Address: "127.0.0.1", Port: s.Port, User: "root"}
 	ctx := t.Context()
-	if _, err := (Dialer{}).Probe(ctx, ep); !errors.Is(err, ErrForbidden) {
+	if _, err := (Dialer{}).probe(ctx, ep); !errors.Is(err, ErrForbidden) {
 		t.Fatal(err)
 	}
-	info, err := d.Probe(ctx, ep)
+	info, err := d.probe(ctx, ep)
 	if err != nil || info.Fingerprint != s.Fingerprint || info.Type != "ssh-ed25519" {
 		t.Fatal(err, info)
 	}
 	password := Credential{Mode: "password", Password: sshtest.Password}
-	if _, err := d.Dial(ctx, ep, "SHA256:"+strings.Repeat("x", 43), password); !errors.Is(err, ErrKey) {
+	if _, err := d.dial(ctx, ep, "SHA256:"+strings.Repeat("x", 43), password); !errors.Is(err, ErrKey) {
 		t.Fatal(err)
 	}
 	if count := s.AuthRequests.Load(); count != 0 {
@@ -82,7 +82,7 @@ func TestProbeAndPin(t *testing.T) {
 	}
 	var public string
 	for _, cred := range []Credential{password, {Mode: "key", PrivateKey: s.PrivateKey}, {Mode: "key", PrivateKey: s.EncryptedKey, Passphrase: sshtest.Password}} {
-		conn, err := d.Dial(ctx, ep, s.Fingerprint, cred)
+		conn, err := d.dial(ctx, ep, s.Fingerprint, cred)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -100,10 +100,10 @@ func TestProbeAndPin(t *testing.T) {
 		conn.Close()
 	}
 	password.Password = "bad"
-	if _, err := d.Dial(ctx, ep, s.Fingerprint, password); !errors.Is(err, ErrAuth) {
+	if _, err := d.dial(ctx, ep, s.Fingerprint, password); !errors.Is(err, ErrAuth) {
 		t.Fatal(err)
 	}
-	if _, err := d.Dial(ctx, ep, s.Fingerprint, Credential{Mode: "key", PrivateKey: s.EncryptedKey}); !errors.Is(err, ErrCredential) {
+	if _, err := d.dial(ctx, ep, s.Fingerprint, Credential{Mode: "key", PrivateKey: s.EncryptedKey}); !errors.Is(err, ErrCredential) {
 		t.Fatal(err)
 	}
 }
@@ -120,7 +120,7 @@ func TestTimeoutAndCancellation(t *testing.T) {
 	client := make(chan net.Conn, 1)
 	go func() { c, _ := l.Accept(); client <- c }()
 	start := time.Now()
-	if _, err := d.Probe(t.Context(), ep); !errors.Is(err, ErrTimeout) {
+	if _, err := d.probe(t.Context(), ep); !errors.Is(err, ErrTimeout) {
 		t.Fatal(err)
 	}
 	if time.Since(start) > time.Second {
@@ -129,7 +129,7 @@ func TestTimeoutAndCancellation(t *testing.T) {
 	(<-client).Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := d.Probe(ctx, ep); err == nil {
+	if _, err := d.probe(ctx, ep); err == nil {
 		t.Fatal("cancellation ignored")
 	}
 }

@@ -34,8 +34,6 @@ type Source interface {
 	Credential(id string, revision uint64) (Credential, error)
 }
 
-type TerminalWork func(context.Context, *Connection) error
-
 type group struct {
 	id      string
 	ctx     context.Context
@@ -53,7 +51,7 @@ type link struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	ready    chan struct{}
-	conn     *Connection
+	conn     *connection
 	err      error
 	users    int
 	created  time.Time
@@ -162,7 +160,7 @@ func (p *Pool) lease(ctx context.Context, id string, revision uint64, writing bo
 	return err
 }
 
-func (p *Pool) dial(ctx context.Context, id string, target Target) (*Connection, error) {
+func (p *Pool) dial(ctx context.Context, id string, target Target) (*connection, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -178,23 +176,7 @@ func (p *Pool) dial(ctx context.Context, id string, target Target) (*Connection,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return p.dialer.Dial(ctx, target.Endpoint, target.Pin, cred)
-}
-
-func (p *Pool) Terminal(ctx context.Context, id string, revision uint64, work TerminalWork) error {
-	return p.lease(ctx, id, revision, false, func(live context.Context, g *group, target Target) error {
-		conn, err := p.dial(live, id, target)
-		if err != nil {
-			return err
-		}
-		defer conn.Socket.Close()
-		stop := context.AfterFunc(live, func() { conn.Socket.Close() })
-		defer stop()
-		if live.Err() != nil || g.ctx.Err() != nil {
-			return context.Canceled
-		}
-		return work(live, conn)
-	})
+	return p.dialer.dial(ctx, target.Endpoint, target.Pin, cred)
 }
 
 func (p *Pool) Tools(ctx context.Context, id string, revision uint64, change linux.Change, work Work) error {

@@ -160,7 +160,7 @@ func (l *link) execute(parent context.Context, plan linux.Plan) ([]byte, error) 
 // Cancellation normally closes only this channel. The SSH library has no
 // context-aware channel open or close. A peer that stops responding even to
 // channel close must not retain an unbounded number of blocked goroutines.
-func (c *Connection) session(parent context.Context, fn func(context.Context, *ssh.Session, context.CancelCauseFunc) error) error {
+func (c *connection) session(parent context.Context, fn func(context.Context, *ssh.Session, context.CancelCauseFunc) error) error {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	if err := ctx.Err(); err != nil {

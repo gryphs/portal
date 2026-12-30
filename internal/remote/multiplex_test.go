@@ -228,8 +228,8 @@ func TestToolLifetimeAndBudgets(t *testing.T) {
 		if _, err := c.Directory("/"); err != nil {
 			return err
 		}
-		return p.Terminal(t.Context(), "n", 1, func(ctx context.Context, conn *Connection) error {
-			if conn == c.link.conn {
+		return p.Terminal(t.Context(), "n", 1, func(ctx context.Context, term *Terminal) error {
+			if term.conn == c.link.conn {
 				t.Error("PTY borrowed a tool connection")
 			}
 			return nil

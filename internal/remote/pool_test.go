@@ -54,7 +54,7 @@ func TestConnectionReuseAndInvalidation(t *testing.T) {
 	if s.loads.Load() != 1 || server.Connections.Load() != 1 {
 		t.Fatal("no reuse")
 	}
-	if err := p.Terminal(t.Context(), "a", 1, func(context.Context, *Connection) error { return nil }); err != nil {
+	if err := p.Terminal(t.Context(), "a", 1, func(context.Context, *Terminal) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if s.loads.Load() != 2 {
@@ -128,17 +128,23 @@ func TestCancelActiveConnection(t *testing.T) {
 	blocked := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- p.Terminal(t.Context(), "a", 1, func(ctx context.Context, c *Connection) error {
-			session, err := c.NewSession()
-			if err != nil {
+		done <- p.Terminal(t.Context(), "a", 1, func(ctx context.Context, c *Terminal) error {
+			other := *c
+			if _, err := c.Start(0, 80, io.Discard); !errors.Is(err, ErrTarget) {
+				t.Error("invalid PTY size", err)
+			}
+			if _, err := c.Start(24, 80, io.Discard); err != nil {
 				return err
 			}
-			defer session.Close()
-			if err := session.Shell(); err != nil {
-				return err
+			if _, err := other.Start(24, 80, io.Discard); !errors.Is(err, ErrTarget) {
+				t.Error("duplicated PTY", err)
+			}
+			if err := c.WindowChange(251, 80); !errors.Is(err, ErrTarget) {
+				t.Error("invalid resize", err)
 			}
 			close(blocked)
-			return session.Wait()
+			c.Wait()
+			return ctx.Err()
 		})
 	}()
 	select {

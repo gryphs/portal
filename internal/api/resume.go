@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"golang.org/x/crypto/ssh"
 
 	"portal/internal/identity"
 	"portal/internal/inventory"
+	"portal/internal/remote"
 )
 
 const resumeGrace = 45 * time.Second
@@ -39,7 +39,7 @@ type protectedPTY struct {
 	record   *activeTerminal
 	ctx      context.Context
 	cancel   context.CancelFunc
-	shell    *ssh.Session
+	shell    *remote.Terminal
 	stdin    io.Writer
 	stream   *streamOutput
 	revision uint64
@@ -239,7 +239,7 @@ func (p *protectedPTY) pump(ctx context.Context, ws *websocket.Conn, offset uint
 // gone. Its parent is the authenticated login and the inventory lease.
 // Neither a resumed browser nor another administrator can change the target.
 func (s *Server) runProtected(ctx context.Context, cancel context.CancelFunc, ws *websocket.Conn,
-	record *activeTerminal, shell *ssh.Session, stdin io.Writer, stream *streamOutput, revision uint64) error {
+	record *activeTerminal, shell *remote.Terminal, stdin io.Writer, stream *streamOutput, revision uint64) error {
 	secret := rand.Text() + rand.Text()
 	first := make(chan struct{})
 	p := &protectedPTY{server: s, record: record, ctx: ctx, cancel: cancel, shell: shell, stdin: stdin, stream: stream,
@@ -247,7 +247,7 @@ func (s *Server) runProtected(ctx context.Context, cancel context.CancelFunc, ws
 	record.protected.Store(p)
 	go p.serve(ws, first, 0, secret)
 	secret = ""
-	err := shell.Wait()
+	exit := shell.Wait()
 	p.mu.Lock()
 	p.ended = true
 	if p.timer != nil {
@@ -255,7 +255,7 @@ func (s *Server) runProtected(ctx context.Context, cancel context.CancelFunc, ws
 	}
 	active := p.wire
 	p.mu.Unlock()
-	stream.finish(exitCode(err))
+	stream.finish(exit)
 	if active != nil {
 		watchdog := time.AfterFunc(10*time.Second, cancel)
 		<-active

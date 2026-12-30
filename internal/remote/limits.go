@@ -199,7 +199,7 @@ func (p *Pool) Probe(ctx context.Context, ep Endpoint) (KeyInfo, error) {
 	var key KeyInfo
 	err := p.checkEndpoint(ctx, ep, func(live context.Context) error {
 		var err error
-		key, err = p.dialer.Probe(live, ep)
+		key, err = p.dialer.probe(live, ep)
 		return err
 	})
 	return key, err
@@ -208,7 +208,7 @@ func (p *Pool) Probe(ctx context.Context, ep Endpoint) (KeyInfo, error) {
 func (p *Pool) Verify(ctx context.Context, ep Endpoint, pin string, cred Credential) (*KeyInfo, error) {
 	var key *KeyInfo
 	err := p.checkEndpoint(ctx, ep, func(live context.Context) error {
-		conn, err := p.dialer.Dial(live, ep, pin, cred)
+		conn, err := p.dialer.dial(live, ep, pin, cred)
 		if err != nil {
 			return err
 		}

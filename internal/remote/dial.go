@@ -27,7 +27,7 @@ type KeyInfo struct {
 	Fingerprint string `json:"fingerprint"`
 }
 
-type Connection struct {
+type connection struct {
 	// LoginKey describes the authenticated SSH user key, distinct from the host key.
 	LoginKey *KeyInfo
 	*ssh.Client
@@ -112,9 +112,9 @@ func sshConfig(user string, check ssh.HostKeyCallback) *ssh.ClientConfig {
 	}
 }
 
-// Probe deliberately aborts key exchange before authentication. The
+// probe deliberately aborts key exchange before authentication. The
 // fingerprint must be checked out-of-band before Dial is used.
-func (d Dialer) Probe(ctx context.Context, ep Endpoint) (KeyInfo, error) {
+func (d Dialer) probe(ctx context.Context, ep Endpoint) (KeyInfo, error) {
 	var info KeyInfo
 	config := sshConfig(ep.User, func(_ string, _ net.Addr, key ssh.PublicKey) error {
 		if !strongKey(key) {
@@ -136,7 +136,7 @@ func (d Dialer) Probe(ctx context.Context, ep Endpoint) (KeyInfo, error) {
 	return KeyInfo{}, err
 }
 
-func (d Dialer) Dial(ctx context.Context, ep Endpoint, pin string, c Credential) (*Connection, error) {
+func (d Dialer) dial(ctx context.Context, ep Endpoint, pin string, c Credential) (*connection, error) {
 	if !fingerprintPattern.MatchString(pin) {
 		return nil, ErrKey
 	}
@@ -170,7 +170,7 @@ func (d Dialer) Dial(ctx context.Context, ep Endpoint, pin string, c Credential)
 	return conn, nil
 }
 
-func (d Dialer) connect(ctx context.Context, ep Endpoint, config *ssh.ClientConfig) (*Connection, error) {
+func (d Dialer) connect(ctx context.Context, ep Endpoint, config *ssh.ClientConfig) (*connection, error) {
 	ep, err := ep.Normalize()
 	if err != nil {
 		return nil, err
@@ -230,5 +230,5 @@ func (d Dialer) connect(ctx context.Context, ep Endpoint, config *ssh.ClientConf
 		raw.Close()
 		return nil, ErrTimeout
 	}
-	return &Connection{Client: ssh.NewClient(raw, chans, reqs), Socket: socket}, nil
+	return &connection{Client: ssh.NewClient(raw, chans, reqs), Socket: socket}, nil
 }
