@@ -107,7 +107,7 @@ func TestFailedReadsNotCached(t *testing.T) {
 		case 2:
 			io.WriteString(out, "missing delimiter")
 		case 3:
-			io.WriteString(out, strings.Repeat(" ", maxCachedBytes)+listResult)
+			io.WriteString(out, strings.Repeat("\n", maxCachedBytes)+listResult)
 		default:
 			io.WriteString(out, listResult)
 		}

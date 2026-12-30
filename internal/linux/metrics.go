@@ -117,8 +117,11 @@ type counters struct {
 
 func parseCounters(s string) (counters, error) {
 	var c counters
-	lines := strings.Split(s, "\n")
-	cpu := strings.Fields(lines[0])
+	first, network, _ := strings.Cut(s, "\n")
+	if len(first) > 4096 {
+		return c, ErrFormat
+	}
+	cpu := strings.Fields(first)
 	if len(cpu) < 5 || cpu[0] != "cpu" {
 		return c, ErrFormat
 	}
@@ -133,7 +136,10 @@ func parseCounters(s string) (counters, error) {
 	if c.total == 0 || c.idle > c.total {
 		return c, ErrFormat
 	}
-	for _, line := range lines[1:] {
+	for line := range strings.SplitSeq(network, "\n") {
+		if len(line) > 4096 {
+			return c, ErrFormat
+		}
 		iface, fields, ok := strings.Cut(line, ":")
 		if !ok || strings.TrimSpace(iface) == "lo" {
 			continue
@@ -163,10 +169,17 @@ func memory(total, available uint64) Usage {
 
 func parseMemory(s string) (Usage, Usage) {
 	m := map[string]uint64{}
-	for _, line := range strings.Split(s, "\n") {
+	for line := range strings.SplitSeq(s, "\n") {
+		if len(line) > 4096 {
+			continue
+		}
 		f := strings.Fields(line)
 		if len(f) >= 2 {
-			m[strings.TrimSuffix(f[0], ":")] = number(f[1]) * 1024
+			key := strings.TrimSuffix(f[0], ":")
+			switch key {
+			case "MemTotal", "MemAvailable", "MemFree", "Buffers", "Cached", "SwapTotal", "SwapFree":
+				m[key] = number(f[1]) * 1024
+			}
 		}
 	}
 	avail, ok := m["MemAvailable"]
@@ -180,7 +193,10 @@ func parseMounts(s string) ([]Mount, Usage) {
 	list := make([]Mount, 0)
 	var root Usage
 	seen := map[string]bool{}
-	for _, line := range strings.Split(s, "\n") {
+	for line := range strings.SplitSeq(s, "\n") {
+		if len(line) > 8192 {
+			continue
+		}
 		f := strings.Fields(line)
 		if len(f) < 6 || !strings.HasSuffix(f[4], "%") {
 			continue
@@ -204,9 +220,9 @@ func parseMounts(s string) ([]Mount, Usage) {
 			root = u
 		}
 		if len(list) < 128 || path == "/" {
-			list = append(list, Mount{Device: f[0], Path: path, Usage: u})
+			list = append(list, Mount{Device: strings.Clone(f[0]), Path: strings.Clone(path), Usage: u})
+			seen[path] = true
 		}
-		seen[path] = true
 	}
 	return list, root
 }
@@ -231,6 +247,11 @@ func parseSnapshot(data []byte, prev *Snapshot, now time.Time, elapsed time.Dura
 	parts := bytes.SplitN(data, []byte{0}, 11)
 	if len(parts) != 10 {
 		return s, ErrFormat
+	}
+	for _, i := range []int{1, 3, 4, 5, 6, 8} {
+		if len(parts[i]) > 4096 {
+			return s, ErrFormat
+		}
 	}
 	field := func(i int) string { return strings.TrimSpace(string(parts[i])) }
 	after, err := parseCounters(field(9))

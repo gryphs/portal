@@ -2,9 +2,11 @@ package linux
 
 import (
 	"bytes"
+	"cmp"
+	"container/heap"
 	"math"
 	"path"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -38,6 +40,30 @@ timeout -k 3 55 nice -n 15 find "$1" -xdev -type f -size "+${2}c" -printf '%s\t%
 type DiskItem struct {
 	Path  string `json:"path"`
 	Bytes uint64 `json:"bytes"`
+}
+
+// Keep the least significant entry at the root. A large find response can
+// contain hundreds of thousands of small paths, but only 100 are displayed.
+const diskItems = 100
+
+type largest []DiskItem
+
+func compareItem(a, b DiskItem) int {
+	if a.Bytes != b.Bytes {
+		return cmp.Compare(b.Bytes, a.Bytes)
+	}
+	return strings.Compare(a.Path, b.Path)
+}
+
+func (l largest) Len() int           { return len(l) }
+func (l largest) Less(i, j int) bool { return compareItem(l[i], l[j]) > 0 }
+func (l largest) Swap(i, j int)      { l[i], l[j] = l[j], l[i] }
+func (l *largest) Push(x any)        { *l = append(*l, x.(DiskItem)) }
+func (l *largest) Pop() any {
+	last := len(*l) - 1
+	item := (*l)[last]
+	*l = (*l)[:last]
+	return item
 }
 
 type DiskReport struct {
@@ -92,7 +118,8 @@ func LargeFiles(r Runner, root string, minMiB int) (DiskReport, error) {
 }
 
 func parseDisk(root string, data []byte, large bool) (DiskReport, error) {
-	out := DiskReport{Path: root, Items: []DiskItem{}}
+	out := DiskReport{Path: root}
+	top := make(largest, 0, diskItems)
 	prefix := strings.TrimSuffix(root, "/") + "/"
 	switch {
 	case bytes.HasSuffix(data, []byte("\x00portal-status=0\x00")):
@@ -110,12 +137,20 @@ func parseDisk(root string, data []byte, large bool) (DiskReport, error) {
 			return DiskReport{}, ErrFormat
 		}
 		data = rest
-		n, p, ok := strings.Cut(string(field), "\t")
-		size, err := strconv.ParseUint(n, 10, 64)
+		n, raw, ok := bytes.Cut(field, []byte{'\t'})
+		size, err := strconv.ParseUint(string(n), 10, 64)
 		if !ok || err != nil {
 			return DiskReport{}, ErrFormat
 		}
+		if len(raw) > 4096 {
+			out.Partial = true
+			continue
+		}
+		p := string(raw)
 		if !large && p == root {
+			if rootSeen {
+				return DiskReport{}, ErrFormat
+			}
 			rootSeen = true
 			out.Total = size
 			continue
@@ -128,7 +163,14 @@ func parseDisk(root string, data []byte, large bool) (DiskReport, error) {
 			return DiskReport{}, ErrFormat
 		}
 		sum += size
-		out.Items = append(out.Items, DiskItem{Path: p, Bytes: size})
+		out.Count++
+		item := DiskItem{Path: p, Bytes: size}
+		if len(top) < diskItems {
+			heap.Push(&top, item)
+		} else if compareItem(item, top[0]) < 0 {
+			top[0] = item
+			heap.Fix(&top, 0)
+		}
 	}
 	if large {
 		out.Total = sum
@@ -138,18 +180,10 @@ func parseDisk(root string, data []byte, large bool) (DiskReport, error) {
 		}
 		out.Direct = delta(out.Total, sum)
 	}
-	sort.Slice(out.Items, func(i, j int) bool {
-		if out.Items[i].Bytes == out.Items[j].Bytes {
-			return out.Items[i].Path < out.Items[j].Path
-		}
-		return out.Items[i].Bytes > out.Items[j].Bytes
-	})
-	out.Count = len(out.Items)
-	if out.Count > 100 {
-		for _, i := range out.Items[100:] {
-			out.Other += i.Bytes
-		}
-		out.Items = out.Items[:100]
+	slices.SortFunc(top, compareItem)
+	out.Items, out.Other = top, sum
+	for _, i := range top {
+		out.Other -= i.Bytes
 	}
 	return out, nil
 }

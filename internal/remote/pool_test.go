@@ -110,8 +110,8 @@ func TestBoundedExec(t *testing.T) {
 		if _, err := linux.InspectProcess(c, "3", ""); !errors.As(err, &exit) || exit.Status != 9 || strings.Contains(err.Error(), "private") {
 			t.Fatal(err)
 		}
-		b, err := linux.Logs(c, linux.LogQuery{Source: "auth", Limit: 1})
-		if err != nil || len(b) != 2 || b[0].Message != "auth" || b[1].Message != "1" {
+		b, err := linux.Logs(c, linux.LogQuery{Source: "auth", Limit: 2})
+		if err != nil || len(b) != 2 || b[0].Message != "auth" || b[1].Message != "2" {
 			t.Fatal(err, b)
 		}
 		return ErrConnect

@@ -50,24 +50,35 @@ printf '\000'
 systemctl --no-ask-password --no-legend --no-pager --full --type=service list-unit-files || exit 77
 `
 
+const maxServices = 16 << 10
+
 func Services(r Runner) ([]Unit, error) {
 	data, err := r.Run(command(services))
 	if err != nil {
 		return nil, moduleError(err)
 	}
 	active, files, ok := strings.Cut(string(data), "\x00")
-	if !ok {
+	if !ok || strings.ContainsRune(files, 0) {
 		return nil, ErrFormat
 	}
 	units := map[string]Unit{}
-	for _, line := range strings.Split(active, "\n") {
+	for line := range strings.SplitSeq(active, "\n") {
+		if len(line) > 16<<10 {
+			return nil, ErrTooLarge
+		}
 		f := strings.Fields(line)
 		if len(f) < 4 || !strings.HasSuffix(f[0], ".service") {
 			continue
 		}
 		units[f[0]] = Unit{Name: f[0], Active: f[2], Sub: f[3], Description: strings.Join(f[4:], " ")}
+		if len(units) > maxServices {
+			return nil, ErrTooLarge
+		}
 	}
-	for _, line := range strings.Split(files, "\n") {
+	for line := range strings.SplitSeq(files, "\n") {
+		if len(line) > 16<<10 {
+			return nil, ErrTooLarge
+		}
 		f := strings.Fields(line)
 		if len(f) < 2 || !strings.HasSuffix(f[0], ".service") {
 			continue
@@ -78,6 +89,12 @@ func Services(r Runner) ([]Unit, error) {
 		}
 		u.Enabled = f[1]
 		units[f[0]] = u
+		if len(units) > maxServices {
+			return nil, ErrTooLarge
+		}
+	}
+	if len(units) == 0 && (strings.TrimSpace(active) != "" || strings.TrimSpace(files) != "") {
+		return nil, ErrFormat
 	}
 	out := make([]Unit, 0, len(units))
 	for _, u := range units {
@@ -157,7 +174,7 @@ type Process struct {
 // Only comm is collected. Command-line arguments may contain secrets.
 const processList = `# portal:processes
 command -v ps >/dev/null 2>&1 || exit 127
-ps -eo pid=,user:32=,pcpu=,pmem=,rss=,etimes=,stat=,comm= --sort=-pcpu || exit 127`
+ps -eo pid=,user:32=,pcpu=,pmem=,rss=,etimes=,stat=,comm= --sort=-pcpu | head -n 2000 || exit 127`
 
 func Processes(r Runner) ([]Process, error) {
 	data, err := r.Run(command(processes))
@@ -165,7 +182,10 @@ func Processes(r Runner) ([]Process, error) {
 		return nil, moduleError(err)
 	}
 	result := make([]Process, 0)
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if len(line) > 4096 {
+			return nil, ErrTooLarge
+		}
 		f := strings.Fields(line)
 		if len(f) < 8 || number(f[0]) == 0 {
 			continue
@@ -175,6 +195,11 @@ func Processes(r Runner) ([]Process, error) {
 		if len(result) == 2000 {
 			break
 		}
+	}
+	// ps itself must have been visible. Don't cache empty or malformed
+	// output from a failed pipeline.
+	if len(result) == 0 {
+		return nil, ErrFormat
 	}
 	return result, nil
 }

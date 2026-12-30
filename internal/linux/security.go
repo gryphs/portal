@@ -73,12 +73,15 @@ func Security(r Runner) (SecurityReport, error) {
 	if err != nil {
 		return SecurityReport{}, moduleError(err)
 	}
-	fields := strings.Split(string(data), "\x00")
+	fields := strings.SplitN(string(data), "\x00", 7)
 	if len(fields) != 6 {
 		return SecurityReport{}, ErrFormat
 	}
 	s := SecurityReport{Peer: strings.TrimSpace(fields[0]), Fail2Ban: Jail{Banned: []string{}}, Listeners: []Listener{}, Who: []string{}, MAC: strings.TrimSpace(fields[5])}
-	for _, line := range strings.Split(fields[1], "\n") {
+	for line := range strings.SplitSeq(fields[1], "\n") {
+		if len(line) > 4096 {
+			return SecurityReport{}, ErrFormat
+		}
 		f := strings.Fields(line)
 		if len(f) != 2 {
 			continue
@@ -102,7 +105,7 @@ func Security(r Runner) (SecurityReport, error) {
 	}
 	j := &s.Fail2Ban
 	j.Active = strings.Contains(fields[2], "Status for the jail: sshd")
-	for _, line := range strings.Split(fields[2], "\n") {
+	for line := range strings.SplitSeq(fields[2], "\n") {
 		label, v, ok := strings.Cut(line, ":")
 		if !ok {
 			continue
@@ -113,7 +116,7 @@ func Security(r Runner) (SecurityReport, error) {
 		case strings.HasSuffix(label, "Total banned"):
 			j.TotalBanned = number(v)
 		case strings.HasSuffix(label, "Banned IP list"):
-			for _, ip := range strings.Fields(v) {
+			for ip := range strings.FieldsSeq(v) {
 				if addr, err := netip.ParseAddr(ip); err == nil {
 					j.Banned = append(j.Banned, addr.Unmap().String())
 				}
@@ -125,16 +128,22 @@ func Security(r Runner) (SecurityReport, error) {
 		}
 	}
 	s.HasSS = strings.HasPrefix(fields[3], "ss\n")
-	for _, line := range strings.Split(fields[3], "\n") {
+	for line := range strings.SplitSeq(fields[3], "\n") {
+		if len(line) > 4096 {
+			return SecurityReport{}, ErrFormat
+		}
 		f := strings.Fields(line)
 		if len(f) < 5 || (f[0] != "tcp" && f[0] != "udp") {
 			continue
 		}
 		s.Listeners = append(s.Listeners, Listener{Protocol: f[0], Address: f[4]})
 	}
-	for _, line := range strings.Split(fields[4], "\n") {
+	for line := range strings.SplitSeq(fields[4], "\n") {
 		if line != "" {
 			s.Who = append(s.Who, line)
+			if len(s.Who) == 50 {
+				break
+			}
 		}
 	}
 	return s, nil

@@ -77,7 +77,7 @@ func InspectProcess(r Runner, pid, expected string) (ProcessDetails, error) {
 		}
 		return ProcessDetails{}, err
 	}
-	parts := strings.Split(string(data), "\x00")
+	parts := strings.SplitN(string(data), "\x00", 9)
 	if len(parts) != 8 {
 		return ProcessDetails{}, ErrFormat
 	}

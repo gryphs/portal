@@ -100,7 +100,10 @@ func normalizeSource(s string) (string, error) {
 func parseUFW(raw string) []FirewallRule {
 	rules := []FirewallRule{}
 	seen := map[FirewallRule]bool{}
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
+		if len(line) > 4096 {
+			continue
+		}
 		base, _, _ := strings.Cut(line, "#")
 		f := strings.Fields(strings.ReplaceAll(base, "(v6)", ""))
 		if len(f) != 4 || f[2] != "IN" || (f[1] != "ALLOW" && f[1] != "DENY") {
@@ -147,7 +150,7 @@ func Firewall(r Runner) (FirewallState, error) {
 		state.Raw = strings.TrimSpace(fields[5])
 		items := make(map[string]FirewallRule)
 		for index, f := range fields[3:5] {
-			for _, port := range strings.Fields(f) {
+			for port := range strings.FieldsSeq(f) {
 				p, proto, ok := parsePort(port)
 				if !ok {
 					continue

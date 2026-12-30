@@ -72,9 +72,12 @@ func Logs(r Runner, q LogQuery) ([]LogLine, error) {
 		if err != nil {
 			return nil, moduleError(err)
 		}
-		for _, line := range strings.Split(string(data), "\n") {
+		for line := range strings.SplitSeq(string(data), "\n") {
 			if line != "" {
 				out = append(out, LogLine{Message: line, Priority: -1, Source: q.Source})
+				if len(out) == q.Limit {
+					break
+				}
 			}
 		}
 		return out, nil
@@ -89,28 +92,38 @@ func Logs(r Runner, q LogQuery) ([]LogLine, error) {
 	if err != nil {
 		return nil, moduleError(err)
 	}
-	for _, line := range bytes.Split(data, []byte{'\n'}) {
+	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
 		if len(line) == 0 {
 			continue
 		}
-		var obj map[string]json.RawMessage
+		var obj struct {
+			Message  json.RawMessage `json:"MESSAGE"`
+			Priority json.RawMessage `json:"PRIORITY"`
+			Source   json.RawMessage `json:"SYSLOG_IDENTIFIER"`
+			Unit     json.RawMessage `json:"_SYSTEMD_UNIT"`
+			PID      json.RawMessage `json:"_PID"`
+			Stamp    json.RawMessage `json:"__REALTIME_TIMESTAMP"`
+		}
 		if err := json.Unmarshal(line, &obj); err != nil {
 			return nil, ErrFormat
 		}
-		p := int(number(logValue(obj["PRIORITY"])))
-		stamp := number(logValue(obj["__REALTIME_TIMESTAMP"]))
-		item := LogLine{Source: logValue(obj["SYSLOG_IDENTIFIER"]), Priority: p, PID: logValue(obj["_PID"]), Message: logValue(obj["MESSAGE"])}
+		p := int(number(logValue(obj.Priority)))
+		stamp := number(logValue(obj.Stamp))
+		item := LogLine{Source: logValue(obj.Source), Priority: p, PID: logValue(obj.PID), Message: logValue(obj.Message)}
 		if stamp > 0 && stamp < 1<<57 {
 			t := time.UnixMicro(int64(stamp)).UTC()
 			item.At = &t
 		}
 		if item.Source == "" {
-			item.Source = logValue(obj["_SYSTEMD_UNIT"])
+			item.Source = logValue(obj.Unit)
 		}
 		if item.Message == "" {
 			item.Message = "（空消息或超长字段）"
 		}
 		out = append(out, item)
+		if len(out) == q.Limit {
+			break
+		}
 	}
 	return out, nil
 }
