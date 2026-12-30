@@ -8,7 +8,7 @@ import { Flag, Result, ToolHeader, usePages, useRemote, type Target } from './sh
 import './security.css'
 
 type Policy={permitRootLogin:string;passwordAuthentication:string;pubkeyAuthentication:string;permitEmptyPasswords:string;maxAuthTries:number;x11Forwarding:string;kbdInteractiveAuthentication:string}
-type Jail={active:boolean;banned:string[];totalFailed:number;totalBanned:number;banTime:number;maxRetry:number}
+type Jail={active:boolean;banned:string[];totalFailed:number;totalBanned:number;banTime:number;maxRetry:number;hasBanTime:boolean;hasMaxRetry:boolean;hasBanList:boolean}
 type Listener={protocol:string;address:string}
 type Report={ssh:Policy;fail2ban:Jail;peer:string;listeners:Listener[];who:string[];mac:string;hasSS:boolean}
 const policies:[keyof Policy,string,string][]=[
@@ -48,29 +48,29 @@ function JailPanel({node,report,refresh}:Target&{report:Report;refresh:()=>void}
   const {me}=useWorkspace()
   const [dialog,setDialog]=useState<Mode|null>(null)
   const [value,setValue]=useState('')
+  const [expected,setExpected]=useState<string>()
   const [busy,setBusy]=useState(false)
   const [filter,setFilter]=useState('')
   const [error,setError]=useState('')
   const confirm=useConfirm()
   const {items,reset,pagination}=usePages(jail.banned.filter(ip=>ip.includes(filter.trim())),8)
   const change=(mode:Mode,ip?:string)=>{
-    const current=mode==='bantime'?String(jail.banTime):String(jail.maxRetry)
-    const list=mode==='bantime'?banTimes:retries
     setDialog(mode)
-    setValue(mode==='banip'||mode==='unbanip'?ip||'':list.find(([v])=>v===current)?.[0]||list[0][0])
+    setExpected(mode==='bantime'?String(jail.banTime):mode==='maxretry'?String(jail.maxRetry):undefined)
+    setValue(ip||'')
     setError('')
   }
   async function submit(){
-    if(!dialog||busy||!value.trim()) return
+    if(!dialog||busy||!value.trim()||value===expected) return
     const v=value.trim()
     if(dialog==='banip'&&!await confirm({title:'确认封禁此来源？',description:<><p>节点 <strong>{node.name}</strong> 会把 <code>{v}</code> 加入 sshd 封禁列表。请确认该 IP 未用于管理连接。</p></>,danger:true,confirm:'封禁 IP'}))return
     setBusy(true);setError('')
     try{
-      await nodePost(node,'security/jail',{action:dialog,value:v})
+      await nodePost(node,'security/jail',{action:dialog,value:v,expected})
       setDialog(null);toast.success(actions[dialog]+' 成功');refresh()
     }catch(err){setError(message(err))}finally{setBusy(false)}
   }
-  const time=banTimes.find(([s])=>Number(s)===jail.banTime)?.[1]||(jail.banTime===-1?'永久':jail.banTime+' 秒')
+  const duration=(v:string)=>banTimes.find(([s])=>s===v)?.[1]||(v==='-1'?'永久':v+' 秒')
   return <section className="card jail-panel">
     <CardHeading title={<span className="inline"><ShieldCheck/> Fail2Ban · sshd</span>}>
       <Flag dot tone={jail.active?'success':'neutral'}>{jail.active?'运行中':'不可用'}</Flag>
@@ -80,15 +80,15 @@ function JailPanel({node,report,refresh}:Target&{report:Report;refresh:()=>void}
         <div className="security-numbers">
           <div><b>{jail.totalFailed}</b>累计失败</div>
           <div><b>{jail.totalBanned}</b>累计封禁</div>
-          <div><b>{jail.banned.length}</b>当前封禁</div>
+          <div><b>{jail.hasBanList?jail.banned.length:'未知'}</b>当前封禁</div>
         </div>
         <div className="jail-params">
-          <button onClick={()=>change('bantime')}>封禁时长 <b>{time}</b><Settings2/></button>
-          <button onClick={()=>change('maxretry')}>失败阈值 <b>{jail.maxRetry} 次</b><Settings2/></button>
+          <button disabled={!jail.hasBanTime} onClick={()=>change('bantime')}>封禁时长 <b>{jail.hasBanTime?duration(String(jail.banTime)):'未知'}</b><Settings2/></button>
+          <button disabled={!jail.hasMaxRetry} onClick={()=>change('maxretry')}>失败阈值 <b>{jail.hasMaxRetry?jail.maxRetry+' 次':'未知'}</b><Settings2/></button>
         </div>
         <div className="row"><SearchBox placeholder="查找封禁 IP" value={filter} onChange={v=>{setFilter(v);reset()}}/>
-          <Button size="sm" icon={Plus} variant="soft" onClick={()=>change('banip')}>封禁 IP</Button></div>
-        {items.length?<div className="banned-list">
+          <Button size="sm" icon={Plus} variant="soft" disabled={!jail.hasBanList} onClick={()=>change('banip')}>封禁 IP</Button></div>
+        {!jail.hasBanList?<Notice tone="warning">封禁列表不完整，已暂停封禁和解封。</Notice>:items.length?<div className="banned-list">
           {items.map(ip=><div key={ip} className="row"><span className="mono wrap-text">{ip}</span>
             <Button icon={CircleCheck} size="sm" variant="ghost" onClick={()=>change('unbanip',ip)}>解封</Button></div>)}
         </div>:<div className="jail-clean"><Ban/>{filter?'未找到此 IP':'目前没有被封禁的 IP'}</div>}
@@ -98,8 +98,9 @@ function JailPanel({node,report,refresh}:Target&{report:Report;refresh:()=>void}
       {dialog&&<Modal title={actions[dialog]} description={node.name+' · Fail2Ban / sshd'} onClose={()=>setDialog(null)} locked={busy}>
         <form onSubmit={e=>{e.preventDefault();void submit()}}>
           <div className="form-stack">
-            <Field label={dialog==='bantime'?'封禁时长':dialog==='maxretry'?'连续失败次数':'IP 地址'}>
-              {dialog==='bantime'||dialog==='maxretry'?<Select label={actions[dialog]} choices={dialog==='bantime'?banTimes:retries} value={value} onChange={setValue}/>:
+            {expected!==undefined&&<p>当前值 · <strong>{dialog==='bantime'?duration(expected):expected+' 次'}</strong></p>}
+            <Field label={dialog==='bantime'?'新的封禁时长':dialog==='maxretry'?'新的连续失败次数':'IP 地址'}>
+              {dialog==='bantime'||dialog==='maxretry'?<Select label={actions[dialog]} choices={[[ '', '请选择新值' ],...(dialog==='bantime'?banTimes:retries).filter(([id])=>id!==expected)]} value={value} onChange={setValue}/>:
                 <TextInput autoFocus required value={value} readOnly={dialog==='unbanip'} placeholder="输入单个 IPv4 或 IPv6 地址" onChange={e=>setValue(e.target.value)}/>}
             </Field>
             {dialog==='banip'&&<Notice tone="warning">不能封禁当前客户端或平台连接来源。请确认备用登录方式可用。</Notice>}
@@ -107,7 +108,7 @@ function JailPanel({node,report,refresh}:Target&{report:Report;refresh:()=>void}
           </div>
           <Actions>
             <Button onClick={()=>setDialog(null)} disabled={busy}>取消</Button>
-            <Button type="submit" variant={dialog==='banip'?'danger':'primary'} busy={busy} disabled={!value.trim()||dialog==='banip'&&[me.ip,report.peer].includes(value.trim())}>{actions[dialog]}</Button>
+            <Button type="submit" variant={dialog==='banip'?'danger':'primary'} busy={busy} disabled={!value.trim()||value===expected||dialog==='banip'&&[me.ip,report.peer].includes(value.trim())}>{actions[dialog]}</Button>
           </Actions>
         </form>
       </Modal>}
@@ -121,7 +122,7 @@ function Listeners({report}:{report:Report}){
     <CardHeading title={<span className="inline"><Network/> 监听端口 <span className="count">{report.listeners.length}</span></span>}>
       <SearchBox value={q} onChange={v=>{reset();setQ(v)}} placeholder="搜索协议或端口"/>
     </CardHeading>
-    {!items.length?<Empty icon={ListFilter} title={report.hasSS?'无匹配结果':'未找到 ss 工具'}/>:<>
+    {!report.hasSS?<Notice tone="warning">未找到 ss 或监听列表读取失败。</Notice>:!items.length?<Empty icon={ListFilter} title="无匹配结果"/>:<>
       <div className="table-wrap">
         <table className="data-table"><thead><tr><th>协议</th><th>本地地址</th></tr></thead>
           <tbody>{items.map((l,i)=><tr key={l.address+i}><td>{l.protocol.toUpperCase()}</td><td className="mono">{l.address}</td></tr>)}</tbody>

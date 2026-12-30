@@ -76,7 +76,7 @@ func TestWritePlans(t *testing.T) {
 		change      Change
 	}{
 		{command(serviceChange, "start", "app.service"), command(serviceInfo, "app.service"), Change{Action: "service.start", Resource: "app.service"}},
-		{command(jailChange, "maxretry", "5"), command(security), Change{Action: "jail.maxretry", Resource: "5"}},
+		{command(jailChange, "maxretry", "5", "4"), command(security), Change{Action: "jail.maxretry", Resource: "5", binding: "4"}},
 		{command(changeUFW, "add", "allow", "443", "tcp", "any", "dual"), command(firewall), Change{Action: "firewall.add", Resource: "ufw allow 443/tcp any dual"}},
 		{command(changeFirewalld, "public", "53/udp", "remove", "yes", "no"), command(firewall), Change{Action: "firewall.remove", Resource: "firewalld allow 53/udp any"}},
 	} {
@@ -98,7 +98,7 @@ func TestUnknownManagementPathPreventsChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.data = "192.0.2.1\x00\x00Status for the jail: sshd\x00\x00\x00"
-	if err := ChangeJail(r, JailChange{"banip", "192.0.2.2"}, "unknown"); !errors.Is(err, ErrProtected) || strings.Contains(r.script, "fail2ban-change") {
+	if err := ChangeJail(r, JailChange{Action: "banip", Value: "192.0.2.2"}, "unknown"); !errors.Is(err, ErrProtected) || strings.Contains(r.script, "fail2ban-change") {
 		t.Fatal(err)
 	}
 }
@@ -146,7 +146,7 @@ func TestCatalogueIntegrity(t *testing.T) {
 		{command(diskUsage, "/"), duScript, Scan, 0},
 		{command(largeFiles, "/tmp", "1"), largeScript, Scan, 0},
 		{command(security), securityScript, Inspection, 0},
-		{command(jailChange, "maxretry", "5"), jailWrite, Mutation, 0},
+		{command(jailChange, "maxretry", "5", "4"), jailWrite, Mutation, 0},
 		{command(firewall), firewallRead, Inspection, 0},
 		{command(changeUFW, "add", "allow", "443", "tcp", "any", "dual"), ufwChange, Mutation, 0},
 		{command(changeFirewalld, "public", "443/tcp", "add", "yes", "yes"), firewalldChange, Mutation, 0},

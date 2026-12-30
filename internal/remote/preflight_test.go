@@ -34,7 +34,7 @@ func TestLastCheckCannotBeReplacedByTool(t *testing.T) {
 	}{
 		{"alias", "Id=app.service\nNames=app.service ssh.service\nLoadState=loaded\nActiveState=active\n", svc.Change(),
 			func(_ context.Context, c *Tools) error { return linux.ChangeService(changedReply{c}, svc) }},
-		{"requester", "192.0.2.1\x00\x00Status for the jail: sshd\x00\x00\x00", ban.Change(ban.Value),
+		{"requester", "192.0.2.1\x00\x00Status for the jail: sshd\nBanned IP list: \n\x00\x00\x00", ban.Change(ban.Value),
 			func(_ context.Context, c *Tools) error { return linux.ChangeJail(c, ban, "192.0.2.3") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

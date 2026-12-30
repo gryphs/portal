@@ -148,7 +148,7 @@ var catalogue = [opcodeCount]definition{
 	diskUsage:       fixed(1, duScript, Plan{Workload: Scan, Limit: 8 << 20, Timeout: 65 * time.Second}),
 	largeFiles:      fixed(2, largeScript, Plan{Workload: Scan, Limit: 8 << 20, Timeout: 65 * time.Second}),
 	security:        fixed(0, securityScript, Plan{Workload: Inspection}),
-	jailChange:      fixed(2, jailWrite, Plan{Workload: Mutation, Limit: 4096, Timeout: 30 * time.Second}),
+	jailChange:      fixed(3, jailWrite, Plan{Workload: Mutation, Limit: 4096, Timeout: 30 * time.Second}),
 	firewall:        fixed(0, firewallRead, Plan{Workload: Inspection}),
 	changeUFW:       fixed(6, ufwChange, Plan{Workload: Mutation, Limit: 64 << 10, Timeout: 40 * time.Second}),
 	changeFirewalld: fixed(5, firewalldChange, Plan{Workload: Mutation, Limit: 64 << 10, Timeout: 40 * time.Second}),
@@ -219,7 +219,7 @@ func (c Command) Prepare(sshPort int) (Plan, error) {
 			a[1] = strconv.FormatUint((number(a[1])<<20)-1, 10)
 		}
 	case jailChange:
-		change := JailChange{Action: a[0], Value: a[1]}
+		change := JailChange{Action: a[0], Value: a[1], Expected: a[2]}
 		if err := change.Validate(); err != nil {
 			return Plan{}, err
 		}
@@ -264,7 +264,7 @@ func (c Command) Confirm(grant Change, reply []byte, port int) (Change, error) {
 		}
 		return a.Change(), a.check(unit)
 	case jailChange:
-		a := JailChange{Action: c.args[0], Value: c.args[1]}
+		a := JailChange{Action: c.args[0], Value: c.args[1], Expected: c.args[2]}
 		state, err := parseSecurity(reply)
 		if err != nil {
 			return Change{}, err

@@ -24,6 +24,9 @@ type Jail struct {
 	TotalBanned uint64   `json:"totalBanned"`
 	BanTime     int      `json:"banTime"`
 	MaxRetry    int      `json:"maxRetry"`
+	HasBanTime  bool     `json:"hasBanTime"`
+	HasMaxRetry bool     `json:"hasMaxRetry"`
+	HasBanList  bool     `json:"hasBanList"`
 }
 
 type Listener struct {
@@ -51,13 +54,14 @@ fi
 sep
 if command -v fail2ban-client >/dev/null 2>&1 && jail=$(fail2ban-client status sshd 2>/dev/null); then
   printf '%s\n' "$jail"
-  printf 'bantime: '
-  fail2ban-client get sshd bantime
-  printf 'maxretry: '
-  fail2ban-client get sshd maxretry
+  for key in bantime maxretry; do
+    if value=$(fail2ban-client get sshd "$key" 2>/dev/null); then
+      printf '%s: %s\n' "$key" "$value"
+    fi
+  done
 fi
 sep
-if command -v ss >/dev/null 2>&1; then printf 'ss\n'; ss -H -lntu; fi
+if command -v ss >/dev/null 2>&1; then ss -H -lntu && printf 'ss\n'; fi
 sep
 who 2>/dev/null | head -n 50
 sep
@@ -108,8 +112,11 @@ func parseSecurity(data []byte) (SecurityReport, error) {
 		}
 	}
 	j := &s.Fail2Ban
-	j.Active = strings.Contains(fields[2], "Status for the jail: sshd")
+	var banTimes, retries, lists int
 	for line := range strings.SplitSeq(fields[2], "\n") {
+		if strings.TrimSpace(line) == "Status for the jail: sshd" {
+			j.Active = true
+		}
 		label, v, ok := strings.Cut(line, ":")
 		if !ok {
 			continue
@@ -120,18 +127,33 @@ func parseSecurity(data []byte) (SecurityReport, error) {
 		case strings.HasSuffix(label, "Total banned"):
 			j.TotalBanned = number(v)
 		case strings.HasSuffix(label, "Banned IP list"):
+			lists++
+			j.HasBanList = true
 			for ip := range strings.FieldsSeq(v) {
-				if addr, err := netip.ParseAddr(ip); err == nil {
+				if addr, err := netip.ParseAddr(ip); err == nil && addr.Zone() == "" {
 					j.Banned = append(j.Banned, addr.Unmap().String())
+				} else {
+					j.HasBanList = false
 				}
 			}
 		case label == "bantime":
-			j.BanTime, _ = strconv.Atoi(strings.TrimSpace(v))
+			banTimes++
+			if v = strings.TrimSpace(v); decimal(v, -1, 1<<53-1) {
+				j.BanTime, _ = strconv.Atoi(v)
+				j.HasBanTime = true
+			}
 		case label == "maxretry":
-			j.MaxRetry = int(number(v))
+			retries++
+			if v = strings.TrimSpace(v); decimal(v, 1, 1<<31-1) {
+				j.MaxRetry, _ = strconv.Atoi(v)
+				j.HasMaxRetry = true
+			}
 		}
 	}
-	s.HasSS = strings.HasPrefix(fields[3], "ss\n")
+	j.HasBanTime = j.HasBanTime && banTimes == 1
+	j.HasMaxRetry = j.HasMaxRetry && retries == 1
+	j.HasBanList = j.HasBanList && lists == 1
+	s.HasSS = strings.HasSuffix(fields[3], "ss\n") || strings.HasPrefix(fields[3], "ss\n")
 	for line := range strings.SplitSeq(fields[3], "\n") {
 		if len(line) > 4096 {
 			return SecurityReport{}, ErrFormat
@@ -154,23 +176,24 @@ func parseSecurity(data []byte) (SecurityReport, error) {
 }
 
 type JailChange struct {
-	Action string `json:"action"`
-	Value  string `json:"value"`
+	Action   string `json:"action"`
+	Value    string `json:"value"`
+	Expected string `json:"expected,omitempty"`
 }
 
 func (a JailChange) Validate() error {
 	switch a.Action {
 	case "bantime":
-		if slices.Contains([]string{"600", "1800", "3600", "21600", "86400"}, a.Value) {
+		if a.Expected != a.Value && decimal(a.Expected, -1, 1<<53-1) && slices.Contains([]string{"600", "1800", "3600", "21600", "86400"}, a.Value) {
 			return nil
 		}
 	case "maxretry":
-		if slices.Contains([]string{"3", "5", "8", "10"}, a.Value) {
+		if a.Expected != a.Value && decimal(a.Expected, 1, 1<<31-1) && slices.Contains([]string{"3", "5", "8", "10"}, a.Value) {
 			return nil
 		}
 	case "unbanip", "banip":
 		ip, err := netip.ParseAddr(a.Value)
-		if err == nil && ip.Zone() == "" && ip.IsGlobalUnicast() && ip.Unmap().String() == a.Value {
+		if a.Expected == "" && err == nil && ip.Zone() == "" && ip.IsGlobalUnicast() && ip.Unmap().String() == a.Value {
 			return nil
 		}
 	}
@@ -178,27 +201,42 @@ func (a JailChange) Validate() error {
 }
 
 func (a JailChange) Change(clientIP string) Change {
-	if a.Action != "banip" {
-		clientIP = ""
+	binding := a.Expected
+	if a.Action == "banip" {
+		binding = clientIP
 	}
-	return Change{Action: "jail." + a.Action, Resource: a.Value, binding: clientIP}
+	return Change{Action: "jail." + a.Action, Resource: a.Value, binding: binding}
 }
 
 const jailWrite = `# portal:fail2ban-change
+case "$1" in
+  bantime|maxretry)
+    current=$(fail2ban-client get sshd "$1") || exit 73
+    [ "$current" = "$3" ] || exit 73
+    ;;
+esac
 fail2ban-client set sshd "$1" "$2"`
 
-func ChangeJail(r Runner, a JailChange, clientIP string) error {
+func (a JailChange) plan(r Runner, clientIP string) (Command, error) {
 	if err := a.Validate(); err != nil {
-		return err
+		return Command{}, err
 	}
 	state, err := Security(r)
 	if err != nil {
-		return err
+		return Command{}, err
 	}
 	if err := a.check(state, clientIP); err != nil {
+		return Command{}, err
+	}
+	return command(jailChange, a.Action, a.Value, a.Expected), nil
+}
+
+func ChangeJail(r Runner, a JailChange, clientIP string) error {
+	cmd, err := a.plan(r, clientIP)
+	if err != nil {
 		return err
 	}
-	_, err = r.Run(command(jailChange, a.Action, a.Value))
+	_, err = r.Run(cmd)
 	return moduleError(err)
 }
 
@@ -208,6 +246,14 @@ func (a JailChange) check(state SecurityReport, clientIP string) error {
 		return ErrUnsupported
 	}
 	switch a.Action {
+	case "bantime":
+		if !j.HasBanTime || strconv.Itoa(j.BanTime) != a.Expected {
+			return ErrChanged
+		}
+	case "maxretry":
+		if !j.HasMaxRetry || strconv.Itoa(j.MaxRetry) != a.Expected {
+			return ErrChanged
+		}
 	case "banip":
 		for _, raw := range []string{state.Peer, clientIP} {
 			ip, err := netip.ParseAddr(raw)
@@ -219,11 +265,14 @@ func (a JailChange) check(state SecurityReport, clientIP string) error {
 				return ErrProtected
 			}
 		}
+		if !j.HasBanList {
+			return ErrChanged
+		}
 		if slices.Contains(j.Banned, a.Value) {
 			return ErrExists
 		}
 	case "unbanip":
-		if !slices.Contains(j.Banned, a.Value) {
+		if !j.HasBanList || !slices.Contains(j.Banned, a.Value) {
 			return ErrChanged
 		}
 	}

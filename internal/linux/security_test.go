@@ -48,6 +48,9 @@ func (f fakeOps) Run(c Command) ([]byte, error) {
 
 func (f fakeOps) record(t *testing.T, tool string, simulateFailure bool) {
 	body := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + quote(filepath.Join(f.dir, "calls")) + "\n"
+	if tool == "fail2ban-client" {
+		body += "if [ \"$1\" = get ]; then echo 3600; fi\n"
+	}
 	if simulateFailure {
 		body += "if [ \"$1\" = --permanent ]; then exit 1; fi\n"
 	}
@@ -133,25 +136,25 @@ func TestSecurityReport(t *testing.T) {
 		t.Fatal(s, err)
 	}
 	for _, addr := range []string{"192.0.2.1", "192.0.2.2"} {
-		if err := ChangeJail(f, JailChange{"banip", addr}, "192.0.2.2"); !errors.Is(err, ErrProtected) {
+		if err := ChangeJail(f, JailChange{Action: "banip", Value: addr}, "192.0.2.2"); !errors.Is(err, ErrProtected) {
 			t.Fatal(err)
 		}
 	}
-	if err := ChangeJail(f, JailChange{"unbanip", "198.51.100.1"}, "192.0.2.2"); err != nil {
+	if err := ChangeJail(f, JailChange{Action: "unbanip", Value: "198.51.100.1"}, "192.0.2.2"); err != nil {
 		t.Fatal(err)
 	}
-	if err := ChangeJail(f, JailChange{"bantime", "3600"}, "192.0.2.2"); err != nil {
+	if err := ChangeJail(f, JailChange{Action: "bantime", Expected: "3600", Value: "1800"}, "192.0.2.2"); err != nil {
 		t.Fatal(err)
 	}
-	if f.calls() != "set sshd unbanip 198.51.100.1\nset sshd bantime 3600\n" {
+	if f.calls() != "set sshd unbanip 198.51.100.1\nget sshd bantime\nset sshd bantime 1800\n" {
 		t.Fatal(f.calls())
 	}
 }
 
 func TestBanRequiresKnownManagementAddresses(t *testing.T) {
 	const known = "192.0.2.1"
-	a := JailChange{"banip", "192.0.2.2"}
-	state := SecurityReport{Peer: known, Fail2Ban: Jail{Active: true}}
+	a := JailChange{Action: "banip", Value: "192.0.2.2"}
+	state := SecurityReport{Peer: known, Fail2Ban: Jail{Active: true, HasBanList: true}}
 	for _, raw := range []string{"", "?", "::", "0.0.0.0", "224.1.1.1", "::ffff:0.0.0.0", "2001:db8::1%eth0", "::ffff:192.0.2.2"} {
 		state.Peer = known
 		if err := a.check(state, raw); !errors.Is(err, ErrProtected) {
@@ -289,5 +292,49 @@ func TestFirewalldRemovalAndReadback(t *testing.T) {
 		if got := f.calls(); got != "--zone=public --remove-port=8443/tcp\n--permanent --zone=public --remove-port=8443/tcp\n" {
 			t.Fatal(got)
 		}
+	}
+}
+
+func TestJailParameterRequiresExactPreviousValue(t *testing.T) {
+	const prefix = "192.0.2.1\x00\x00Status for the jail: sshd\nBanned IP list: \n"
+	const suffix = "\x00\x00\x00"
+	f := fakeOps{t: t, dir: t.TempDir(), response: prefix + "bantime: -1\nmaxretry: 4\n" + suffix}
+	f.record(t, "fail2ban-client", false)
+	state, err := Security(f)
+	if err != nil || !state.Fail2Ban.HasMaxRetry || state.Fail2Ban.MaxRetry != 4 || !state.Fail2Ban.HasBanTime || state.Fail2Ban.BanTime != -1 {
+		t.Fatal(state, err)
+	}
+	for _, change := range []JailChange{
+		{Action: "bantime", Value: "600"},
+		{Action: "bantime", Value: "600", Expected: "600"},
+		{Action: "maxretry", Value: "5", Expected: "04"},
+		{Action: "maxretry", Value: "5", Expected: "10"},
+		{Action: "banip", Value: "192.0.2.10", Expected: "1"},
+	} {
+		if err := ChangeJail(f, change, "192.0.2.5"); err == nil {
+			t.Fatalf("accepted stale or invalid change %+v", change)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "calls")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("unexpected set")
+	}
+	change := JailChange{Action: "bantime", Expected: "-1", Value: "600"}
+	cmd, err := change.plan(f, "192.0.2.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := change.Change("")
+	if got, err := cmd.Confirm(grant, []byte(f.response), 22); err != nil || got != grant {
+		t.Fatal("old value not bound", err)
+	}
+	for _, modified := range []string{"", "bantime: invalid", "bantime: -1\nbantime: -1", "bantime: 300"} {
+		if _, err := cmd.Confirm(grant, []byte(prefix+modified+suffix), 22); !errors.Is(err, ErrChanged) {
+			t.Fatal("stale live read accepted", modified, err)
+		}
+	}
+	// The substitute now reports 3600, simulating a change after the
+	// same-connection check but just before the set call.
+	if err := ChangeJail(f, change, "192.0.2.5"); !errors.Is(err, ErrChanged) || f.calls() != "get sshd bantime\n" {
+		t.Fatal(err, f.calls())
 	}
 }
