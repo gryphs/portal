@@ -160,10 +160,46 @@ func normalizeSource(s string) (string, error) {
 	return ip.Unmap().String(), nil
 }
 
+// UFW also prints numeric targets for rules that our simple editor cannot
+// reproduce (LIMIT, REJECT, ranges, lists, interface restrictions, etc.).
+// Never infer that such a port is available for a new policy. A rule with
+// no explicit protocol covers both TCP and UDP.
+func (s *FirewallState) reserveUFWPorts(target string) {
+	ports, protocol, explicit := strings.Cut(target, "/")
+	if explicit && protocol != "tcp" && protocol != "udp" {
+		return
+	}
+	if !explicit {
+		if _, err := netip.ParseAddr(ports); err == nil {
+			return // A destination address, not a port list.
+		}
+	}
+	for _, c := range ports {
+		if c != ',' && c != ':' && (c < '0' || c > '9') {
+			return // Heading, service name or application profile.
+		}
+	}
+	for interval := range strings.SplitSeq(ports, ",") {
+		first, last, span := strings.Cut(interval, ":")
+		if !span {
+			last = first
+		}
+		if !decimal(first, 1, 65535) || !decimal(last, 1, 65535) || number(first) > number(last) || len(s.PortRanges) >= 4096 {
+			s.UnknownPorts = true
+			return
+		}
+		for _, proto := range []string{"tcp", "udp"} {
+			if !explicit || protocol == proto {
+				s.PortRanges = append(s.PortRanges, PortRange{int(number(first)), int(number(last)), proto})
+			}
+		}
+	}
+}
+
 // A generic UFW command affects every enabled family. Keep distinct rows
 // and allow only an exact group (one IPv4 and, if enabled, one IPv6 rule).
 // Never address a rule by its transient position in the list.
-func parseUFW(raw, mode string) []FirewallRule {
+func (s *FirewallState) parseUFW() {
 	type key struct {
 		port                  int
 		proto, policy, source string
@@ -174,17 +210,19 @@ func parseUFW(raw, mode string) []FirewallRule {
 	}
 	rules := []FirewallRule{}
 	groups := map[key]families{}
-	for line := range strings.SplitSeq(raw, "\n") {
+	for line := range strings.SplitSeq(s.Raw, "\n") {
 		if len(line) > 4096 {
+			s.UnknownPorts = true
 			continue
 		}
 		base, _, comment := strings.Cut(line, "#")
 		f := strings.Fields(base)
-		if len(f) < 4 {
+		if len(f) == 0 {
 			continue
 		}
-		p, proto, ok := parsePort(f[0])
-		if !ok {
+		target := f[0]
+		if len(f) < 4 {
+			s.reserveUFWPorts(target)
 			continue
 		}
 		to6 := f[1] == "(v6)"
@@ -195,11 +233,17 @@ func parseUFW(raw, mode string) []FirewallRule {
 		if from6 {
 			f = f[:len(f)-1]
 		}
-		if len(f) != 4 || f[2] != "IN" || (f[1] != "ALLOW" && f[1] != "DENY") {
+		if len(f) >= 3 && (f[2] == "OUT" || f[2] == "FWD") {
+			continue
+		}
+		p, proto, ok := parsePort(target)
+		if !ok || len(f) != 4 || f[2] != "IN" || (f[1] != "ALLOW" && f[1] != "DENY") {
+			s.reserveUFWPorts(target)
 			continue
 		}
 		source, err := normalizeSource(f[3])
 		if err != nil {
+			s.reserveUFWPorts(target)
 			continue
 		}
 		r := FirewallRule{Port: p, Protocol: proto, Policy: strings.ToLower(f[1]), Source: source, Runtime: true, Permanent: true, Family: "ipv4"}
@@ -225,14 +269,14 @@ func parseUFW(raw, mode string) []FirewallRule {
 			continue
 		}
 		if r.Source == "any" {
-			if g.v4 == 1 && (mode == "dual" && g.v6 == 1 || mode == "ipv4" && g.v6 == 0) {
-				rules[i].ChangeFamily = mode
+			if g.v4 == 1 && (s.UFWFamily == "dual" && g.v6 == 1 || s.UFWFamily == "ipv4" && g.v6 == 0) {
+				rules[i].ChangeFamily = s.UFWFamily
 			}
-		} else if g.v4+g.v6 == 1 && (r.Family == "ipv4" || mode == "dual") {
+		} else if g.v4+g.v6 == 1 && (r.Family == "ipv4" || s.UFWFamily == "dual") {
 			rules[i].ChangeFamily = r.Family
 		}
 	}
-	return rules
+	s.Rules = rules
 }
 
 func Firewall(r Runner) (FirewallState, error) {
@@ -308,7 +352,7 @@ func parseFirewall(data []byte) (FirewallState, error) {
 				return FirewallState{}, ErrFormat
 			}
 		}
-		state.Rules = parseUFW(state.Raw, state.UFWFamily)
+		state.parseUFW()
 	case "nftables", "iptables":
 		state.Active = state.Raw != ""
 	case "none":

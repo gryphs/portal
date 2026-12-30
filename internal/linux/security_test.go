@@ -469,3 +469,56 @@ func TestSecurityScriptIgnoresFailedTools(t *testing.T) {
 		t.Fatal(s, err)
 	}
 }
+
+func TestUFWReservesUneditableNumericTargets(t *testing.T) {
+	const prefix = "22\x00ufw\x00Status: active\nLogging: on (low)\nDefault: deny (incoming)\nTo Action From\n-- ------ ----\nOpenSSH ALLOW IN Anywhere\n"
+	for _, tc := range []struct {
+		line string
+		udp  bool
+	}{
+		{"8443/tcp LIMIT IN Anywhere", false},
+		{"8443/tcp (v6) REJECT IN Anywhere (v6)", false},
+		{"8443/tcp on eth0 ALLOW IN Anywhere", false},
+		{"8443/tcp DENY IN example", false},
+		{"8443/tcp ALLOW IN", false},
+		{"8443 ALLOW IN Anywhere", true},
+		{"8000:8443/tcp ALLOW IN Anywhere", false},
+		{"8443,9443/tcp ALLOW IN Anywhere", false},
+		{"8000:8500,9443 ALLOW IN Anywhere", true},
+	} {
+		s, err := parseFirewall([]byte(prefix + tc.line + "\n\x00dual"))
+		if err != nil || s.UnknownPorts || len(s.Rules) != 0 {
+			t.Fatal(tc, s, err)
+		}
+		a := FirewallChange{Backend: "ufw", Action: "add", Version: s.Version, FirewallRule: FirewallRule{Port: 8443, Protocol: "tcp", Source: "any", Policy: "allow", Family: "dual"}}
+		if _, err := a.resolve(s); !errors.Is(err, ErrRuleScope) {
+			t.Errorf("unmanaged rule %q: %v", tc.line, err)
+		}
+		a.Protocol = "udp"
+		if _, err := a.resolve(s); errors.Is(err, ErrRuleScope) != tc.udp || !tc.udp && err != nil {
+			t.Errorf("unrelated protocol %q: %v", tc.line, err)
+		}
+		a.Protocol = "tcp"
+		a.Port = 8501
+		if _, err := a.resolve(s); err != nil {
+			t.Errorf("unrelated port %q: %v", tc.line, err)
+		}
+	}
+	s, err := parseFirewall([]byte(prefix + "8443/tcp DENY OUT Anywhere\n8443:8000/tcp ALLOW IN Anywhere\n\x00dual"))
+	if err != nil || !s.UnknownPorts || len(s.PortRanges) != 0 {
+		t.Fatal(s, err)
+	}
+
+	// The initial standalone rule disappears during the write, but the
+	// same port is still covered by a policy our editor cannot represent.
+	f := fakeOps{t: t, dir: t.TempDir(), response: prefix + "8443/tcp ALLOW IN 192.0.2.1\n\x00dual", after: prefix + "8443/tcp LIMIT IN Anywhere\n\x00dual"}
+	f.record(t, "ufw", false)
+	s, err = Firewall(f)
+	if err != nil || len(s.Rules) != 1 {
+		t.Fatal(s, err)
+	}
+	a := FirewallChange{Backend: "ufw", Action: "remove", Version: s.Version, FirewallRule: s.Rules[0]}
+	if err := ChangeFirewall(f, a, 22); !errors.Is(err, ErrUncertain) {
+		t.Fatal("unconfirmed removal", err)
+	}
+}

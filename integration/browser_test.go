@@ -326,7 +326,7 @@ Conflicts=legacy.service
 				fmt.Fprintf(out, "22\x00firewalld\x00public\x00%s\x008000-8100/tcp\x00public (active)\n  ports: %s\n", ports, ports)
 				return 0
 			}
-			io.WriteString(out, "22\x00ufw\x00Status: active\n22/tcp ALLOW IN Anywhere\n80/tcp ALLOW IN Anywhere\n")
+			io.WriteString(out, "22\x00ufw\x00Status: active\n22/tcp ALLOW IN Anywhere\n80/tcp ALLOW IN Anywhere\n8888/tcp LIMIT IN Anywhere\n")
 			if !ruleRemoved.Load() {
 				io.WriteString(out, "443/tcp ALLOW IN Anywhere\n443/tcp (v6) ALLOW IN Anywhere (v6)\n")
 			}

@@ -59,7 +59,7 @@ function RuleEditor({node,state,close,onSaved,protectedPorts}:FormProps){
             {limit==='network'&&<TextInput value={source} onChange={e=>setSource(e.target.value)} placeholder="192.0.2.0/24" required/>}
           </Field>
           {blocked&&<Notice tone="error">此 TCP 端口受保护，请选择其他端口。</Notice>}
-          {overlap&&<Notice tone="warning">运行时或永久配置中已存在覆盖此端口的端口段，不能单独变更。</Notice>}
+          {overlap&&<Notice tone="warning">{ufw?'现有 UFW 规则覆盖此端口，无法单独变更。请核对原始输出。':'运行时或永久配置中已存在覆盖此端口的端口段，不能单独变更。'}</Notice>}
           {unknown&&<Notice tone="warning">无法确认此地址族的生效范围。请核对 UFW 的 IPv6 设置或指定单个 IPv4 来源。</Notice>}
         {error&&<Notice tone="error">{error}</Notice>}
       </div>
@@ -116,7 +116,7 @@ function Rules({state,node,refresh}:Target&{state:Data;refresh:()=>void}){
                   <td><Flag tone={r.policy==='allow'?'success':'error'}>{r.policy==='allow'?'允许':'拒绝'}</Flag></td>
                   <td>{r.permanent&&r.runtime?'运行时与永久':r.runtime?'仅运行时':'仅永久'}</td>
                   <td className="align-right">{locked?<Tip label="关键端口受保护"><span className="inline small muted" tabIndex={0}><LockKeyhole/>受保护</span></Tip>:
-                    inRange(state,r.port,r.protocol)?<Tip label="此端口与已配置的端口段重叠"><span className="inline small muted" tabIndex={0}><LockKeyhole/>端口段内</span></Tip>:
+                    inRange(state,r.port,r.protocol)?<Tip label="此端口与其他规则或端口段重叠"><span className="inline small muted" tabIndex={0}><LockKeyhole/>{state.backend==='ufw'?'规则重叠':'端口段内'}</span></Tip>:
                     state.backend==='ufw'&&!r.changeFamily?<Tip label="地址族、注释或重复规则使变更范围不明确"><span className="inline small muted" tabIndex={0}><LockKeyhole/>仅查看</span></Tip>:
                     <Button disabled={busy} icon={Trash2} size="sm" variant="ghost" onClick={()=>erase(r)}>{r.changeFamily==='dual'?'移除双栈':'移除'}</Button>}</td>
                 </tr>
