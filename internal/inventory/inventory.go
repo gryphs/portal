@@ -61,10 +61,8 @@ type Input struct {
 }
 
 type Service struct {
-	db     *store.DB
-	dialer remote.Dialer
-	gate   chan struct{}
-	pool   *remote.Pool
+	db   *store.DB
+	pool *remote.Pool
 }
 
 type source struct{ db *store.DB }
@@ -98,7 +96,7 @@ func (s source) Credential(id string, revision uint64) (remote.Credential, error
 
 func New(db *store.DB, policy remote.Policy) *Service {
 	dialer := remote.Dialer{Policy: policy}
-	return &Service{db: db, dialer: dialer, gate: make(chan struct{}, 4), pool: remote.NewPool(dialer, source{db})}
+	return &Service{db: db, pool: remote.NewPool(dialer, source{db})}
 }
 
 func (s *Service) List(scope identity.Access) ([]Host, error) {
@@ -137,13 +135,7 @@ func (s *Service) Probe(ctx context.Context, ep remote.Endpoint, actor store.Act
 	if err != nil {
 		return remote.KeyInfo{}, err
 	}
-	select {
-	case s.gate <- struct{}{}:
-		defer func() { <-s.gate }()
-	default:
-		return remote.KeyInfo{}, remote.ErrBusy
-	}
-	info, err := s.dialer.Probe(ctx, ep)
+	info, err := s.pool.Probe(ctx, ep)
 	result := "ok"
 	if err != nil {
 		result = "failed"
@@ -183,21 +175,6 @@ func (d *Details) normalize() error {
 	slices.Sort(d.Tags)
 	d.Tags = slices.Compact(d.Tags)
 	return nil
-}
-
-func (s *Service) check(ctx context.Context, h Host, cred remote.Credential) (*remote.KeyInfo, error) {
-	select {
-	case s.gate <- struct{}{}:
-		defer func() { <-s.gate }()
-	default:
-		return nil, remote.ErrBusy
-	}
-	conn, err := s.dialer.Dial(ctx, h.Endpoint, h.Fingerprint, cred)
-	if err != nil {
-		return nil, err
-	}
-	conn.Close()
-	return conn.LoginKey, nil
 }
 
 // Save never tests a stored password against a changed endpoint. Failed
@@ -246,7 +223,7 @@ func (s *Service) Save(ctx context.Context, id string, in Input, actor store.Act
 		}
 	}
 	if in.Credential != nil {
-		key, err := s.check(ctx, h, *in.Credential)
+		key, err := s.pool.Verify(ctx, h.Endpoint, h.Fingerprint, *in.Credential)
 		if err != nil {
 			if auditErr := s.db.Audit(actor, action, ep.Network(), "failed"); auditErr != nil {
 				return Host{}, auditErr

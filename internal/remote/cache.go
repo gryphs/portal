@@ -65,7 +65,7 @@ func (l *link) query(ctx context.Context, key linux.Command, plan linux.Plan) ([
 	c.mu.Lock()
 	if c.writing {
 		c.mu.Unlock()
-		data, err := l.conn.execute(ctx, plan)
+		data, err := l.execute(ctx, plan)
 		return data, nil, err
 	}
 	c.expire(time.Now())
@@ -84,7 +84,7 @@ func (l *link) query(ctx context.Context, key linux.Command, plan linux.Plan) ([
 		go func() {
 			defer close(r.done)
 			defer cancel()
-			r.data, r.err = l.conn.execute(live, plan)
+			r.data, r.err = l.execute(live, plan)
 			r.expires = time.Now().Add(plan.CacheTTL)
 		}()
 	}

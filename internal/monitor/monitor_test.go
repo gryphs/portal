@@ -2,11 +2,13 @@ package monitor
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"portal/internal/alerts"
 	"portal/internal/identity"
 	"portal/internal/inventory"
 	"portal/internal/linux"
@@ -73,5 +75,33 @@ func TestBoundedHistory(t *testing.T) {
 	m.finish(e, linux.Snapshot{}, remote.ErrTimeout, time.Second)
 	if e.state.Status != "offline" || e.state.Current.CPU != 499 {
 		t.Fatal("losing last known sample")
+	}
+}
+
+func TestLocalPressureDoesNotCreateOfflineObservations(t *testing.T) {
+	m := &Monitor{ctx: t.Context(), entries: map[string]*entry{"node": {id: "node"}}}
+	e := m.entries["node"]
+	finish := func(err error) alerts.Observation {
+		m.active++
+		e.done = make(chan struct{})
+		e.state.Checking = true
+		return m.finish(e, linux.Snapshot{Point: linux.Point{At: time.Now(), CPU: 20}}, err, 10*time.Millisecond)
+	}
+	finish(nil)
+	last := e.state.Checked
+	for _, cause := range []error{remote.ErrBusy, &remote.RateLimitError{RetryAfter: 12 * time.Second}} {
+		before := time.Now()
+		if o := finish(cause); !o.At.IsZero() || e.state.Status != "online" || e.state.Checked != last ||
+			e.state.Checking || e.failures != 0 || !e.next.After(before) || len(e.history) != 1 {
+			t.Fatal("local load polluted status or alert state", e.state)
+		}
+		if _, err := m.Refresh(t.Context(), "node"); !errors.Is(err, remote.ErrRateLimited) {
+			t.Fatal("refresh ignored cooldown", err)
+		}
+	}
+	finish(remote.ErrAuth)
+	blocked := e.next
+	if o := finish(remote.ErrBusy); !o.At.IsZero() || e.next != blocked || e.state.Status != "blocked" || e.failures != 1 {
+		t.Fatal("pressure re-enabled a rejected credential")
 	}
 }

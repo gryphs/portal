@@ -71,7 +71,7 @@ func (t *Tools) Run(command linux.Command) ([]byte, error) {
 		out, t.pending, err = t.link.query(t.ctx, command, plan)
 		return out, err
 	}
-	out, err := t.link.conn.execute(t.ctx, plan)
+	out, err := t.link.execute(t.ctx, plan)
 	if err == nil {
 		t.previous = command
 	}
@@ -97,11 +97,36 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 	return b.dst.Write(p)
 }
 
-func (c *Connection) execute(parent context.Context, plan linux.Plan) ([]byte, error) {
+func (l *link) execute(parent context.Context, plan linux.Plan) ([]byte, error) {
+	if err := parent.Err(); err != nil {
+		return nil, err
+	}
+	// The single write on a mutation lease is already admitted. All read
+	// channels (including live preflight) have their own remote work budget.
+	if plan.Change == (linux.Change{}) {
+		var kind activity
+		switch plan.Workload {
+		case linux.Sample:
+			kind = sample
+		case linux.Query:
+			kind = query
+		case linux.Inspection:
+			kind = inspect
+		case linux.Scan:
+			kind = scan
+		default:
+			return nil, linux.ErrInput
+		}
+		slot, err := l.limits.admit(l.target.Network(), kind)
+		if err != nil {
+			return nil, err
+		}
+		defer slot.release()
+	}
 	ctx, stop := context.WithTimeout(parent, plan.Timeout)
 	defer stop()
 	var out bytes.Buffer
-	err := c.session(ctx, func(s *ssh.Session, cancel context.CancelCauseFunc) error {
+	err := l.conn.session(ctx, func(_ context.Context, s *ssh.Session, cancel context.CancelCauseFunc) error {
 		if plan.Input != "" {
 			s.Stdin = strings.NewReader(plan.Input)
 		}
@@ -125,7 +150,7 @@ func (c *Connection) execute(parent context.Context, plan linux.Plan) ([]byte, e
 // Cancellation normally closes only this channel. The SSH library has no
 // context-aware channel open or close. A peer that stops responding even to
 // channel close must not retain an unbounded number of blocked goroutines.
-func (c *Connection) session(parent context.Context, fn func(*ssh.Session, context.CancelCauseFunc) error) error {
+func (c *Connection) session(parent context.Context, fn func(context.Context, *ssh.Session, context.CancelCauseFunc) error) error {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	if err := ctx.Err(); err != nil {
@@ -157,7 +182,7 @@ func (c *Connection) session(parent context.Context, fn func(*ssh.Session, conte
 	if cause := context.Cause(ctx); cause != nil {
 		return cause
 	}
-	err = fn(s, cancel)
+	err = fn(ctx, s, cancel)
 	if cause := context.Cause(ctx); cause != nil {
 		return cause
 	}

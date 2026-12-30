@@ -189,7 +189,9 @@ func TestDisconnectDoesNotReplayWrite(t *testing.T) {
 func TestToolLifetimeAndBudgets(t *testing.T) {
 	p, _, server := testPool(t, nil)
 	noop := func(context.Context, *Tools) error { return nil }
+	advance := budgetClock(p.limits)
 	for i := range MaxIdle + 1 {
+		advance(time.Second)
 		if err := p.Tools(t.Context(), strconv.Itoa(i), 1, linux.Change{}, noop); err != nil {
 			t.Fatal(err)
 		}

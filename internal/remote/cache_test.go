@@ -223,7 +223,9 @@ func TestCacheBoundsAndPrivateCopies(t *testing.T) {
 		fmt.Fprintf(out, "Id=%s\nNames=%s\nLoadState=loaded\nActiveState=active\nFragmentPath=/%s\n", name, name, strings.Repeat("a", 48000))
 		return 0
 	})
+	advance := budgetClock(p.limits)
 	for i := range maxEntries + 3 {
+		advance(time.Second)
 		if err := p.Tools(t.Context(), "n", 1, linux.Change{}, func(ctx context.Context, c *Tools) error {
 			_, err := linux.InspectService(c, fmt.Sprintf("app%d.service", i))
 			return err
@@ -269,7 +271,9 @@ func BenchmarkToolPlane(b *testing.B) {
 				io.WriteString(out, listResult)
 				return 0
 			})
+			advance := budgetClock(p.limits)
 			run := func() {
+				advance(time.Second)
 				if err := p.Tools(b.Context(), "n", 1, linux.Change{}, listServices); err != nil {
 					b.Fatal(err)
 				}

@@ -27,14 +27,22 @@ func (t *Tools) sftp(ctx context.Context, transfer bool, change linux.Change, fn
 			return err
 		}
 	}
-	limit, timeout := int64(linux.ProtocolLimit), 40*time.Second
+	limit, timeout, kind := int64(linux.ProtocolLimit), 40*time.Second, query
 	if transfer {
 		limit += linux.MaxTransfer
 		timeout = 15 * time.Minute
+		kind = fileTransfer
+	} else if change != (linux.Change{}) {
+		kind = fileWrite
 	}
+	slot, err := t.link.limits.admit(t.link.target.Network(), kind)
+	if err != nil {
+		return err
+	}
+	defer slot.release()
 	ctx, stop := context.WithTimeout(ctx, timeout)
 	defer stop()
-	return t.link.conn.session(ctx, func(session *ssh.Session, cancel context.CancelCauseFunc) error {
+	return t.link.conn.session(ctx, func(live context.Context, session *ssh.Session, cancel context.CancelCauseFunc) error {
 		input, err := session.StdinPipe()
 		if err != nil {
 			return ErrConnect
@@ -49,15 +57,23 @@ func (t *Tools) sftp(ctx context.Context, transfer bool, change linux.Change, fn
 			return ErrConnect
 		}
 		go io.Copy(&boundedOutput{io.Discard, stderrLimit, cancel}, stderr)
+		setup := time.AfterFunc(HandshakeTimeout, func() { cancel(ErrTimeout) })
+		defer setup.Stop()
 		if err := session.RequestSubsystem("sftp"); err != nil {
 			return ErrSFTP
 		}
-		reader := &io.LimitedReader{R: output, N: limit}
-		client, err := sftp.NewClientPipe(reader, input, sftp.MaxConcurrentRequestsPerFile(8), sftp.UseConcurrentWrites(true))
+		stream := &sftpStream{
+			ctx: live, slot: slot, cancel: cancel,
+			reader: io.LimitedReader{R: output, N: limit}, WriteCloser: input,
+		}
+		client, err := sftp.NewClientPipe(stream, stream, sftp.MaxConcurrentRequestsPerFile(8), sftp.UseConcurrentWrites(true))
 		if err != nil {
 			return ErrSFTP
 		}
 		defer client.Close()
+		if !setup.Stop() || live.Err() != nil {
+			return ErrTimeout
+		}
 		return fn(client)
 	})
 }
@@ -127,4 +143,52 @@ func (t *Tools) Relay(dst *Tools, from, to, version string, report linux.RelayPr
 		})
 	})
 	return
+}
+
+// Pace the SFTP protocol stream, so directory replies, upload verification
+// and both ends of a relay are covered even when io.Copy uses a fast path.
+type sftpStream struct {
+	io.WriteCloser
+	reader io.LimitedReader
+	ctx    context.Context
+	cancel context.CancelCauseFunc
+	slot   *permit
+}
+
+const streamChunk = 64 << 10
+
+func (s *sftpStream) Read(b []byte) (int, error) {
+	if s.reader.N <= 0 {
+		s.cancel(ErrLimit)
+		return 0, ErrLimit
+	}
+	n, err := s.reader.Read(b[:min(len(b), streamChunk)])
+	if n > 0 {
+		if wait := s.slot.wait(s.ctx, n); wait != nil {
+			s.cancel(wait)
+			return 0, wait
+		}
+	}
+	return n, err
+}
+
+func (s *sftpStream) Write(b []byte) (int, error) {
+	written := 0
+	for len(b) > 0 {
+		part := b[:min(len(b), streamChunk)]
+		if err := s.slot.wait(s.ctx, len(part)); err != nil {
+			s.cancel(err)
+			return written, err
+		}
+		n, err := s.WriteCloser.Write(part)
+		written += n
+		if err != nil {
+			return written, err
+		}
+		if n != len(part) {
+			return written, io.ErrShortWrite
+		}
+		b = b[n:]
+	}
+	return written, nil
 }

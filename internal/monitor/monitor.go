@@ -36,14 +36,15 @@ type State struct {
 }
 
 type entry struct {
-	id       string
-	revision uint64
-	state    State
-	history  []linux.Point
-	series   telemetry.Series
-	failures int
-	next     time.Time
-	done     chan struct{}
+	id            string
+	revision      uint64
+	state         State
+	history       []linux.Point
+	series        telemetry.Series
+	failures      int
+	next          time.Time
+	deferredUntil time.Time
+	done          chan struct{}
 }
 
 type gateway interface {
@@ -193,14 +194,29 @@ func (m *Monitor) finish(e *entry, snap linux.Snapshot, err error, duration time
 	defer m.mu.Unlock()
 	m.active--
 	now := time.Now().UTC()
-	e.state.Checked = &now
-	e.state.DurationMS = duration.Milliseconds()
 	e.state.Checking = false
 	close(e.done)
 	e.done = nil
 	if m.entries[e.id] != e || m.ctx != nil && m.ctx.Err() != nil {
 		return alerts.Observation{}
 	}
+	// Admission pressure is local. Preserve the last observation, backoff
+	// and alert streaks, and never re-enable a blocked node automatically.
+	var limited *remote.RateLimitError
+	if errors.Is(err, remote.ErrBusy) || errors.As(err, &limited) {
+		delay := remote.SamplePeriod
+		if limited != nil {
+			delay = max(delay, limited.RetryAfter)
+		}
+		e.deferredUntil = now.Add(delay)
+		if e.state.Status != "blocked" {
+			e.next = e.deferredUntil
+		}
+		return alerts.Observation{}
+	}
+	e.deferredUntil = time.Time{}
+	e.state.Checked = &now
+	e.state.DurationMS = duration.Milliseconds()
 	observed := alerts.Observation{Host: e.id, Revision: e.revision, At: now, Status: "online", CPU: snap.CPU, Memory: snap.Memory, Disk: snap.Disk, DiskKnown: snap.Root.Total > 0}
 	if err != nil {
 		e.state.Status = "offline"
@@ -251,7 +267,11 @@ func (m *Monitor) Refresh(ctx context.Context, id string) (State, error) {
 		return State{}, inventory.ErrDisabled
 	}
 	if e.done == nil {
-		window := 3 * time.Second
+		if delay := time.Until(e.deferredUntil); delay > 0 {
+			m.mu.Unlock()
+			return State{}, &remote.RateLimitError{RetryAfter: delay}
+		}
+		window := remote.SamplePeriod
 		if e.state.Status == "blocked" {
 			window = 10 * time.Second
 		}
@@ -276,6 +296,9 @@ func (m *Monitor) Refresh(ctx context.Context, id string) (State, error) {
 		defer m.mu.Unlock()
 		if m.entries[id] != e {
 			return State{}, store.ErrConflict
+		}
+		if delay := time.Until(e.deferredUntil); delay > 0 {
+			return State{}, &remote.RateLimitError{RetryAfter: delay}
 		}
 		return e.state, nil
 	}

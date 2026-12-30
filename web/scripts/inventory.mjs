@@ -45,6 +45,7 @@ const goLicenses={
   'golang.org/x/sys':'BSD-3-Clause',
   'golang.org/x/term':'BSD-3-Clause',
   'golang.org/x/text':'BSD-3-Clause',
+  'golang.org/x/time':'BSD-3-Clause',
   stdlib:'BSD-3-Clause',
 }
 const golib=(name,ver,dir,properties)=>{

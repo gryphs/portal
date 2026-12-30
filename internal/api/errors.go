@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 
 	"portal/internal/alerts"
 	"portal/internal/identity"
@@ -32,6 +33,7 @@ type problem struct {
 func describe(err error) problem {
 	is := func(e error) bool { return errors.Is(err, e) }
 	var exit *linux.ExecError
+	var limited *remote.RateLimitError
 	switch {
 	case is(alerts.ErrInvalid):
 		return problem{400, "alert_input", "请检查告警阈值、连续次数和维护静默时长"}
@@ -121,6 +123,8 @@ func describe(err error) problem {
 		return problem{502, "connect", "SSH 连接失败，请检查网络、端口和服务状态"}
 	case is(remote.ErrSFTP):
 		return problem{422, "sftp", "节点未启用 SFTP 子系统或拒绝访问"}
+	case errors.As(err, &limited):
+		return problem{429, "ssh_rate_limit", "节点或平台的 SSH 操作过于频繁，请在 " + strconv.Itoa(limited.Seconds()) + " 秒后重试"}
 	case is(remote.ErrBusy):
 		return problem{429, "busy", "当前任务较多，请稍后再试"}
 	case is(remote.ErrTimeout), is(context.DeadlineExceeded), is(linux.ErrTimeout):
@@ -179,7 +183,12 @@ func reject(w http.ResponseWriter, err error) {
 		slog.Error("request failed", "category", p.Code, "error", safeError(err))
 	}
 	if p.Status == 429 {
-		w.Header().Set("Retry-After", "30")
+		seconds := 30
+		var limited *remote.RateLimitError
+		if errors.As(err, &limited) {
+			seconds = limited.Seconds()
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
 	}
 	writeJSON(w, p.Status, p)
 }

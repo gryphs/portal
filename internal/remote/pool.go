@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -57,12 +58,16 @@ type link struct {
 	created  time.Time
 	lastUsed time.Time
 	cache    responses
+	limits   *limits
 }
 
 // Pool multiplexes tool channels on a single authenticated SSH connection per
 // node. PTYs share the admission and revocation boundary only. The mutex never
 // covers credential loading, dialing, SSH requests or application callbacks.
 type Pool struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	limits *limits
 	dialer Dialer
 	source Source
 	mu     sync.Mutex
@@ -74,7 +79,8 @@ type Pool struct {
 }
 
 func NewPool(d Dialer, s Source) *Pool {
-	return &Pool{dialer: d, source: s, groups: make(map[string]*group)}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Pool{ctx: ctx, cancel: cancel, dialer: d, source: s, limits: newLimits(), groups: make(map[string]*group)}
 }
 
 func (p *Pool) take(id string, writing bool) (*group, error) {
@@ -88,7 +94,7 @@ func (p *Pool) take(id string, writing bool) (*group, error) {
 	}
 	g := p.groups[id]
 	if g == nil {
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(p.ctx)
 		g = &group{id: id, ctx: ctx, cancel: cancel}
 		p.groups[id] = g
 	}
@@ -153,6 +159,11 @@ func (p *Pool) dial(ctx context.Context, id string, target Target) (*Connection,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	slot, err := p.limits.admit(target.Network(), dialSSH)
+	if err != nil {
+		return nil, err
+	}
+	defer slot.release()
 	cred, err := p.source.Credential(id, target.Revision)
 	if err != nil {
 		return nil, err
@@ -181,6 +192,15 @@ func (p *Pool) Terminal(ctx context.Context, id string, revision uint64, work Te
 
 func (p *Pool) Tools(ctx context.Context, id string, revision uint64, change linux.Change, work Work) error {
 	return p.lease(ctx, id, revision, change != (linux.Change{}), func(live context.Context, g *group, target Target) error {
+		// Reserve the complete system mutation before any preflight or
+		// reconnect. A write is never queued for automatic execution.
+		if change != (linux.Change{}) && !strings.HasPrefix(change.Action, "file.") {
+			slot, err := p.limits.admit(target.Network(), control)
+			if err != nil {
+				return err
+			}
+			defer slot.release()
+		}
 		l, err := p.attach(g, target)
 		if err != nil {
 			return err
@@ -236,7 +256,7 @@ func (p *Pool) attach(g *group, target Target) (*link, error) {
 		}
 	}
 	ctx, cancel := context.WithCancel(g.ctx)
-	l := &link{target: target, ctx: ctx, cancel: cancel, ready: make(chan struct{}), users: 1, created: now}
+	l := &link{limits: p.limits, target: target, ctx: ctx, cancel: cancel, ready: make(chan struct{}), users: 1, created: now}
 	g.link = l
 	p.wg.Go(func() { p.connect(g, l) })
 	return l, nil
@@ -340,6 +360,7 @@ func (p *Pool) Invalidate(id string) {
 }
 
 func (p *Pool) Sweep() {
+	p.limits.sweep()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := time.Now()
@@ -359,6 +380,7 @@ func (p *Pool) Sweep() {
 func (p *Pool) Close() {
 	p.mu.Lock()
 	p.closed = true
+	p.cancel()
 	for _, g := range p.groups {
 		p.discard(g)
 	}

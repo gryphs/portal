@@ -176,9 +176,11 @@ func TestToolWriteScope(t *testing.T) {
 		}
 		return 0
 	})
+	advance := budgetClock(p.limits)
 	a := linux.UnitAction{Name: "app.service", Action: "restart"}
 	file := linux.FileChange{Action: "create", Path: "/file", Content: "data"}
 	for _, grant := range []linux.Change{{}, {Action: "service.start", Resource: a.Name}, {Action: a.Change().Action, Resource: "other.service"}, file.Change()} {
+		advance(3 * time.Second)
 		err := p.Tools(t.Context(), "id", 1, grant, func(_ context.Context, c *Tools) error {
 			return linux.ChangeService(c, a)
 		})

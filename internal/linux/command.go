@@ -66,9 +66,20 @@ type Change struct {
 	Resource string
 }
 
+// Workload is assigned by the catalogue, never by HTTP callers.
+type Workload uint8
+
+const (
+	Query Workload = iota
+	Sample
+	Inspection
+	Scan
+)
+
 // Plan contains wire data and hard limits derived solely from the catalogue.
 // A write must follow its live prerequisite on the same connection.
 type Plan struct {
+	Workload     Workload
 	Script       string
 	Input        string
 	Limit        int
@@ -121,6 +132,7 @@ func (c Command) Prepare(sshPort int) (Plan, error) {
 	p := Plan{Timeout: 25 * time.Second, Limit: 512 << 10}
 	switch c.op {
 	case metrics:
+		p.Workload = Sample
 		if n != 2 || !(a[0] == "initial" && a[1] == "" ||
 			(a[0] == "delta" || a[0] == "fast") && bootIDPattern.MatchString(a[1])) {
 			return Plan{}, ErrInput
@@ -157,11 +169,13 @@ func (c Command) Prepare(sshPort int) (Plan, error) {
 		}
 		script, p.Limit, p.Timeout = processDetail, 16<<10, 15*time.Second
 	case systemLog:
+		p.Workload = Inspection
 		if n != 2 || a[0] != "system" && a[0] != "auth" || !decimal(a[1], 1, 1000) {
 			return Plan{}, ErrInput
 		}
 		script, p.Limit, p.Timeout = fileLogScript, 4<<20, 30*time.Second
 	case journal:
+		p.Workload = Inspection
 		if n != 5 || !decimal(a[0], 1, 1000) || !decimal(a[1], 0, 7) ||
 			a[3] != "kernel" && a[3] != "journal" || a[4] != "" && (a[3] != "journal" || !validUnit.MatchString(a[4])) {
 			return Plan{}, ErrInput
@@ -173,6 +187,7 @@ func (c Command) Prepare(sshPort int) (Plan, error) {
 		a[2] = since
 		script, p.Limit, p.Timeout = journalScript, 4<<20, 30*time.Second
 	case diskUsage, largeFiles:
+		p.Workload = Scan
 		if !scanAllowed(a[0]) {
 			return Plan{}, ErrInput
 		}
@@ -186,6 +201,7 @@ func (c Command) Prepare(sshPort int) (Plan, error) {
 		}
 		p.Limit, p.Timeout = 8<<20, 65*time.Second
 	case security:
+		p.Workload = Inspection
 		if n != 0 {
 			return Plan{}, ErrInput
 		}
@@ -201,6 +217,7 @@ func (c Command) Prepare(sshPort int) (Plan, error) {
 		script, p.Limit, p.Timeout = jailWrite, 4096, 30*time.Second
 		p.Change, p.Prerequisite = change.Change(), command(security)
 	case firewall:
+		p.Workload = Inspection
 		if n != 0 {
 			return Plan{}, ErrInput
 		}
