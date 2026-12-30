@@ -56,6 +56,9 @@ func TestCoalesceCacheAndExpiry(t *testing.T) {
 		}
 		return false
 	})
+	if s := p.Stats(); s.Active != MaxPerHost || s.Idle != 0 || s.InUse != 1 || s.Coalesced != MaxPerHost-1 {
+		t.Fatalf("in-flight stats %+v", s)
+	}
 	cancel()
 	if err := result(t, results); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
@@ -74,6 +77,9 @@ func TestCoalesceCacheAndExpiry(t *testing.T) {
 	list("n")
 	if node.Execs.Load() != 1 || node.Connections.Load() != 1 {
 		t.Fatal("same read missed coalescing or cache")
+	}
+	if s := p.Stats(); s.Active != 0 || s.Idle != 1 || s.Reused != MaxPerHost || s.CacheHits != 1 {
+		t.Fatalf("cache stats %+v", s)
 	}
 	cache.mu.Lock()
 	for key, e := range cache.entries {

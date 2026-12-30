@@ -9,7 +9,6 @@
 .setting-item > .lucide.positive { color: var(--green) }
 .setting-item h3 { font-size: 13px; font-weight: 550 }
 .release-files { display: flex; flex-wrap: wrap; gap: 7px }
-.cert-settings { grid-column: 1/-1 }
 .cert-settings dd.mono { font-size: 12px }
 .cert-settings p { margin-top: 16px; border-top: 1px solid var(--hairline); padding-top: 15px; color: var(--muted); font-size: 12px; line-height: 1.8 }
 .policy-card { display: flex; align-items: center; gap: 14px; padding: 18px 22px }

@@ -70,6 +70,7 @@ func (l *link) query(ctx context.Context, key linux.Command, plan linux.Plan) ([
 	}
 	c.expire(time.Now())
 	if e, ok := c.entries[key]; ok {
+		l.pool.hits.Add(1)
 		c.mu.Unlock()
 		return bytes.Clone(e.data), nil, nil
 	}
@@ -87,6 +88,8 @@ func (l *link) query(ctx context.Context, key linux.Command, plan linux.Plan) ([
 			r.data, r.err = l.execute(live, plan)
 			r.expires = time.Now().Add(plan.CacheTTL)
 		}()
+	} else {
+		l.pool.merged.Add(1)
 	}
 	r.waiters++
 	c.mu.Unlock()

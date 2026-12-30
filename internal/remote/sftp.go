@@ -35,7 +35,7 @@ func (t *Tools) sftp(ctx context.Context, transfer bool, change linux.Change, fn
 	} else if change != (linux.Change{}) {
 		kind = fileWrite
 	}
-	slot, err := t.link.limits.admit(t.link.target.Network(), kind)
+	slot, err := t.link.pool.limits.admit(t.link.target.Network(), kind)
 	if err != nil {
 		return err
 	}

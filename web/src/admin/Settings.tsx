@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Download, Fingerprint, KeyRound, Laptop, LockKeyhole, LogOut, Monitor, RefreshCw, ServerCog, ShieldCheck, Smartphone } from 'lucide-react'
+import { Activity, Download, Fingerprint, KeyRound, Laptop, LockKeyhole, LogOut, Monitor, RefreshCw, ServerCog, ShieldCheck, Smartphone } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, message, post, remove } from '../api'
 import { PasswordForm } from '../auth'
@@ -139,6 +139,7 @@ function Sessions(){
 type SystemInfo={
   historyWriteFailed:boolean;version:string;certificate:{fingerprint:string;expires:string;names:string[]};sshNetworks:string[]|null;webNetworks:string[];clientIP:string
   ingress?:{active:number;limit:number;perPeer:number;denied:number;busy:number}
+  sshTools:{active:number;perHost:number;inUse:number;idle:number;reused:number;cacheHits:number;coalesced:number;rateLimited:number;busy:number;hostMiB:number;totalMiB:number}
   inventory:boolean;eventLimit:number;idleSeconds:number;sessionSeconds:number;sampleSeconds:number;maxConnections:number
 }
 function System(){
@@ -167,7 +168,6 @@ function System(){
           <Button size="sm" icon={Download} disabled={!!fetching} busy={fetching==='notices'} onClick={()=>inventory('notices')}>第三方许可</Button>
         </dd></div>}
         <div><dt>采集间隔</dt><dd>{s.sampleSeconds} 秒</dd></div>
-        <div><dt>SSH 并发上限</dt><dd>{s.maxConnections} 条连接</dd></div>
         <div><dt>空闲超时 / 最长会话</dt><dd>{duration(s.idleSeconds)} / {duration(s.sessionSeconds)}</dd></div>
         <div><dt>保留审计事件</dt><dd>{s.eventLimit.toLocaleString()} 条</dd></div>
         <div><dt>当前访问来源</dt><dd className="mono">{s.clientIP}</dd></div>
@@ -177,6 +177,19 @@ function System(){
         </>}
         <div><dt>Web 入口网段</dt><dd>{s.webNetworks?.join('、')||'应用未限制来源，建议配合管理网或 VPN'}</dd></div>
         <div><dt>SSH 允许网段</dt><dd>{s.sshNetworks?.join('、')||'默认策略，未配置网段白名单'}</dd></div>
+      </dl>
+    </section>
+    <section className="card">
+      <CardHeading title={<span className="inline"><Activity/> SSH 运行状态</span>}>
+        <IconButton icon={RefreshCw} label="刷新 SSH 状态" busy={query.isFetching} onClick={()=>query.refetch()}/>
+      </CardHeading>
+      <dl className="card-body data-lines">
+        <div><dt>并发任务（含终端）</dt><dd>{s.sshTools.active} / {s.maxConnections} · 单节点上限 {s.sshTools.perHost}</dd></div>
+        <div><dt>工具连接</dt><dd>使用中 {s.sshTools.inUse} · 空闲 {s.sshTools.idle}</dd></div>
+        <div><dt>SFTP 双向限速</dt><dd>单目标 {s.sshTools.hostMiB} MiB/s · 平台 {s.sshTools.totalMiB} MiB/s</dd></div>
+        <div><dt>启动后复用连接</dt><dd>{s.sshTools.reused.toLocaleString()} 次</dd></div>
+        <div><dt>启动后复用查询</dt><dd>缓存命中 {s.sshTools.cacheHits.toLocaleString()} · 合并 {s.sshTools.coalesced.toLocaleString()}</dd></div>
+        <div><dt>启动后拒绝请求</dt><dd>超频 {s.sshTools.rateLimited.toLocaleString()} · 并发已满 {s.sshTools.busy.toLocaleString()}</dd></div>
       </dl>
     </section>
     <section className="card cert-settings">

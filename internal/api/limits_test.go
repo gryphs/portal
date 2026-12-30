@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -43,5 +44,16 @@ func TestScanRateLimitProtectsNode(t *testing.T) {
 	c.call("GET", base+"/files?path=/", nil, 200)
 	if node.Execs.Load() != calls+1 || node.Subsystems.Load() != 1 || node.Globals.Load() != 0 {
 		t.Fatal("independent reads unavailable or not reused")
+	}
+	var info struct {
+		SSH remote.Stats `json:"sshTools"`
+	}
+	if err := json.Unmarshal(c.call("GET", "system", nil, 200), &info); err != nil {
+		t.Fatal(err)
+	}
+	stats := info.SSH
+	if stats.RateLimited != 2 || stats.CacheHits != 1 || stats.Idle != 1 || stats.InUse != 0 ||
+		stats.HostMiB != 16 || stats.TotalMiB != 64 || stats.Reused < 5 || node.Execs.Load() != calls+1 {
+		t.Fatalf("unexpected aggregate SSH stats %+v", stats)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"portal/internal/linux"
@@ -58,7 +59,7 @@ type link struct {
 	created  time.Time
 	lastUsed time.Time
 	cache    responses
-	limits   *limits
+	pool     *Pool
 }
 
 // Pool multiplexes tool channels on a single authenticated SSH connection per
@@ -74,6 +75,10 @@ type Pool struct {
 	groups map[string]*group
 	active int
 	idle   int
+	reused uint64
+	busy   uint64
+	hits   atomic.Uint64
+	merged atomic.Uint64
 	closed bool
 	wg     sync.WaitGroup
 }
@@ -90,6 +95,7 @@ func (p *Pool) take(id string, writing bool) (*group, error) {
 		return nil, context.Canceled
 	}
 	if p.active >= MaxActive {
+		p.busy++
 		return nil, ErrBusy
 	}
 	g := p.groups[id]
@@ -99,6 +105,7 @@ func (p *Pool) take(id string, writing bool) (*group, error) {
 		p.groups[id] = g
 	}
 	if g.active >= MaxPerHost || writing && g.writing {
+		p.busy++
 		return nil, ErrBusy
 	}
 	if writing {
@@ -248,6 +255,9 @@ func (p *Pool) attach(g *group, target Target) (*link, error) {
 		if l.target != target || l.expired(now) {
 			p.disconnect(g)
 		} else {
+			if l.conn != nil {
+				p.reused++
+			}
 			if l.users == 0 {
 				p.idle--
 			}
@@ -256,7 +266,7 @@ func (p *Pool) attach(g *group, target Target) (*link, error) {
 		}
 	}
 	ctx, cancel := context.WithCancel(g.ctx)
-	l := &link{limits: p.limits, target: target, ctx: ctx, cancel: cancel, ready: make(chan struct{}), users: 1, created: now}
+	l := &link{pool: p, target: target, ctx: ctx, cancel: cancel, ready: make(chan struct{}), users: 1, created: now}
 	g.link = l
 	p.wg.Go(func() { p.connect(g, l) })
 	return l, nil

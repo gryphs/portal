@@ -84,6 +84,7 @@ type limits struct {
 	hosts  map[string]*budget
 	total  budget
 	denied uint64
+	busy   uint64
 }
 
 func newLimits() *limits {
@@ -118,7 +119,7 @@ func (l *limits) admit(key string, kind activity) (*permit, error) {
 	h.last = now
 	r := rules[kind]
 	if r.concurrent > 0 && h.active[kind] >= r.concurrent || r.global > 0 && l.total.active[kind] >= r.global {
-		l.denied++
+		l.busy++
 		return nil, ErrBusy
 	}
 	if h.buckets[kind] == nil {

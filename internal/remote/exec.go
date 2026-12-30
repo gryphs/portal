@@ -117,7 +117,7 @@ func (l *link) execute(parent context.Context, plan linux.Plan) ([]byte, error) 
 		default:
 			return nil, linux.ErrInput
 		}
-		slot, err := l.limits.admit(l.target.Network(), kind)
+		slot, err := l.pool.limits.admit(l.target.Network(), kind)
 		if err != nil {
 			return nil, err
 		}

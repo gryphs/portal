@@ -648,6 +648,10 @@ async function factors(page:Page) {
   await other.goto('/')
   await expect(other.getByRole('navigation')).toBeVisible()
   await nav(page,'平台设置')
+  const ssh=page.locator('section.card').filter({hasText:'SSH 运行状态'})
+  await expect(ssh).toContainText('单目标 16 MiB/s · 平台 64 MiB/s')
+  await button(ssh,'刷新 SSH 状态').click()
+  await expect(ssh).toContainText(/超频 [\d,]+ · 并发已满 [\d,]+/)
   await button(page,'启用两步验证').click()
   const d=page.getByRole('dialog')
   await d.locator('input[type=password]').fill(state.login)
@@ -739,6 +743,7 @@ async function factors(page:Page) {
   await expect(page.getByText('访问期限',{exact:true})).toBeVisible()
   await expect(page.getByText('长期有效',{exact:true})).toHaveCount(0)
   await expect(button(page,'SBOM')).toHaveCount(0)
+  await expect(page.getByText('SSH 运行状态')).toHaveCount(0)
   expect(await page.evaluate(()=>JSON.stringify(localStorage).includes('PRIVATE KEY')||JSON.stringify(sessionStorage).includes('PRIVATE KEY'))).toBeFalsy()
 }
 

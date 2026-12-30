@@ -329,5 +329,6 @@ func (s *Service) Terminal(ctx context.Context, id string, revision uint64, work
 	return s.pool.Terminal(ctx, id, revision, work)
 }
 
-func (s *Service) Close() { s.pool.Close() }
-func (s *Service) Sweep() { s.pool.Sweep() }
+func (s *Service) Close()                 { s.pool.Close() }
+func (s *Service) Sweep()                 { s.pool.Sweep() }
+func (s *Service) SSHStats() remote.Stats { return s.pool.Stats() }

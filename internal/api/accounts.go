@@ -233,7 +233,7 @@ func (s *Server) accounts() {
 			ingress = s.cfg.IngressStats()
 		}
 		return map[string]any{
-			"ingress": ingress,
+			"ingress": ingress, "sshTools": s.nodes.SSHStats(),
 			"version": s.cfg.Version, "inventory": provenance.Available(), "certificate": s.cfg.TLS.Info(), "sshNetworks": s.cfg.SSH.Networks,
 			"webNetworks": s.cfg.Ingress.Prefixes(), "clientIP": q.ip,
 			"eventLimit": store.RetainedEvents, "idleSeconds": identity.IdleTimeout.Seconds(),
