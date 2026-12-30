@@ -23,10 +23,21 @@ var validUnit = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.@:-]{0,245}\.servic
 // machine. Firewall backends can also replace the whole active ruleset.
 // Keep these read-only even for start/enable and via alternate unit names.
 func lockedUnit(name string) bool {
-	if strings.HasPrefix(name, "systemd-") {
+	return strings.HasPrefix(name, "systemd-") || dangerousActivation(name)
+}
+
+// Check what starting a service would pull in. Many ordinary services
+// depend on harmless systemd helpers. Only block named destructive actions
+// and firewall backends here, including the corresponding power targets.
+func dangerousActivation(name string) bool {
+	if name == "sleep.target" {
 		return true
 	}
-	base, _, _ := strings.Cut(strings.TrimSuffix(name, ".service"), "@")
+	if !strings.HasSuffix(name, ".service") && !strings.HasSuffix(name, ".target") {
+		return false
+	}
+	base, _, _ := strings.Cut(name[:strings.LastIndexByte(name, '.')], "@")
+	base = strings.TrimPrefix(base, "systemd-")
 	switch base {
 	case "reboot", "poweroff", "halt", "shutdown", "kexec", "soft-reboot", "suspend", "hibernate",
 		"hybrid-sleep", "suspend-then-hibernate", "emergency", "rescue", "factory-reset",
@@ -163,8 +174,9 @@ func ChangeService(r Runner, a UnitAction) error {
 }
 
 func (a UnitAction) check(unit UnitDetails) error {
-	if unit.protectedConflict && (a.Action == "start" || a.Action == "restart") ||
-		unit.protectedStop && (a.Action == "stop" || a.Action == "restart") {
+	if unit.protectedStart && (a.Action == "start" || a.Action == "restart") ||
+		unit.protectedStop && (a.Action == "stop" || a.Action == "restart") ||
+		unit.protectedReload && a.Action == "reload" {
 		return ErrProtected
 	}
 	if unit.Locked || unit.Protected && a.Action != "start" && a.Action != "enable" {

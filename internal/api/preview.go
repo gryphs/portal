@@ -104,6 +104,9 @@ func servicePreview(a linux.UnitAction) previewWork {
 		label := map[string]string{"start": "启动", "stop": "停止", "restart": "重启", "reload": "重载", "enable": "启用自启", "disable": "禁用自启"}[a.Action]
 		p := writePreview{CommandPreview: plan, Protocol: "SSH", Title: label + "服务"}
 		p.field("目标服务", u.Name)
+		if u.Fragment != "" {
+			p.path("单元文件", u.Fragment)
+		}
 		p.field("服务别名", strings.Join(u.Aliases, " · "))
 		p.field("当前状态", strings.TrimSpace(u.Active+" "+u.Sub))
 		p.field("自启状态", u.Enabled)
@@ -117,6 +120,7 @@ func servicePreview(a linux.UnitAction) previewWork {
 			name  string
 			units []string
 		}{
+			{"重载传播", u.PropagatesReloadTo}, {"绑定目标", u.BindsTo}, {"持续拉起", u.Upholds},
 			{"冲突单元", u.Conflicts}, {"反向冲突", u.ConflictedBy}, {"强依赖", u.Requires}, {"弱依赖", u.Wants},
 			{"被强依赖", u.RequiredBy}, {"停止传播", u.PropagatesStopTo}, {"被绑定", u.BoundBy}, {"联动单元", u.ConsistsOf},
 			{"所属单元", u.PartOf}, {"被弱依赖", u.WantedBy}, {"触发来源", u.TriggeredBy},
@@ -246,6 +250,16 @@ func filePreview(a linux.FileChange) previewWork {
 		p := writePreview{Protocol: "SFTP"}
 		p.Grant = a.Change()
 		p.path("完整路径", a.Path)
+		if info.Kind == "file" && a.Action != "chmod" {
+			p.field("原文件大小", fmt.Sprintf("%d 字节", info.Size))
+		}
+		if info.Kind != "" && info.Kind != "link" && a.Action != "chmod" {
+			mode := info.Mode
+			if len(mode) == 3 {
+				mode = "0" + mode
+			}
+			p.field("原权限", mode)
+		}
 		name := strconv.Quote(a.Path)
 		p.Commands = []string{"REALPATH / LSTAT  " + name}
 		switch a.Action {
@@ -269,11 +283,15 @@ func filePreview(a linux.FileChange) previewWork {
 			p.Title = "重命名或移动"
 			p.path("目标路径", a.Target)
 			p.Impact = "原路径将不再可用，不覆盖已有目标。移动目录也会影响其中所有文件的路径。"
+			if info.Kind == "link" {
+				p.Impact = "仅移动符号链接本身，不覆盖目标。移动相对链接后，它可能指向其他位置。"
+			}
 			p.Commands = []string{"REALPATH / LSTAT  " + strconv.Quote(a.Target), p.Commands[0], "RENAME  " + name + " → " + strconv.Quote(a.Target)}
 		case "chmod":
 			p.Title = "修改权限"
 			p.field("权限", "0"+info.Mode+" → 0"+a.Mode)
 			p.Impact = "仅修改此对象的访问权限。请检查是否扩大了其他用户的访问范围。"
+			p.field("UID / GID", fmt.Sprintf("%d / %d", info.UID, info.GID))
 			if info.Kind == "file" {
 				p.Commands = append(p.Commands, "OPEN / FSTAT  "+name, "FSETSTAT  <已核对的文件句柄>  0"+a.Mode, "FSTAT / CLOSE  核对权限")
 			} else {

@@ -16,12 +16,14 @@ type Details={
   tasks?:number;memory?:number;memoryPeak?:number;cpuSeconds?:number
   requires:string[];wants:string[];partOf:string[];requiredBy:string[];wantedBy:string[];triggeredBy:string[];truncated:boolean
   conflicts:string[];conflictedBy:string[];boundBy:string[];consistsOf:string[];propagatesStopTo:string[]
+  bindsTo:string[];upholds:string[];propagatesReloadTo:string[]
 }
 const groups=[
   ['requires','强依赖','Requires'],['wants','弱依赖','Wants'],['partOf','隶属于','PartOf'],
   ['requiredBy','被强依赖','RequiredBy'],['wantedBy','被弱依赖','WantedBy'],['triggeredBy','触发来源','TriggeredBy'],
   ['conflicts','冲突单元','Conflicts'],['conflictedBy','反向冲突','ConflictedBy'],['boundBy','被绑定','BoundBy'],
   ['consistsOf','联动单元','ConsistsOf'],['propagatesStopTo','停止传播目标','PropagatesStopTo'],
+  ['bindsTo','绑定目标','BindsTo'],['upholds','持续拉起','Upholds'],['propagatesReloadTo','重载传播目标','PropagatesReloadTo'],
 ] as const
 const restart:Record<string,string>={no:'不自动重启',always:'总是重启','on-failure':'失败时重启','on-success':'成功时重启','on-abnormal':'异常时重启','on-abort':'中止时重启','on-watchdog':'看门狗超时'}
 const exits:Record<string,string>={'1':'退出码','2':'终止信号','3':'崩溃信号'}

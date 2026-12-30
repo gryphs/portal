@@ -282,6 +282,7 @@ Wants=network-online.target
 WantedBy=multi-user.target
 TriggeredBy=%s.socket
 Conflicts=legacy.service
+PropagatesReloadTo=worker.service
 `, unit, unit, state, unit, strings.TrimSuffix(unit, ".service"))
 		case strings.Contains(cmd, "portal:service-change"):
 			if strings.HasPrefix(input, "stop\n") {

@@ -115,3 +115,42 @@ func TestDangerousServiceStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestServiceDependencyEffectsByAction(t *testing.T) {
+	for _, tc := range []struct{ key, unit, action, permitted string }{
+		{"Requires", "poweroff.target", "start", "reload"},
+		{"Wants", "systemd-reboot.service", "restart", "stop"},
+		{"BindsTo", "sleep.target", "start", "stop"},
+		{"Upholds", "ufw.service", "restart", "disable"},
+		{"PropagatesReloadTo", "sshd.service", "reload", "start"},
+		{"PropagatesReloadTo", "firewalld.service", "reload", "stop"},
+	} {
+		line := tc.key + "=" + strings.Repeat("ordinary.service ", 66) + tc.unit + "\n"
+		r := &stub{data: strings.ReplaceAll(sampleUnit, "Requires=system.slice network.target\n", "") + line}
+		a := UnitAction{Name: "app.service", Action: tc.action}
+		if _, _, err := a.Preview(r); !errors.Is(err, ErrProtected) {
+			t.Fatalf("%s %s was allowed: %v", tc.action, tc.unit, err)
+		}
+		if err := ChangeService(r, a); !errors.Is(err, ErrProtected) || strings.Contains(r.script, "service-change") {
+			t.Fatal(tc, err)
+		}
+		a.Action = tc.permitted
+		if _, _, err := a.Preview(r); err != nil {
+			t.Fatalf("unrelated %s blocked: %v", a.Action, err)
+		}
+	}
+	r := &stub{data: sampleUnit + "BindsTo=systemd-journald.service\nUpholds=worker.service\nPropagatesReloadTo=helper.service\n"}
+	for _, action := range []string{"start", "restart", "reload"} {
+		a := UnitAction{Name: "app.service", Action: action}
+		p, d, err := a.Preview(r)
+		if err != nil || len(d.BindsTo) != 1 || len(d.Upholds) != 1 || len(d.PropagatesReloadTo) != 1 || !strings.Contains(r.script, "-p PropagatesReloadTo") {
+			t.Fatal(d, err)
+		}
+		for _, name := range []string{"systemd-journald.service", "worker.service", "helper.service"} {
+			next := strings.Replace(r.data, name, "other.service", 1)
+			if _, err := command(serviceChange, action, a.Name).Confirm(p.Grant, []byte(next), 22); !errors.Is(err, ErrChanged) {
+				t.Fatalf("unreviewed %s change: %v", name, err)
+			}
+		}
+	}
+}
