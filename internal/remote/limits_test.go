@@ -243,8 +243,9 @@ func TestWriteCooldownBeforeReconnectAndPreflight(t *testing.T) {
 	})
 	advance := budgetClock(p.limits)
 	change := linux.UnitAction{Name: "app.service", Action: "restart"}
+	grant := reviewService(t, p, "a", change)
 	run := func() error {
-		return p.Tools(t.Context(), "a", 1, change.Change(), func(_ context.Context, c *Tools) error {
+		return p.Tools(t.Context(), "a", 1, grant, func(_ context.Context, c *Tools) error {
 			return linux.ChangeService(c, change)
 		})
 	}

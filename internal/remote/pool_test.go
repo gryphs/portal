@@ -185,7 +185,7 @@ func TestToolWriteScope(t *testing.T) {
 	advance := budgetClock(p.limits)
 	a := linux.UnitAction{Name: "app.service", Action: "restart"}
 	file := linux.FileChange{Action: "create", Path: "/file", Content: "data"}
-	for _, grant := range []linux.Change{{}, {Action: "service.start", Resource: a.Name}, {Action: a.Change().Action, Resource: "other.service"}, file.Change()} {
+	for _, grant := range []linux.Change{{}, {Action: "service.start", Resource: a.Name}, {Action: a.Change().Action, Resource: "other.service"}, file.Change(), a.Change()} {
 		advance(3 * time.Second)
 		err := p.Tools(t.Context(), "id", 1, grant, func(_ context.Context, c *Tools) error {
 			return linux.ChangeService(c, a)
@@ -195,7 +195,7 @@ func TestToolWriteScope(t *testing.T) {
 		}
 	}
 	var saved *Tools
-	err := p.Tools(t.Context(), "id", 1, a.Change(), func(_ context.Context, c *Tools) error {
+	err := p.Tools(t.Context(), "id", 1, reviewService(t, p, "id", a), func(_ context.Context, c *Tools) error {
 		saved = c
 		other := *c
 		if err := c.ChangeFile(file); !errors.Is(err, linux.ErrProtected) {

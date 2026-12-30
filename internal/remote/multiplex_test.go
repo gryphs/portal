@@ -170,10 +170,11 @@ func TestDisconnectDoesNotReplayWrite(t *testing.T) {
 	server = node
 	close(ready)
 	change := linux.UnitAction{Action: "restart", Name: "app.service"}
-	err := p.Tools(t.Context(), "n", 1, change.Change(), func(ctx context.Context, c *Tools) error {
+	grant := reviewService(t, p, "n", change)
+	err := p.Tools(t.Context(), "n", 1, grant, func(ctx context.Context, c *Tools) error {
 		return linux.ChangeService(c, change)
 	})
-	if err == nil || node.Execs.Load() != 2 || node.Connections.Load() != 1 {
+	if err == nil || node.Execs.Load() != 3 || node.Connections.Load() != 1 {
 		t.Fatal("lost reply treated as success or replayed", err)
 	}
 	waitFor(t, func() bool {
@@ -181,7 +182,7 @@ func TestDisconnectDoesNotReplayWrite(t *testing.T) {
 		defer p.mu.Unlock()
 		return len(p.groups) == 0 && p.idle == 0
 	})
-	if err := p.Tools(t.Context(), "n", 1, linux.Change{}, readLog); err != nil || node.Connections.Load() != 2 || node.Execs.Load() != 3 {
+	if err := p.Tools(t.Context(), "n", 1, linux.Change{}, readLog); err != nil || node.Connections.Load() != 2 || node.Execs.Load() != 4 {
 		t.Fatal("next operation did not reconnect", err)
 	}
 }

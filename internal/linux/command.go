@@ -317,13 +317,13 @@ func (c Command) Confirm(grant Change, reply []byte, port int) (Change, error) {
 			return Change{}, err
 		}
 		change := a.Change()
-		if grant.binding != "" {
-			if grant.binding != unit.version {
-				return Change{}, ErrChanged
-			}
-			change.binding = unit.version
+		if !grant.MatchesPreview(change) {
+			return Change{}, ErrProtected
 		}
-		return change, nil
+		if grant.binding != unit.version {
+			return Change{}, ErrChanged
+		}
+		return grant, nil
 	case jailChange:
 		a := JailChange{Action: c.args[0], Value: c.args[1], Expected: c.args[2]}
 		state, err := parseSecurity(reply)

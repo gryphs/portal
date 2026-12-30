@@ -13,6 +13,21 @@ import (
 	"portal/internal/linux"
 )
 
+// Exercise the real read-only preview on a separate lease. A raw
+// UnitAction by itself is insufficient to authorize a service command.
+func reviewService(t *testing.T, p *Pool, id string, action linux.UnitAction) linux.Change {
+	t.Helper()
+	var plan linux.CommandPreview
+	if err := p.Tools(t.Context(), id, 1, linux.Change{}, func(_ context.Context, c *Tools) error {
+		var err error
+		plan, _, err = action.Preview(c)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return plan.Grant
+}
+
 func TestDenyMismatchedSFTPAccessBeforeChannelOpen(t *testing.T) {
 	p, _, node := testPool(t, nil)
 	change := linux.FileChange{Action: "create", Path: "/example"}.Change()
@@ -67,7 +82,20 @@ func TestLastCheckCannotBeReplacedByTool(t *testing.T) {
 				io.WriteString(out, tc.response)
 				return 0
 			})
-			if err := p.Tools(t.Context(), "a", 1, tc.grant, tc.run); !errors.Is(err, linux.ErrProtected) || node.Execs.Load() != 1 {
+			grant := tc.grant
+			if tc.name == "alias" {
+				// The same caller also modified its copy during review. If
+				// dispatch trusted that copy, the approved state would match.
+				if err := p.Tools(t.Context(), "a", 1, linux.Change{}, func(_ context.Context, c *Tools) error {
+					plan, _, err := svc.Preview(changedReply{c})
+					grant = plan.Grant
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := node.Execs.Load()
+			if err := p.Tools(t.Context(), "a", 1, grant, tc.run); !errors.Is(err, linux.ErrProtected) || node.Execs.Load() != before+1 {
 				t.Fatal("sent a write despite failed independent check", err)
 			}
 		})

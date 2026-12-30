@@ -26,6 +26,9 @@ func TestServicePreviewPinsIdentityAndDependencies(t *testing.T) {
 		t.Fatal("preview leaked output or internal binding")
 	}
 	cmd := command(serviceChange, a.Action, a.Name)
+	if _, err := cmd.Confirm(a.Change(), []byte(r.data), 22); !errors.Is(err, ErrProtected) {
+		t.Fatal("accepted a service request without a reviewed state", err)
+	}
 	updated := strings.Replace(r.data, "MemoryCurrent=362144", "MemoryCurrent=0", 1)
 	if grant, err := cmd.Confirm(preview.Grant, []byte(updated), 22); err != nil || grant != preview.Grant {
 		t.Fatal("telemetry changed permission", err)

@@ -24,7 +24,7 @@ type CommandPreview struct {
 // snapshot. Every other operation must preserve its entire private binding.
 func (c Change) MatchesPreview(requested Change) bool {
 	if strings.HasPrefix(requested.Action, "service.") && requested.Access() == Write {
-		return requested.binding == "" && c.binding != "" && c.Action == requested.Action && c.Resource == requested.Resource
+		return requested.binding == "" && IsSHA256(c.binding) && c.Action == requested.Action && c.Resource == requested.Resource
 	}
 	return c == requested
 }

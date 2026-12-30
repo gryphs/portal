@@ -154,9 +154,10 @@ func TestWriteAlwaysChecksLiveAliases(t *testing.T) {
 	if read("app.service") || read("another.service") || read("app.service") || node.Execs.Load() != 2 {
 		t.Fatal("wrong cache contents")
 	}
-	protected.Store(true)
 	change := linux.UnitAction{Action: "restart", Name: "app.service"}
-	err := p.Tools(t.Context(), "n", 1, change.Change(), func(ctx context.Context, c *Tools) error {
+	grant := reviewService(t, p, "n", change)
+	protected.Store(true)
+	err := p.Tools(t.Context(), "n", 1, grant, func(ctx context.Context, c *Tools) error {
 		return linux.ChangeService(c, change)
 	})
 	if !errors.Is(err, linux.ErrProtected) || !read("app.service") || node.Execs.Load() != 4 {
@@ -197,7 +198,7 @@ func TestOlderReadCannotRefillAfterWrite(t *testing.T) {
 		t.Fatal("no service list")
 	}
 	a := linux.UnitAction{Action: "stop", Name: "app.service"}
-	if err := p.Tools(t.Context(), "n", 1, a.Change(), func(_ context.Context, c *Tools) error {
+	if err := p.Tools(t.Context(), "n", 1, reviewService(t, p, "n", a), func(_ context.Context, c *Tools) error {
 		return linux.ChangeService(c, a)
 	}); err != nil {
 		t.Fatal(err)
