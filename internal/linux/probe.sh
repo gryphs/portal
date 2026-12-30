@@ -13,12 +13,14 @@ section() {
 }
 
 login_filter() {
-  awk -v source="$1" '
+  awk -v source="$1" -v cut="${2:-0}" '
     /^#exit / || !NF {next}
     {
-      if (++n>1001) {partial=1; next}
+      if (++n>1001 || length($0)>8192) {partial=1; next}
       if ($1 ~ /^[A-Z][a-z][a-z]$/) {stamp=$1 "-" $2 "-" $3; tag=5}
       else {stamp=$1; tag=($2 ~ /^sshd(-session)?(\[[0-9]+\])?:$/ ? 2 : 3)}
+      valid=length(stamp)<=40 && stamp ~ /^([A-Z][a-z][a-z]-[0-9][0-9]?-[0-9:]+|[0-9]+\.[0-9]+|[0-9-]+T[0-9.:Z+-]+)$/
+      if (n==1 && valid) first=stamp
       if ($tag !~ /^sshd(-session)?(\[[0-9]+\])?:$/) next
       seen++
       i=tag+1
@@ -28,7 +30,7 @@ login_filter() {
       if ($i=="Accepted" && $(i+3) ~ /^[a-zA-Z0-9_.@-]+$/ && length($(i+3))<=64) user=$(i+3)
       method=$(i+1)
       if (method !~ /^(password|publickey|keyboard-interactive(\/pam)?|hostbased|none|gssapi-with-mic)$/) method="other"
-      if ($(i+2)!="for" || length(stamp)>40 || stamp !~ /^[A-Za-z0-9.+:-]+$/) {partial=1; next}
+      if ($(i+2)!="for" || !valid) {partial=1; next}
       # Match from the end so a name containing "from" cannot supply an IP.
       for (j=NF-3; j>=i+4; j--) if ($j=="from" && $(j+2)=="port" && $(j+3) ~ /^[0-9]+$/) break
       if (j<i+4 || length($(j+1))>45 || $(j+1) !~ /^[0-9a-fA-F.:]+$/) {partial=1; next}
@@ -36,8 +38,12 @@ login_filter() {
     }
     END {
       if ($0!="#exit 0") exit 1
-      if (!seen && source=="journal") exit 3
-      if (partial || n>1000) exit 10
+      if (!seen) exit 3
+      if (source=="file" && (n>=1000 || cut)) {
+        if (first!="" && n>=1000) print "@first", first
+        else partial=1
+      } else if (n>1000) partial=1
+      if (partial) exit 10
     }'
 }
 logins() {
@@ -59,8 +65,16 @@ logins() {
     [ ! -L "$file" ] || return 77
     [ -f "$file" ] || continue
     [ -r "$file" ] || return 77
+    size=$(stat -c %s -- "$file") || return 1
+    cut=0
+    [ "$size" -lt 2097152 ] || cut=1
     printf '%s\n' "$file"
-    produce tail -n 1001 -- "$file" | login_filter file
+    # Cap bytes before splitting into lines (including unterminated input).
+    # Two terminators plus the status trailer leave at most 1,001 rows.
+    {
+      tail -c 2097152 -- "$file"
+      printf '\n\n#exit %s\n' "$?"
+    } | tail -n 1003 | login_filter file "$cut"
     return $?
   done
   return "$status"
@@ -192,6 +206,40 @@ accounts() {
     END {if (!n) exit 1; if (partial) exit 10}' passwd
 }
 
+group_members() {
+  cd -P /etc && [ "$PWD" = /etc ] || return 77
+  for file in group passwd; do
+    [ -f "$file" ] && [ ! -L "$file" ] && [ -r "$file" ] || return 77
+  done
+  # Include primary GIDs as well as explicitly listed supplementary
+  # members. Return only normalized (group, user) pairs for watched groups.
+  awk -F: '
+    function member(g,u) {
+      if (u !~ /^[a-zA-Z0-9_.@-]+[$]?$/ || length(u)>64) {partial=1; return}
+      if (seen[g,u]) return
+      if (++count>2048) exit 10
+      seen[g,u]=1
+      print g, u
+    }
+    FILENAME=="group" {
+      if (++ng>4096) exit 10
+      if (NF!=4 || $3 !~ /^[0-9]+$/ || $3+0>4294967294) {partial=1; next}
+      if ($1 !~ /^(root|sudo|wheel|docker|lxd)$/) next
+      if (length($4)>131072) {partial=1; next}
+      if (($3 in byid) && byid[$3]!=$1) partial=1
+      byid[$3]=$1
+      n=split($4,m,",")
+      for (i=1;i<=n;i++) member($1,m[i])
+      next
+    }
+    {
+      if (++nu>2048) exit 10
+      if (NF!=7 || $4 !~ /^[0-9]+$/ || $4+0>4294967294) {partial=1; next}
+      if ($4 in byid) member(byid[$4],$1)
+    }
+    END {if (!ng || !nu) exit 1; if (partial) exit 10}' group passwd
+}
+
 permissions() {
   command -v stat >/dev/null || return 127
   cd -P /etc && [ "$PWD" = /etc ] || return 77
@@ -226,6 +274,7 @@ section enabled
 section threads
 section startup
 section accounts
+section group_members
 section permissions
 section listeners
 printf 'end'

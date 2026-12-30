@@ -67,6 +67,10 @@ type LocalUser struct {
 	EmptyField, Shell bool
 }
 
+type GroupMember struct {
+	Group, User string
+}
+
 type Permission struct {
 	Path string
 	UID  uint32
@@ -89,6 +93,7 @@ type ProbeSample struct {
 	Startup      Evidence[StartupEvidence]
 	StartupFiles int
 	Accounts     Evidence[LocalUser]
+	Groups       Evidence[GroupMember]
 	Permissions  Evidence[Permission]
 	Listeners    Evidence[Listener]
 }
@@ -111,7 +116,7 @@ func parseProbe(out []byte) (ProbeSample, error) {
 	if len(out) > 2<<20 {
 		return s, ErrTooLarge
 	}
-	names := [...]string{"logins", "policy", "units", "enabled", "threads", "startup", "accounts", "permissions", "listeners"}
+	names := [...]string{"logins", "policy", "units", "enabled", "threads", "startup", "accounts", "group_members", "permissions", "listeners"}
 	fields := bytes.SplitN(out, []byte{0}, 3*len(names)+1)
 	if len(fields) != 3*len(names)+1 || string(fields[len(fields)-1]) != "end" {
 		return s, ErrFormat
@@ -149,7 +154,16 @@ func parseProbe(out []byte) (ProbeSample, error) {
 	s.parseThreads(parts["threads"])
 	s.parseStartup(parts["startup"])
 	s.Accounts = readEvidence(parts["accounts"], 2048, true, parseAccount)
+	if s.Accounts.Status == Complete && !slices.ContainsFunc(s.Accounts.Items, func(a LocalUser) bool { return a.Name == "root" }) {
+		s.Accounts.Status = Partial
+	}
+	s.Groups = readEvidence(parts["group_members"], 2048, false, parseGroupMember)
 	s.Permissions = readEvidence(parts["permissions"], 10, true, parsePermission)
+	for _, name := range []string{"/etc/passwd", "/etc/group", "/etc/shadow"} {
+		if s.Permissions.Status == Complete && !slices.ContainsFunc(s.Permissions.Items, func(p Permission) bool { return p.Path == name }) {
+			s.Permissions.Status = Partial
+		}
+	}
 	s.Listeners = readEvidence(parts["listeners"], 2048, false, parseListener)
 	return s, nil
 }
@@ -291,6 +305,13 @@ func parseAccount(f []string) (LocalUser, string, bool) {
 		return LocalUser{}, "", false
 	}
 	return LocalUser{f[0], uint32(number(f[1])), f[2] == "1", f[3] == "1"}, f[0], true
+}
+
+func parseGroupMember(f []string) (GroupMember, string, bool) {
+	if len(f) != 2 || !slices.Contains([]string{"root", "sudo", "wheel", "docker", "lxd"}, f[0]) || !localUserName.MatchString(f[1]) {
+		return GroupMember{}, "", false
+	}
+	return GroupMember{Group: f[0], User: f[1]}, f[0] + " " + f[1], true
 }
 
 func parsePermission(f []string) (Permission, string, bool) {

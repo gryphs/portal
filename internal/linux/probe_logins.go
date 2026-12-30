@@ -30,13 +30,27 @@ func (s *ProbeSample) parseLogins(p probeSection) {
 	}
 	zone, err := time.Parse("-0700", stamp[1])
 	_, offset := zone.Zone()
-	if err != nil || offset < -14*3600 || offset > 14*3600 {
+	if err != nil || len(stamp[1]) != 5 || stamp[1][3] > '5' || offset < -14*3600 || offset > 14*3600 {
 		s.Logins.Status = Invalid
 		return
 	}
 	now := time.Unix(int64(number(stamp[0])), 0).In(time.FixedZone("", offset))
 	s.LogUntil = now.UTC()
 	s.LogSource = string(source)
+	if s.LogSource != "journal" {
+		// A large auth.log can contain months of entries. Its tail is
+		// sufficient only if the oldest row spans the requested window.
+		trimmed := bytes.TrimRight(rows, "\n")
+		start := bytes.LastIndexByte(trimmed, '\n') + 1
+		if raw, found := bytes.CutPrefix(trimmed[start:], []byte("@first ")); found {
+			rows = rows[:start]
+			if len(raw) > 40 {
+				p.status = Partial
+			} else if at, valid := loginTime(string(raw), now, false); !valid || at.After(now.Add(-LoginWindow)) {
+				p.status = Partial
+			}
+		}
+	}
 	p.data = rows
 	s.Logins = readEvidence(p, 1001, false, func(f []string) (Login, string, bool) {
 		if len(f) != 5 || f[1] != "Failed" && f[1] != "Accepted" ||

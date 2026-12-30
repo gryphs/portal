@@ -31,6 +31,9 @@ func Posture(now time.Time, scenario SecurityScenario) string {
 	if scenario == Correlated {
 		incident(&events, now)
 	}
+	if scenario == AccountChange {
+		fmt.Fprintf(&events, "%d.000000 Accepted publickey backup 192.0.2.6\n", now.Add(-time.Minute).Unix())
+	}
 	emit("logins", events.String())
 	emit("policy", "permitrootlogin prohibit-password\npasswordauthentication no\npermitemptypasswords no\n")
 	units := "nginx.service active 535 normal\nssh.service active 433 normal\ncron.service active 512 normal\npostgresql.service active 636 normal\n"
@@ -54,6 +57,7 @@ func Posture(now time.Time, scenario SecurityScenario) string {
 	emit("threads", fmt.Sprintf("11111111-2222-3333-4444-555555555555 %.2f 100\n535 535 1284 1202 202\n535 539 1304 5096 201\n636 636 3000 1000 500\n", float64(now.UnixMilli())/1000))
 	emit("startup", startup)
 	emit("accounts", accounts)
+	emit("group_members", "root root\nsudo deploy\n")
 	emit("permissions", "passwd 0 644\nshadow 0 640\ngroup 0 644\nsudoers 0 440\ncron.d 0 755\nssh/sshd_config 0 644\n")
 	emit("listeners", listeners)
 	out.WriteString("end")
