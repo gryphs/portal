@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronRight, Layers3, Radar, Settings2, ShieldQuestion } from 'lucide-react'
+import { ChevronRight, Layers3, Radar, Settings2 } from 'lucide-react'
 import { api, APIError, message, nodePath, nodePost, queries, serverNow } from '../../api'
 import { clock } from '../../format'
 import { canManage, type Host } from '../../model'
@@ -8,8 +8,8 @@ import { Button, Empty, ErrorState, Loading, Modal, Notice, SearchBox, Status } 
 import { nodeSearch, useWorkspace } from '../../workspace'
 import { ToolHeader, type Target, usePages } from '../shared'
 import { type PlaneID, type Probe, failure, levelLabel } from './data'
-import { Evidence, type View } from './Evidence'
-import { Overview, PlaneTiles } from './Overview'
+import { Evidence, ProbeHistory, type View } from './Evidence'
+import { FirstProbe, Overview, PlaneTiles } from './Overview'
 import './platform.css'
 
 function useProbe(node:Host){
@@ -30,6 +30,7 @@ function useProbe(node:Host){
     },
   })
   const after=Date.parse(query.data?.manualAfter||'')
+  useEffect(()=>setError(''),[query.data?.latest?.at])
   useEffect(()=>{
     if(!after){setWait(0);return}
     const timer=setInterval(update,500)
@@ -150,9 +151,13 @@ export default function SecurityPlatform({node}:Target){
       {query.isPending?<Loading label="正在读取安全评估"/>:unavailable||!state?<ErrorState error={query.error} retry={query.refetch}/>:<>
         {query.isError&&<Notice tone="warning">自动更新已暂停。{message(query.error)} <button className="link" onClick={()=>void query.refetch()}>重试</button></Notice>}
         {state.stale&&<Notice tone="warning">{failure[state.reason||'']||'当前结果已超过两个巡检周期'}。下方保留上次成功的评估，请勿据此判断当前状态。</Notice>}
-        {!data?<div className="card">
-          {running||!state.reason||state.reason==='pending'?<Loading label="等待首次安全探测"/>:<Empty icon={ShieldQuestion} title="暂时没有可用的安全评估" note={failure[state.reason]||'请稍后重试'}/>}
-        </div>:<>
+        {!data?<>
+          <FirstProbe state={state} busy={running}/>
+          {!!state.history.length&&<section className="card" aria-label="探测历史">
+            <div className="probe-views"><h2>探测历史</h2></div>
+            <ProbeHistory history={state.history}/>
+          </section>}
+        </>:<>
           <Overview data={data} state={state} busy={running} stale={stale} onLogins={()=>showLogins()} showCoverage={()=>{changeView('findings');reveal('probe-coverage')}}/>
           <PlaneTiles items={data.planes} selected={selected} select={select} stale={stale}/>
           <Evidence node={node} data={data} history={state.history} view={view} selectView={changeView}

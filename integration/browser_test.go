@@ -226,7 +226,11 @@ func commands(i int, name string) sshtest.ExecFunc {
 			if input != "" {
 				return 64
 			}
-			// Fail subsequent probes on the last fixture to exercise stale results.
+			// Exercise recovery without an initial result and a later
+			// interruption when a valid snapshot is already available.
+			if i == 4 && probes.Add(1) == 1 {
+				return 77
+			}
 			if i == 5 && probes.Add(1) > 1 {
 				io.WriteString(out, "incomplete frame")
 				break

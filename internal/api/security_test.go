@@ -55,6 +55,16 @@ func TestSecurityProbeScopeAndRefresh(t *testing.T) {
 	if err := json.Unmarshal(c.call("POST", base, struct{}{}, 200), &report); err != nil || report.ManualAfter == nil || len(report.History) != 2 || !report.History[1].Manual {
 		t.Fatal("manual probe", report, err)
 	}
+	history, err := json.Marshal(report.History)
+	if err != nil || len(report.History[0].Planes) != 5 || report.History[0].Planes[0].ID != "ssh" || report.History[0].Planes[0].High != 1 ||
+		report.History[1].Planes[2].Complete != 1 || report.Latest.Total != 10 {
+		t.Fatal("missing plane summary", err)
+	}
+	for _, private := range []string{"198.51.100.27", "cache-sync.service", "deploy", "findings", "events", "cron.d/cleanup"} {
+		if bytes.Contains(history, []byte(private)) {
+			t.Fatal("detailed evidence in history")
+		}
+	}
 	c.call("POST", base, struct{}{}, 429)
 	if node.Execs.Load() != execs+1 {
 		t.Fatal("manual probe dispatched more than once")
@@ -92,7 +102,7 @@ func TestSecurityProbeFailureRetainsLastReport(t *testing.T) {
 	state := c.call("GET", base, nil, 200)
 	var report monitor.SecurityState
 	if err := json.Unmarshal(state, &report); err != nil || !report.Stale || report.Reason != "denied" || report.Latest == nil ||
-		len(report.History) != 2 || report.History[1].Reason != "denied" || bytes.Contains(state, []byte("fixture-only-private")) || bytes.Contains(b, []byte("fixture-only-private")) {
+		len(report.History) != 2 || report.History[1].Reason != "denied" || len(report.History[1].Planes) != 0 || bytes.Contains(state, []byte("fixture-only-private")) || bytes.Contains(b, []byte("fixture-only-private")) {
 		t.Fatal("failure handling", report, err)
 	}
 }

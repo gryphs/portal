@@ -2,12 +2,13 @@ import { useState } from 'react'
 import { Activity as Pulse, ArrowUpRight, Clock3, Crosshair, Pause, Play, ShieldAlert, ShieldCheck, ShieldQuestion, TimerReset } from 'lucide-react'
 import { clock, cx, dateTime } from '../../format'
 import { IconButton } from '../../ui'
-import { type Activity, type Assessment, type Plane, type PlaneID, type Probe, levelLabel, planes } from './data'
+import { type Activity, type Assessment, type Plane, type PlaneID, type Probe, failure, levelLabel, planes } from './data'
 
 const headline = { high:'发现高风险线索', review:'有线索待复核', clear:'未发现异常', unknown:'部分检查待确认' }
 
-function Radar({data,stale}:{data:Assessment;stale:boolean}) {
-  const Shield=stale||data.level==='unknown'?ShieldQuestion:data.level==='clear'?ShieldCheck:ShieldAlert
+function Radar({data,stale}:{data?:Assessment;stale:boolean}) {
+  const Shield=!data||stale||data.level==='unknown'?ShieldQuestion:data.level==='clear'?ShieldCheck:ShieldAlert
+  const levels=data?.planes.map(p=>p.level)??Object.keys(planes).map(()=>'unknown')
   return <div className="probe-radar" aria-hidden="true">
     <div className="probe-sweep"/>
     <svg viewBox="0 0 180 180" fill="none" stroke="currentColor">
@@ -17,7 +18,7 @@ function Radar({data,stale}:{data:Assessment;stale:boolean}) {
       <circle cx="90" cy="90" r="47" strokeDasharray="3 5" opacity=".65"/>
       <circle cx="90" cy="90" r="34" fill="currentColor" fillOpacity=".08" strokeOpacity=".4"/>
       <g transform="rotate(-90 90 90)">
-        {data.planes.map((p,i)=><g key={p.id} data-level={stale?'unknown':p.level} transform={'rotate('+(i*72)+' 90 90)'}>
+        {levels.map((level,i)=><g key={i} data-level={stale?'unknown':level} transform={'rotate('+(i*72)+' 90 90)'}>
           <circle className="probe-arc" cx="90" cy="90" r="76" pathLength="360" strokeDasharray="63 297" strokeDashoffset="-4.5"/>
           <g transform="rotate(36 90 90)"><circle className="probe-node" cx="157" cy="90" r="3.2"/></g>
         </g>)}
@@ -25,6 +26,21 @@ function Radar({data,stale}:{data:Assessment;stale:boolean}) {
     </svg>
     <Shield/>
   </div>
+}
+
+export function FirstProbe({state,busy}:{state:Probe;busy:boolean}){
+  const waiting=busy||!state.reason||state.reason==='pending'
+  return <section className={cx('probe-hero','probe-first',busy?'probing':'probe-old')} aria-label="安全态势">
+    <div className="probe-summary">
+      <Radar stale/>
+      <div className="probe-verdict">
+        <div className="probe-eyebrow"><Crosshair/> 安全态势 <span>/</span> <span>只读 · 每 {state.intervalSeconds/60} 分钟</span></div>
+        <h2 role="status">{waiting?'等待首次安全探测':'尚无可用的安全评估'}</h2>
+        <p>{waiting?'完成首轮探测后，会在此显示各平面的检查结果。':failure[state.reason!]||'本轮无法完成探测，请稍后重试'}</p>
+        {state.next&&<p>下次计划 {dateTime(state.next,true)}</p>}
+      </div>
+    </div>
+  </section>
 }
 
 function AuthChart({ssh,partial,open}:{ssh?:Activity;partial:boolean;open:()=>void}) {

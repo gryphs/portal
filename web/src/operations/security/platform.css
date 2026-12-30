@@ -1,10 +1,10 @@
-.security-platform { container: posture / inline-size }
+.security-platform { position: relative; container: posture / inline-size }
 .security-platform [data-level], .probe-host [data-level] { --signal: var(--muted) }
 .security-platform [data-level=high], .probe-host [data-level=high] { --signal: var(--red) }
 .security-platform [data-level=review], .probe-host [data-level=review] { --signal: var(--amber) }
 .security-platform [data-level=clear], .probe-host [data-level=clear] { --signal: var(--green) }
 .security-platform .probe-run { min-width: 116px }
-.probe-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.probe-live { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 .probe-hero {
   --beam: #5de8fb;
   --fg: #f3f9ff;
@@ -30,7 +30,7 @@
 }
 .probe-hero::after { top: 0; width: 70%; left: -20%; height: 1px; background: linear-gradient(90deg,transparent,#58edff,transparent) }
 .probe-summary { padding: 21px clamp(18px,2.4cqw,38px); display: flex; align-items: center; gap: clamp(20px,2.7cqw,46px) }
-.probe-radar { position: relative; color: var(--beam); flex: 0 0 clamp(130px,15cqw,193px); aspect-ratio: 1; display: grid; place-items: center }
+.probe-radar { position: relative; overflow: hidden; color: var(--beam); flex: 0 0 clamp(130px,15cqw,193px); aspect-ratio: 1; display: grid; place-items: center }
 .probe-radar > svg:first-of-type, .probe-sweep { width: 100%; height: 100%; position: absolute; inset: 0 }
 .probe-radar > svg.lucide { width: 21%; height: 21%; color: #b7f6ff; filter: drop-shadow(0 0 6px #43efffad) }
 .probe-sweep {
@@ -44,6 +44,12 @@
 .probe-eyebrow .lucide { height: 15px; width: 15px }
 .probe-eyebrow span { color: #85abc6; font-size: 11px }
 .probe-verdict h2 { font-size: clamp(23px,2.2cqw,32px); margin-block: 4px 16px; font-weight: 650; letter-spacing: .01em }
+.probe-first .probe-summary { grid-column: 1/-1; justify-content: flex-start }
+.probe-first .probe-radar { flex-basis: clamp(66px,15cqw,142px) }
+.probe-first .probe-sweep { animation-iteration-count: 2 }
+.probe-first p { line-height: 1.8; color: var(--body); font-size: 13px }
+.probe-first .probe-eyebrow { flex-wrap: wrap }
+.probe-first .probe-verdict h2 { font-size: clamp(19px,2cqw,26px); margin-bottom: 6px }
 .probe-kpis { display: flex; gap: clamp(15px,2cqw,32px); white-space: nowrap; font-size: 12px; color: var(--muted) }
 .probe-kpis > * { display: block; text-align: left; position: relative; line-height: 1.6 }
 .probe-kpis > * + * { padding-left: clamp(15px,2cqw,32px); border-left: 1px solid var(--line) }
@@ -124,10 +130,10 @@
 .probe-filter .search-box { width: min(250px,100%) }
 .probe-finding { font-size: 13px; overflow-wrap: anywhere }
 .probe-finding + .probe-finding, .probe-check + .probe-check, .probe-check-group + .probe-check-group, .probe-event + .probe-event, .probe-record + .probe-record { border-top: 1px solid var(--hairline) }
-.probe-finding summary, .probe-check summary { list-style: none; align-items: center; transition: background .2s }
-.probe-finding summary::-webkit-details-marker, .probe-check summary::-webkit-details-marker { display: none }
-.probe-finding summary:hover, .probe-finding[open], .probe-check summary:hover, .probe-check[open] { background: var(--hover) }
-.probe-finding summary:focus-visible, .probe-check summary:focus-visible { outline-offset: -2px }
+.security-platform details summary { list-style: none; align-items: center; transition: background .2s }
+.security-platform summary::-webkit-details-marker { display: none }
+.security-platform summary:hover, .security-platform details[open] { background: var(--hover) }
+.security-platform summary:focus-visible { outline-offset: -2px }
 .probe-finding summary { display: grid; grid-template-columns: 63px minmax(0,1.3fr) minmax(0,1fr) 64px 14px; gap: 12px; padding: 15px 20px }
 .finding-title { display: grid; gap: 4px; min-width: 0 }
 .finding-title b { color: var(--fg); font-weight: 550; font-size: 13px }
@@ -137,8 +143,8 @@
 .finding-level .dot { width: 6px; height: 6px }
 .probe-finding bdi { color: var(--body); font-size: 12px; min-width: 0 }
 .finding-plane { justify-self: end; font-size: 12px; color: var(--muted) }
-.probe-finding summary > .lucide, .probe-check summary > .lucide:last-child { color: var(--subtle); width: 14px; height: 14px; transition: transform .18s }
-.probe-finding[open] summary > .lucide, .probe-check[open] summary > .lucide:last-child { transform: rotate(180deg) }
+.security-platform summary > .lucide:last-child { color: var(--subtle); width: 14px; height: 14px; transition: transform .18s }
+.security-platform details[open] summary > .lucide:last-child { transform: rotate(180deg) }
 .finding-guide { padding: 0 25px 16px 95px; line-height: 1.75; font-size: 12px }
 .finding-guide strong { color: var(--fg); margin-right: 10px }
 .finding-guide p + p { margin-top: 6px }
@@ -162,13 +168,23 @@
 .probe-sources button { display: grid; grid-template-columns: auto auto; flex: 1 1 120px; text-align: left; gap: 6px 12px; padding: 10px; font-size: 11px; color: var(--muted); border-radius: 8px; background: var(--hover); border: 1px solid transparent }
 .probe-sources button:hover,.probe-sources button[aria-pressed=true] { border-color: var(--blue); background: var(--accent-bg) }
 .probe-sources bdi { grid-column: 1/-1; color: var(--body); overflow-wrap: anywhere; font-size: 12px }
-.probe-event, .probe-record { display: grid; gap: 10px; padding: 13px 20px; align-items: center; font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+.probe-event, .probe-record summary, .record-head { display: grid; gap: 10px; padding: 13px 20px; align-items: center; font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
 .probe-event { grid-template-columns: 64px 62px minmax(0,1.6fr) minmax(0,1fr) minmax(80px,1fr) }
 .probe-event .flag { justify-self: start }
 .probe-event code { text-align: right }
-.probe-record { grid-template-columns: 114px 32px 54px minmax(0,1fr) auto }
-.probe-record time, .probe-event time, .probe-events code { color: var(--muted) }
-.probe-record .record-level, .probe-host strong { color: var(--signal); font-weight: 550 }
+.probe-record summary, .record-head { grid-template-columns: 1fr minmax(0,2.4fr) 1.24fr 14px; gap: clamp(9px,2.2cqw,35px) }
+.record-head { color: var(--muted); border-bottom: 1px solid var(--hairline); white-space: nowrap }
+.record-time, .record-summary { display: grid; gap: 4px }
+.record-time time { color: var(--fg); font-size: 13px }
+.probe-record small, .probe-event time, .probe-events code { color: var(--muted) }
+.record-planes { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 5px; text-align: center }
+.record-planes > [data-level] { border-radius: 6px; height: 30px; background: color-mix(in srgb,var(--signal) 12%,transparent); display: grid; place-items: center; color: var(--signal) }
+.record-planes .lucide { height: 15px; width: 15px }
+.record-detail { margin-inline: 20px; font-size: 12px; color: var(--muted) }
+.record-detail > div { display: grid; grid-template-columns: 1fr 1fr 1.5fr 1fr; gap: 8px; border-top: 1px solid var(--hairline); padding-block: 9px }
+.record-detail strong { color: var(--body); font-weight: 500 }
+.record-detail p { padding-bottom: 13px }
+.probe-record b, .probe-host strong { color: var(--signal); font-weight: 550 }
 .probe-host { width: 100%; padding: 12px 10px; display: grid; grid-template-columns: minmax(0,1fr) minmax(118px,.6fr) 75px 16px; text-align: left; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); font-size: 13px }
 .probe-host:hover:not(:disabled), .probe-host[aria-current] { background: var(--hover) }
 .probe-host b,.probe-host small { display: block }
@@ -182,6 +198,7 @@
 .security-controls > header h2 { font-size: 19px; margin-bottom: 4px }
 .security-controls .jail-panel .row .btn { flex-shrink: 0 }
 .security-controls .jail-panel .search-box { flex: 1 }
+.security-controls .jail-params button { flex: 1 1 max-content }
 .security-controls .security-numbers > div { min-width: 0; overflow-wrap: anywhere; text-align: center }
 .security-controls .security-numbers b { max-width: 100%; font-size: clamp(16px,2vw,21px) }
 
@@ -244,13 +261,20 @@
   .probe-sources { padding: 12px 14px }
   .probe-event { grid-template-columns: 61px 55px minmax(0,1fr); gap: 8px; padding: 13px 14px }
   .probe-event code { grid-area: 2/1/3/3; text-align: left; font-size: 11px }
-  .probe-record { grid-template-columns: 106px auto auto; padding: 12px 14px; font-size: 12px; gap: 7px }
-  .probe-record span:nth-child(4) { grid-column: 1 / 3 }
-  .probe-record .record-level, .probe-record code { justify-self: end }
+  .probe-record summary, .record-head { grid-template-columns: 85px minmax(0,1fr) 60px 14px; padding-inline: 14px; gap: 10px }
+  .record-summary small { display: none }
+  .record-detail { margin-inline: 14px }
   .probe-filter .search-box { flex: 1; min-width: 135px }
   .probe-filter .search-box + .grow { display: none }
 }
 @container posture (max-width: 509px) {
+  .probe-record summary, .record-head { grid-template-columns: 66px minmax(0,1fr) 45px 14px; gap: 4px; font-size: 11px; padding-inline: 9px }
+  .record-planes { gap: 2px }
+  .record-planes > [data-level] { height: 25px; border-radius: 4px }
+  .record-planes .lucide { height: 13px; width: 13px }
+  .record-time small { font-size: 10px }
+  .record-detail > div { grid-template-columns: 1fr 1fr; font-size: 11px; gap: 4px }
+  .record-detail b, .record-detail span:last-child { text-align: right }
   .probe-planes { grid-template-columns: 1fr; gap: 6px }
   .probe-tile, .probe-tile:nth-last-child(-n+2) { grid-column: auto; grid-template-columns: 20px 1fr auto auto; gap: 8px; padding: 12px 14px; border-radius: 9px }
   .probe-tile strong { font-size: 13px; grid-column: 2 }
@@ -274,6 +298,7 @@
   .probe-views .segments button { font-size: 12px; gap: 4px }
 }
 @container posture (max-width: 353px) {
+  .record-head { font-size: 10px }
   .security-platform .page-heading .btn:not(.probe-run) .lucide, .probe-views .segments .lucide { display: none }
   .security-platform .page-heading .probe-run { flex-basis: 35px }
   .probe-summary { gap: 10px; padding-inline: 8px }

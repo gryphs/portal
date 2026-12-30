@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowUpRight, Check, ChevronDown, CircleDashed, CircleHelp, FileClock, History, ListChecks, Radar, SearchCheck, ShieldAlert, X } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronDown, CircleDashed, CircleHelp, FileClock, History, ListChecks, Minus, Radar, SearchCheck, ShieldAlert, TriangleAlert, X } from 'lucide-react'
 import { clock, cx, dateTime } from '../../format'
 import { Button, Empty, SearchBox, Segments, Select } from '../../ui'
 import { useWorkspace } from '../../workspace'
@@ -100,17 +100,50 @@ function LoginEvents({activity:a,initial}:{activity:Activity;initial:string}) {
   </>
 }
 
-function ProbeHistory({history}:{history:Scan[]}){
+const columns=Object.keys(planes) as PlaneID[]
+const levelIcon={high:ShieldAlert,review:TriangleAlert,clear:Check,unknown:CircleHelp}
+
+function Record({scan}:{scan:Scan}){
+  const level=scan.reason?'未完成':levelLabel[scan.level]
+  return <details className="probe-record" data-level={scan.level}>
+    <summary>
+      <span className="record-time">
+        <time title={dateTime(scan.at,true)} dateTime={scan.at}>{clock(scan.at)}</time>
+        <small>{dateTime(scan.at,true).slice(5,10)} · {scan.manual?'手动':'自动'}</small>
+      </span>
+      <span className="record-planes">
+        {columns.map(id=>{
+          const risk=scan.planes?.find(p=>p.id===id)
+          const Icon=risk?levelIcon[risk.level]:Minus
+          const text=planes[id].label+' · '+(risk?levelLabel[risk.level]:'未完成')
+          return <span key={id} title={text} data-level={risk?.level||'unknown'}><Icon/><span className="probe-live">{text}</span></span>
+        })}
+      </span>
+      <span className="record-summary"><b>{level}</b><small>{scan.reason?'展开看原因':'高风险 '+scan.high+' · 需关注 '+scan.review}</small></span>
+      <ChevronDown/>
+    </summary>
+    <div className="record-detail">
+      {scan.planes?.map(p=><div key={p.id} data-level={p.level}>
+        <strong>{planes[p.id].label}</strong>
+        <b>{levelLabel[p.level]}</b>
+        <span>高风险 {p.high} · 需关注 {p.review}</span>
+        <span>完整检查 {p.complete}/{p.total}</span>
+      </div>)}
+      <p>{scan.reason?failure[scan.reason]||'探测未完成':'完整检查 '+scan.complete+'/'+scan.total} · 耗时 {scan.durationMs||'<1'} ms</p>
+    </div>
+  </details>
+}
+
+export function ProbeHistory({history}:{history:Scan[]}){
   const {items,pagination}=usePages([...history].reverse(),8)
   return <>
-    <div className="probe-events">
-      {items.map(h=><div className="probe-record" data-level={h.level} key={h.at}>
-        <time title={dateTime(h.at,true)} dateTime={h.at}>{dateTime(h.at,true).slice(5)}</time>
-        <span>{h.manual?'手动':'自动'}</span>
-        <span className="record-level">{h.reason?'未完成':levelLabel[h.level]}</span>
-        <span>{h.reason?failure[h.reason]:'高风险 '+h.high+' · 需关注 '+h.review+' · 完整 '+h.complete+'/'+h.total}</span>
-        <code>{h.durationMs||'<1'} ms</code>
-      </div>)}
+    <div className="probe-matrix">
+      <div className="record-head" aria-hidden="true">
+        <span>探测时间</span>
+        <span className="record-planes">{columns.map(id=><span key={id}>{planes[id].label.replace(/ ?平面$/,'')}</span>)}</span>
+        <span>本轮评估</span>
+      </div>
+      {items.map(h=><Record scan={h} key={h.at}/>)}
     </div>
     {pagination}
     <p className="probe-footnote">最多保留 30 轮摘要。时间窗口可能重叠，线索不跨轮累加。平台重启或节点配置更新后清空。</p>

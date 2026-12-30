@@ -754,17 +754,24 @@ async function securityPlatform(page:Page) {
   await button(panel,'立即探测').click()
   expect((await finished).status()).toBe(200)
   await expect(evidence.locator('.probe-record').first()).toContainText('手动')
+  const latest=evidence.locator('.probe-record').first()
+  await expect(latest.locator('.record-planes > [data-level]')).toHaveCount(5)
+  await latest.locator('summary').press('Enter')
+  await expect(latest.locator('.record-detail > div')).toHaveCount(5)
+  await expect(latest.locator('.record-detail')).toContainText('完整检查 9/10')
   await expect(panel.locator('.probe-run')).toBeDisabled()
   await expect(panel.locator('.probe-legend')).toContainText('失败 28')
   expect(probes).toBe(1)
   for(const width of [1180,955,390,320]) {
     await page.setViewportSize({width,height:844})
     await expect.poll(()=>panel.evaluate(el=>Math.max(el.scrollWidth-el.clientWidth,
-      document.documentElement.scrollWidth-innerWidth,...Array.from(el.querySelectorAll('.probe-tile,.probe-hero,.probe-run,.probe-record'),n=>n.scrollWidth-n.clientWidth)))).toBeLessThanOrEqual(1)
+      document.documentElement.scrollWidth-innerWidth,document.documentElement.scrollHeight-innerHeight,
+      ...Array.from(el.querySelectorAll('.probe-tile,.probe-hero,.probe-run,.probe-record,.record-head span'),n=>n.scrollWidth-n.clientWidth)))).toBeLessThanOrEqual(1)
   }
   await button(panel,'防护工具').click()
   await expect(page.locator('#security-controls')).toBeFocused()
   await expect(button(page,'刷新配置')).toBeInViewport()
+  await expect(page.locator('.topbar')).toBeInViewport({ratio:0.99})
   await tile('服务平面').click()
   await expect(rows).toHaveCount(1)
   await rows.locator('summary').click()
@@ -790,6 +797,13 @@ async function securityPlatform(page:Page) {
   await button(rows,'查看同来源认证').click()
   await expect(search).toHaveValue('192.0.2.6')
   await expect(evidence.locator('.probe-event')).toContainText('backup')
+  await selectHost(4)
+  await expect(panel.locator('.probe-first')).toContainText('尚无可用的安全评估')
+  await expect(panel.locator('.probe-record').first()).toContainText('未完成')
+  await expect(panel.locator('.probe-tile')).toHaveCount(0)
+  await button(panel,'立即探测').click()
+  await expect(tile('网络平面')).toContainText('需关注')
+  await expect(panel.locator('.probe-first')).toHaveCount(0)
   await selectHost(5)
   await expect(panel.locator('.probe-hero')).toContainText('部分检查待确认')
   await button(panel,'立即探测').click()
@@ -798,7 +812,7 @@ async function securityPlatform(page:Page) {
   await expect(panel.locator('.probe-tile[data-level=unknown]')).toHaveCount(5)
   await button(panel,'探测历史').click()
   await expect(evidence.locator('.probe-record').first()).toContainText('未完成')
-  expect(probes).toBe(2)
+  expect(probes).toBe(3)
   expect(changes).toBe(0)
 }
 

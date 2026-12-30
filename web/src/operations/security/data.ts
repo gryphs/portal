@@ -44,7 +44,13 @@ export interface Activity extends Attempts {
   sources: (Attempts & { ip:string })[]
 }
 export interface Assessment extends SecurityRisk { at: string; planes: Plane[]; ssh?: Activity }
-export interface Scan extends SecurityRisk { at:string; manual:boolean; reason?:string; durationMs:number }
+export interface Scan extends SecurityRisk {
+  at:string
+  manual:boolean
+  reason?:string
+  durationMs:number
+  planes?: (SecurityRisk & {id:PlaneID})[]
+}
 export interface Probe {
   intervalSeconds: number
   checking: boolean
@@ -57,14 +63,14 @@ export interface Probe {
 }
 
 export const failure: Record<string,string> = {
-  pending:'正在等待节点首次采集', busy:'检查额度已用完，等待下一次调度',
+  pending:'正在等待节点采集', busy:'检查额度已用完，等待下一次调度',
   missing:'节点缺少必要的探测工具', denied:'当前 SSH 身份无权完成探测',
   unreachable:'与节点的连接中断', timeout:'探测超时', format:'节点返回的数据过多或格式异常',
   credential:'SSH 认证失败，已暂停自动重试', host_key:'主机指纹异常，已暂停自动重试', policy:'SSH 出站策略禁止访问该节点',
 }
 
 export const checkNotes: Record<Check['id'],string> = {
-  logins: '按节点时间回看 15 分钟。优先读取 journal，必要时改读 auth.log 或 secure，最多取末尾 1,001 行。单个来源失败 5 次提示关注，20 次或连续失败 5 次后成功列为高风险。分散失败满 20 次提示关注，50 次升为高风险。',
+  logins: '按节点时间回看 15 分钟。优先读取 journal，必要时改读 auth.log 或 secure，最多取末尾 1,001 行，文件限末尾 2 MiB。单个来源失败 5 次提示关注，20 次或连续失败 5 次后成功列为高风险。分散失败满 20 次提示关注，50 次升为高风险。',
   policy: '检查 sshd -T 的 Root 登录、密码认证和空密码选项。特定用户或来源的 Match 规则可能改变实际策略。',
   units: '核对 systemd 中已加载的服务、主程序位置、单元文件位置及部分安全服务的失败状态。可疑服务名与主进程持续高 CPU 同时出现时升为高风险。最多 2,048 个服务。',
   enabled: '检查已启用的 systemd 服务和定时器。首次完整采集建立基线，新增项持续提示 30 分钟。',

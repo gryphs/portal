@@ -27,9 +27,16 @@ const (
 // observations are confined to the latest report for this host generation.
 type ProbeRecord struct {
 	security.Summary
-	DurationMS int64  `json:"durationMs"`
-	Manual     bool   `json:"manual"`
-	Reason     string `json:"reason,omitempty"`
+	Planes     []PlaneRecord `json:"planes,omitempty"`
+	DurationMS int64         `json:"durationMs"`
+	Manual     bool          `json:"manual"`
+	Reason     string        `json:"reason,omitempty"`
+}
+
+// Keep the history projection independent of the detailed Plane type.
+type PlaneRecord struct {
+	ID string `json:"id"`
+	security.Risk
 }
 
 type SecurityState struct {
@@ -176,6 +183,10 @@ func (m *Monitor) finishProbe(e *entry, f *probeFlight, a *security.Assessment, 
 		s.latest = a
 		s.reason = ""
 		r.Summary = a.Summary
+		r.Planes = make([]PlaneRecord, len(a.Planes))
+		for i, plane := range a.Planes {
+			r.Planes[i] = PlaneRecord{ID: plane.ID, Risk: plane.Risk}
+		}
 	} else {
 		s.reason = probeReason(err)
 		r.At, r.Reason, r.Level = now, s.reason, security.Unknown
