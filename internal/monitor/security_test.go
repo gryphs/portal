@@ -208,3 +208,81 @@ func TestSecurityBlocksAndDefers(t *testing.T) {
 		}
 	})
 }
+
+func TestProbeFleetAdmission(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &probeSource{count: probesPerSecond * 3}
+		m := startTestMonitor(t, s)
+		defer m.Close()
+		if n := s.calls.Load(); n < maxProbes || n > probesPerSecond {
+			t.Fatal("automatic security startup burst", n)
+		}
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		if n := s.calls.Load(); n != int32(s.count) {
+			t.Fatal("queued hosts were not inspected", n)
+		}
+	})
+}
+
+type slowMetricSource struct {
+	probeSource
+	metrics atomic.Int32
+	release chan struct{}
+}
+
+func (s *slowMetricSource) Collect(ctx context.Context, id string, rev uint64, prev *linux.Snapshot) (linux.Snapshot, error) {
+	if s.metrics.Add(1) == 2 {
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return linux.Snapshot{}, ctx.Err()
+		}
+	}
+	return s.probeSource.Collect(ctx, id, rev, prev)
+}
+
+func TestOlderMetricCannotUndoSecurityBlock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &slowMetricSource{probeSource: probeSource{count: 1, results: []error{nil, remote.ErrKey}}, release: make(chan struct{})}
+		m, err := Start(t.Context(), s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer m.Close()
+		synctest.Wait()
+		time.Sleep(remote.SamplePeriod)
+		refresh := make(chan State, 1)
+		go func() {
+			state, err := m.Refresh(t.Context(), "0")
+			if err != nil {
+				t.Error(err)
+			}
+			refresh <- state
+		}()
+		synctest.Wait()
+		if !m.State("0").Checking {
+			t.Fatal("expected an in-flight metric")
+		}
+		if _, err := m.ProbeNow(t.Context(), "0", 1); !errors.Is(err, remote.ErrKey) {
+			t.Fatal(err)
+		}
+		close(s.release)
+		if state := <-refresh; state.Status != "blocked" || state.Reason != "host_key" || state.Checking {
+			t.Fatal("older metric overwrote identity block", state)
+		}
+		time.Sleep(2 * security.Interval)
+		synctest.Wait()
+		if s.metrics.Load() != 2 || s.calls.Load() != 2 {
+			t.Fatal("unexpected automatic retry")
+		}
+		if state, err := m.Refresh(t.Context(), "0"); err != nil || state.Status != "online" {
+			t.Fatal(state, err)
+		}
+		synctest.Wait()
+		status, err := m.Security("0", 1)
+		if err != nil || status.Reason != "" || status.Stale || s.calls.Load() != 3 {
+			t.Fatal("explicit recovery did not recheck security", status, err)
+		}
+	})
+}

@@ -1,5 +1,5 @@
-// Package monitor schedules a single bounded stream of measurements for each
-// host. Opening more dashboards never multiplies SSH sampling.
+// Package monitor schedules bounded metric and security probes for each host.
+// Opening more dashboards never multiplies SSH sampling.
 package monitor
 
 import (
@@ -9,6 +9,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"golang.org/x/time/rate"
 
 	"portal/internal/alerts"
 	"portal/internal/identity"
@@ -45,6 +47,7 @@ type entry struct {
 	next          time.Time
 	deferredUntil time.Time
 	done          chan struct{}
+	rechecking    bool
 	security      securityState
 }
 
@@ -64,6 +67,7 @@ type Monitor struct {
 	wake          chan struct{}
 	active        int
 	activeProbes  int
+	probeStarts   *rate.Limiter
 	db            *store.DB
 	persistFailed bool
 	alerts        *alerts.Service
@@ -159,6 +163,7 @@ func (m *Monitor) schedule(now time.Time) {
 func (m *Monitor) start(e *entry) {
 	m.active++
 	e.done = make(chan struct{})
+	e.rechecking = e.state.Status == "blocked"
 	e.state.Checking = true
 	prev := e.state.Current
 	m.wg.Go(func() {
@@ -167,12 +172,16 @@ func (m *Monitor) start(e *entry) {
 		defer cancel()
 		snap, err := m.nodes.Collect(ctx, e.id, e.revision, prev)
 		observation := m.finish(e, snap, err, time.Since(started))
-		if m.alerts != nil && !observation.At.IsZero() {
-			if err := m.alerts.Observe(observation); err != nil {
-				slog.Error("failed to persist alert transition")
-			}
-		}
+		m.observe(observation)
 	})
+}
+
+func (m *Monitor) observe(o alerts.Observation) {
+	if m.alerts != nil && !o.At.IsZero() {
+		if err := m.alerts.Observe(o); err != nil {
+			slog.Error("failed to persist alert transition")
+		}
+	}
 }
 
 func reason(err error) string {
@@ -205,6 +214,11 @@ func (m *Monitor) finish(e *entry, snap linux.Snapshot, err error, duration time
 	if m.entries[e.id] != e || m.ctx != nil && m.ctx.Err() != nil {
 		return alerts.Observation{}
 	}
+	// A slower in-flight metric from before a probe discovered a rejected
+	// identity cannot unblock the host. Only an explicit refresh can.
+	if e.state.Status == "blocked" && !e.rechecking {
+		return alerts.Observation{}
+	}
 	// Admission pressure is local. Preserve the last observation, backoff
 	// and alert streaks, and never re-enable a blocked node automatically.
 	var limited *remote.RateLimitError
@@ -233,6 +247,7 @@ func (m *Monitor) finish(e *entry, snap linux.Snapshot, err error, duration time
 			// A changed identity or rejected credential requires human
 			// intervention. Do not retry a rejected password in a loop.
 			e.state.Status = "blocked"
+			e.security.cancel()
 			e.next = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 		}
 		observed.Status = e.state.Status
@@ -240,6 +255,10 @@ func (m *Monitor) finish(e *entry, snap linux.Snapshot, err error, duration time
 		return observed
 	}
 	e.failures = 0
+	if e.rechecking {
+		e.security.next = time.Time{}
+		e.security.reason = "pending"
+	}
 	e.next = now.Add(Interval)
 	e.state.Status = "online"
 	e.state.Reason = ""

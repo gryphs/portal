@@ -274,3 +274,34 @@ func TestRejectedCredentialCooldown(t *testing.T) {
 		t.Fatal("refusal crossed revisions", err)
 	}
 }
+
+func TestProbeReservesOneInspectionBeforeDialing(t *testing.T) {
+	p, source, node := testPool(t, func(cmd string, in io.Reader, out, _ io.Writer) uint32 {
+		if n, err := io.Copy(io.Discard, in); err != nil || n != 0 || !strings.Contains(cmd, "# portal:posture") {
+			return 64
+		}
+		io.WriteString(out, sshtest.Posture(time.Now(), sshtest.Quiet))
+		return 0
+	})
+	advance := budgetClock(p.limits)
+	if _, err := p.ProbeSecurity(t.Context(), "a", 2); !errors.Is(err, ErrRevision) || node.Connections.Load() != 0 {
+		t.Fatal("wrong inventory revision reached network", err)
+	}
+	for range rules[inspect].burst {
+		s, err := p.ProbeSecurity(t.Context(), "a", 1)
+		if err != nil || !s.Accounts.Available() {
+			t.Fatal("inspection charged more than once", err)
+		}
+	}
+	if node.Execs.Load() != int64(rules[inspect].burst) || node.Connections.Load() != 1 {
+		t.Fatal("unexpected cache or reconnect")
+	}
+	p.Invalidate("a")
+	if _, err := p.ProbeSecurity(t.Context(), "a", 1); !errors.Is(err, ErrRateLimited) || node.Connections.Load() != 1 || source.loads.Load() != 1 {
+		t.Fatal("limited probe reached SSH", err)
+	}
+	advance(time.Second)
+	if _, err := p.ProbeSecurity(t.Context(), "a", 1); err != nil || node.Connections.Load() != 2 {
+		t.Fatal(err)
+	}
+}

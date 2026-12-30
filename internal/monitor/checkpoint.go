@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	"portal/internal/alerts"
 	"portal/internal/identity"
 	"portal/internal/inventory"
@@ -21,6 +23,7 @@ func StartPersistent(parent context.Context, nodes gateway, db *store.DB) (*Moni
 	}
 	ctx, cancel := context.WithCancel(parent)
 	m := &Monitor{ctx: ctx, cancel: cancel, nodes: nodes, entries: make(map[string]*entry), wake: make(chan struct{}, 1), db: db}
+	m.probeStarts = rate.NewLimiter(probesPerSecond, probesPerSecond)
 	if db != nil {
 		m.alerts, err = alerts.New(db)
 		if err != nil {

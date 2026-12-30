@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"portal/internal/alerts"
 	"portal/internal/inventory"
 	"portal/internal/linux"
 	"portal/internal/remote"
@@ -14,9 +15,12 @@ import (
 )
 
 const (
-	maxProbes      = 4
-	probeHistory   = 30
-	manualCooldown = 15 * time.Second
+	maxProbes = 4
+	// Leave room for interactive inspections in the pool's 16/s global
+	// budget, even if a large fleet becomes eligible all at once.
+	probesPerSecond = 10
+	probeHistory    = 30
+	manualCooldown  = 15 * time.Second
 )
 
 // The history is intentionally aggregate-only. IPs, account names and
@@ -85,7 +89,7 @@ func (s *securityState) cancel() {
 // Only established online nodes are eligible. Let a due metric sample
 // confirm reachability first. Protect the faster sampler's worker slots.
 func (m *Monitor) scheduleProbes(now time.Time) {
-	if m.ctx.Err() != nil || m.activeProbes >= maxProbes {
+	if m.ctx.Err() != nil || m.activeProbes >= maxProbes || m.probeStarts.TokensAt(now) < 1 {
 		return
 	}
 	var due []*entry
@@ -97,6 +101,9 @@ func (m *Monitor) scheduleProbes(now time.Time) {
 	}
 	sort.Slice(due, func(i, j int) bool { return due[i].security.next.Before(due[j].security.next) })
 	for _, e := range due[:min(len(due), maxProbes-m.activeProbes)] {
+		if !m.probeStarts.AllowN(now, 1) {
+			break
+		}
 		m.startProbe(e, nil)
 	}
 }
@@ -128,23 +135,26 @@ func (m *Monitor) startProbe(e *entry, owner context.Context) *probeFlight {
 			// Only this worker touches the evaluator. Do not hold the fleet
 			// lock while checking potentially thousands of tasks.
 			a = e.security.engine.Evaluate(s, time.Now().UTC())
-		} else if !errors.Is(err, remote.ErrBusy) && !errors.Is(err, remote.ErrRateLimited) {
+		} else if !errors.Is(err, context.Canceled) && !errors.Is(err, remote.ErrBusy) && !errors.Is(err, remote.ErrRateLimited) {
 			e.security.engine.Interrupted()
 		}
-		m.finishProbe(e, f, a, err, owner != nil, time.Since(start))
+		m.observe(m.finishProbe(e, f, a, err, owner != nil, time.Since(start)))
 	})
 	return f
 }
 
-func (m *Monitor) finishProbe(e *entry, f *probeFlight, a *security.Assessment, err error, manual bool, duration time.Duration) {
+func (m *Monitor) finishProbe(e *entry, f *probeFlight, a *security.Assessment, err error, manual bool, duration time.Duration) (observation alerts.Observation) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	defer close(f.done)
 	m.activeProbes--
+	if m.activeProbes == maxProbes-1 {
+		m.notify()
+	}
 	s := &e.security
 	s.flight = nil
 	f.err = err
-	if m.entries[e.id] != e || m.ctx.Err() != nil || errors.Is(err, context.Canceled) {
+	if m.entries[e.id] != e || m.ctx.Err() != nil || e.state.Status == "blocked" || errors.Is(err, context.Canceled) {
 		return
 	}
 	now := time.Now().UTC()
@@ -175,17 +185,19 @@ func (m *Monitor) finishProbe(e *entry, f *probeFlight, a *security.Assessment, 
 		case "host_key", "policy", "credential":
 			e.state.Status, e.state.Reason, e.state.Checked = "blocked", s.reason, &now
 			e.next = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+			observation = alerts.Observation{Host: e.id, Revision: e.revision, At: now, Status: "blocked", Reason: s.reason}
 		}
 	}
 	if len(s.history) >= probeHistory {
 		s.history = s.history[1:]
 	}
 	s.history = append(s.history, r)
+	return observation
 }
 
 func probeReason(err error) string {
 	switch {
-	case errors.Is(err, linux.ErrUnsupported):
+	case errors.Is(err, linux.ErrUnsupported), errors.Is(err, linux.ErrMissing):
 		return "missing"
 	case errors.Is(err, linux.ErrPermission):
 		return "denied"
