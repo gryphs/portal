@@ -129,6 +129,7 @@ type Plan struct {
 	CacheTTL     time.Duration
 	Change       Change
 	Prerequisite Command
+	Readback     Command
 }
 
 const preamble = `export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C LANG=C SYSTEMD_COLORS=0 SYSTEMD_PAGER=cat PAGER=cat
@@ -270,6 +271,7 @@ func (c Command) Prepare(sshPort int) (Plan, error) {
 			return Plan{}, err
 		}
 		p.Change, p.Prerequisite = change.Change(), command(firewall)
+		p.Readback = p.Prerequisite
 	default:
 		return Plan{}, ErrInput
 	}
@@ -278,11 +280,12 @@ func (c Command) Prepare(sshPort int) (Plan, error) {
 	}
 	switch p.Access {
 	case Read:
-		if p.Workload < Query || p.Workload > Scan || p.Change != (Change{}) || p.Prerequisite != (Command{}) {
+		if p.Workload < Query || p.Workload > Scan || p.Change != (Change{}) || p.Prerequisite != (Command{}) || p.Readback != (Command{}) {
 			return Plan{}, ErrProtected
 		}
 	case Write:
-		if p.Workload != Mutation || !p.Prerequisite.IsPreflight() || p.CacheTTL != 0 {
+		if p.Workload != Mutation || !p.Prerequisite.IsPreflight() || p.CacheTTL != 0 ||
+			p.Readback != (Command{}) && p.Readback != p.Prerequisite {
 			return Plan{}, ErrProtected
 		}
 	default:

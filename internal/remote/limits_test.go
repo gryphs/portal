@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -187,6 +188,50 @@ func TestLimitsBeforeSSHDispatch(t *testing.T) {
 	advance(time.Second)
 	if err := p.Tools(t.Context(), "a", 1, linux.Change{}, list); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestFirewallReadbackIncludedOnceInControlBudget(t *testing.T) {
+	var changed atomic.Bool
+	p, _, node := testPool(t, func(cmd string, in io.Reader, out, _ io.Writer) uint32 {
+		io.Copy(io.Discard, in)
+		switch {
+		case strings.Contains(cmd, "portal:firewall\n"):
+			io.WriteString(out, "22\x00firewalld\x00public\x00")
+			if changed.Load() {
+				io.WriteString(out, "443/tcp")
+			}
+			io.WriteString(out, "\x00\x00public")
+			return 0
+		case strings.Contains(cmd, "portal:firewalld-change"):
+			changed.Store(true)
+			return 74 // runtime changed, permanent update failed
+		}
+		return 127
+	})
+	budgetClock(p.limits)
+	var state linux.FirewallState
+	read := func(_ context.Context, c *Tools) error {
+		var err error
+		state, err = linux.Firewall(c)
+		return err
+	}
+	for range rules[inspect].burst - 1 {
+		if err := p.Tools(t.Context(), "a", 1, linux.Change{}, read); err != nil {
+			t.Fatal(err)
+		}
+	}
+	action := linux.FirewallChange{Backend: "firewalld", Action: "add", Version: state.Version,
+		FirewallRule: linux.FirewallRule{Source: "any", Policy: "allow", Port: 443, Protocol: "tcp"}}
+	err := p.Tools(t.Context(), "a", 1, action.Change(), func(ctx context.Context, c *Tools) error {
+		var mismatch *linux.FirewallMismatch
+		if err := linux.ChangeFirewall(c, action, 22); !errors.As(err, &mismatch) || !mismatch.Runtime || mismatch.Permanent {
+			t.Fatalf("lost readback on exhausted inspection budget: %v", err)
+		}
+		return read(ctx, c)
+	})
+	if !errors.Is(err, ErrRateLimited) || node.Execs.Load() != int64(rules[inspect].burst+2) {
+		t.Fatal("expected only the approved write and one readback", err, node.Execs.Load())
 	}
 }
 

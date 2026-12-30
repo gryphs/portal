@@ -31,6 +31,7 @@ type leaseState struct {
 	mu             sync.Mutex
 	pending        *read
 	previous       linux.Command
+	readback       linux.Command
 	reply          []byte
 	written        bool
 	started        atomic.Bool
@@ -68,7 +69,8 @@ func (t *Tools) Run(command linux.Command) ([]byte, error) {
 		return nil, err
 	}
 	previous, reply := t.previous, t.reply
-	t.previous, t.reply = linux.Command{}, nil
+	readback := t.readback
+	t.previous, t.reply, t.readback = linux.Command{}, nil, linux.Command{}
 	plan, err := command.Prepare(t.port)
 	if err != nil {
 		return nil, err
@@ -84,10 +86,20 @@ func (t *Tools) Run(command linux.Command) ([]byte, error) {
 		if err := t.authorize(confirmed); err != nil {
 			return nil, err
 		}
-		return t.link.dispatch(t.ctx, plan, t.leaseState)
+		out, err := t.link.dispatch(t.ctx, plan, t.leaseState)
+		if t.started.Load() {
+			t.readback = plan.Readback
+		}
+		return out, err
 	}
 	if plan.Access != linux.Read {
 		return nil, linux.ErrProtected
+	}
+	// The mutation admission covers one catalogue-declared readback on
+	// this lease. An exhausted inspection bucket must not hide a partial
+	// firewall update. No cache or unrelated query can use this reservation.
+	if t.written && readback == command {
+		return t.link.dispatch(t.ctx, plan, nil)
 	}
 	if plan.Workload == linux.Sample && t.sampleReserved {
 		t.sampleReserved = false
@@ -101,7 +113,7 @@ func (t *Tools) Run(command linux.Command) ([]byte, error) {
 		return out, err
 	}
 	out, err := t.link.execute(t.ctx, plan)
-	if err == nil && command.IsPreflight() && t.change != (linux.Change{}) {
+	if err == nil && command.IsPreflight() && !t.written && t.change != (linux.Change{}) {
 		t.previous = command
 		t.reply = bytes.Clone(out)
 	}

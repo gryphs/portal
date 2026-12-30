@@ -96,7 +96,6 @@ func (c Command) preview(grant Change, sshPort int) (CommandPreview, error) {
 		}
 		add(append([]string{"ufw", "--dry-run"}, args...)...)
 		add(append([]string{"ufw"}, args...)...)
-		preview.Steps = append(preview.Steps, read)
 	case changeFirewalld:
 		preview.Zone, preview.Runtime, preview.Permanent = a[0], a[3] == "yes", a[4] == "yes"
 		zone, action := "--zone="+a[0], "--"+a[2]+"-port="+a[1]
@@ -106,9 +105,11 @@ func (c Command) preview(grant Change, sshPort int) (CommandPreview, error) {
 		if preview.Permanent {
 			add("firewall-cmd", "--permanent", zone, action)
 		}
-		preview.Steps = append(preview.Steps, read)
 	default:
 		return CommandPreview{}, ErrProtected
+	}
+	if p.Readback != (Command{}) {
+		preview.Steps = append(preview.Steps, read)
 	}
 	return preview, nil
 }

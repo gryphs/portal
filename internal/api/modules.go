@@ -178,7 +178,9 @@ func (s *Server) modules() {
 			return linux.InspectService(c, v.Get("name"))
 		})
 	})
-	s.changeRoute("POST "+base+"services", 90*time.Second, func(q *request) (any, error) {
+	// Bound the whole request while leaving time for a connection and
+	// the declared reads in addition to each script's own timeout.
+	s.changeRoute("POST "+base+"services", 125*time.Second, func(q *request) (any, error) {
 		a, err := decode[linux.UnitAction](q)
 		if err != nil {
 			return nil, err
@@ -227,7 +229,7 @@ func (s *Server) modules() {
 			return linux.Security(c)
 		})
 	})
-	s.changeRoute("POST "+base+"security/jail", 30*time.Second, func(q *request) (any, error) {
+	s.changeRoute("POST "+base+"security/jail", 65*time.Second, func(q *request) (any, error) {
 		a, err := decode[linux.JailChange](q)
 		if err != nil {
 			return nil, err
@@ -247,7 +249,7 @@ func (s *Server) modules() {
 			return linux.Firewall(c)
 		})
 	})
-	s.changeRoute("POST "+base+"firewall", 40*time.Second, func(q *request) (any, error) {
+	s.changeRoute("POST "+base+"firewall", 100*time.Second, func(q *request) (any, error) {
 		a, err := decode[linux.FirewallChange](q)
 		if err != nil {
 			return nil, err
