@@ -226,7 +226,7 @@ func (p *Pool) dial(ctx context.Context, g *group, target Target) (*connection, 
 // before connecting so duplicate inventory entries cannot force extra dials.
 func (p *Pool) Collect(ctx context.Context, id string, revision uint64, prev *linux.Snapshot) (linux.Snapshot, error) {
 	var snap linux.Snapshot
-	err := p.tools(ctx, id, revision, linux.Change{}, true, func(_ context.Context, t *Tools) error {
+	err := p.tools(ctx, id, revision, linux.Change{}, linux.Sample, func(_ context.Context, t *Tools) error {
 		var err error
 		snap, err = linux.Collect(t, prev)
 		return err
@@ -234,12 +234,25 @@ func (p *Pool) Collect(ctx context.Context, id string, revision uint64, prev *li
 	return snap, err
 }
 
-func (p *Pool) Tools(ctx context.Context, id string, revision uint64, change linux.Change, work Work) error {
-	return p.tools(ctx, id, revision, change, false, work)
+// ProbeSecurity reserves one inspection before dialing. Background probes
+// must not evict recently used interactive tools from the idle pool.
+func (p *Pool) ProbeSecurity(ctx context.Context, id string, revision uint64) (linux.ProbeSample, error) {
+	var s linux.ProbeSample
+	err := p.tools(ctx, id, revision, linux.Change{}, linux.Inspection, func(_ context.Context, t *Tools) error {
+		var err error
+		s, err = linux.ProbeSecurity(t)
+		return err
+	})
+	return s, err
 }
 
-func (p *Pool) tools(ctx context.Context, id string, revision uint64, change linux.Change, sampling bool, work Work) error {
-	if change.Access() == "" || sampling && change != (linux.Change{}) {
+func (p *Pool) Tools(ctx context.Context, id string, revision uint64, change linux.Change, work Work) error {
+	return p.tools(ctx, id, revision, change, 0, work)
+}
+
+func (p *Pool) tools(ctx context.Context, id string, revision uint64, change linux.Change, reserved linux.Workload, work Work) error {
+	sampling := reserved != 0
+	if change.Access() == "" || sampling && (change != (linux.Change{}) || reserved != linux.Sample && reserved != linux.Inspection) {
 		return linux.ErrProtected
 	}
 	return p.lease(ctx, id, revision, change != (linux.Change{}), func(live context.Context, g *group, target Target) error {
@@ -247,8 +260,11 @@ func (p *Pool) tools(ctx context.Context, id string, revision uint64, change lin
 		// reconnect. A write is never queued for automatic execution.
 		if sampling || change != (linux.Change{}) && !strings.HasPrefix(change.Action, "file.") {
 			kind := control
-			if sampling {
+			switch reserved {
+			case linux.Sample:
 				kind = sample
+			case linux.Inspection:
+				kind = inspect
 			}
 			slot, err := p.limits.admit(target.Network(), kind)
 			if err != nil {
@@ -279,7 +295,7 @@ func (p *Pool) tools(ctx context.Context, id string, revision uint64, change lin
 		// A browser may be blocked on its own upload or download even
 		// after SSH has disconnected. Wake both ends of the operation.
 		stopLink := context.AfterFunc(l.ctx, func() { cancel(ErrConnect) })
-		state := &leaseState{sampleReserved: sampling}
+		state := &leaseState{reserved: reserved}
 		t := &Tools{ctx: ctx, link: l, port: target.Port, change: change, leaseState: state}
 		if change != (linux.Change{}) {
 			l.cache.invalidate(true)

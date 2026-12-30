@@ -17,17 +17,22 @@ type revisionInput struct {
 
 type hostViewModel struct {
 	inventory.Host
-	State monitor.State `json:"state"`
+	State    monitor.State            `json:"state"`
+	Security *monitor.SecuritySummary `json:"security,omitempty"`
 }
 
-func (s *Server) summary(h inventory.Host) hostViewModel {
+func (s *Server) summary(h inventory.Host, operator bool) hostViewModel {
 	status := s.sampler.State(h.ID)
 	if status.Current != nil {
 		compact := *status.Current
 		compact.Mounts = nil
 		status.Current = &compact
 	}
-	return hostViewModel{h, status}
+	out := hostViewModel{Host: h, State: status}
+	if operator {
+		out.Security = s.sampler.SecuritySummary(h.ID, h.Revision)
+	}
+	return out
 }
 
 func (s *Server) hosts() {
@@ -62,7 +67,7 @@ func (s *Server) hosts() {
 		}
 		list := make([]hostViewModel, len(hosts))
 		for i, h := range hosts {
-			list[i] = s.summary(h)
+			list[i] = s.summary(h, q.session.Profile.CanOperate(h.ID))
 		}
 		return list, nil
 	})
@@ -137,5 +142,5 @@ func (s *Server) saveHost(q *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.summary(h), nil
+	return s.summary(h, q.session.Profile.CanOperate(h.ID)), nil
 }

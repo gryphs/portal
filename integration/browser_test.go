@@ -222,6 +222,11 @@ func commands(i int, name string) sshtest.ExecFunc {
 		}
 		input := string(raw)
 		switch {
+		case strings.Contains(cmd, "portal:posture"):
+			if input != "" {
+				return 64
+			}
+			io.WriteString(out, sshtest.Posture(time.Now()))
 		case strings.Contains(cmd, "portal:metrics"):
 			n := 2 + int(step.Add(1))
 			cpu := 14 + (i*19+n*7)%41

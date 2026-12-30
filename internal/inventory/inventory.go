@@ -329,6 +329,10 @@ func (s *Service) Collect(ctx context.Context, id string, revision uint64, prev 
 	return s.pool.Collect(ctx, id, revision, prev)
 }
 
+func (s *Service) ProbeSecurity(ctx context.Context, id string, revision uint64) (linux.ProbeSample, error) {
+	return s.pool.ProbeSecurity(ctx, id, revision)
+}
+
 func (s *Service) Tools(ctx context.Context, id string, revision uint64, change linux.Change, work remote.Work) error {
 	return s.pool.Tools(ctx, id, revision, change, work)
 }

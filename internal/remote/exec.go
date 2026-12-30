@@ -28,14 +28,14 @@ type Tools struct {
 // Copies of a handle share all authorization state. A callback cannot
 // duplicate its one write or race two concurrent calls by copying Tools.
 type leaseState struct {
-	mu             sync.Mutex
-	pending        *read
-	previous       linux.Command
-	readback       linux.Command
-	reply          []byte
-	written        bool
-	started        atomic.Bool
-	sampleReserved bool
+	mu       sync.Mutex
+	pending  *read
+	previous linux.Command
+	readback linux.Command
+	reply    []byte
+	written  bool
+	started  atomic.Bool
+	reserved linux.Workload
 }
 
 type Work func(context.Context, *Tools) error
@@ -101,8 +101,8 @@ func (t *Tools) Run(command linux.Command) ([]byte, error) {
 	if t.written && readback == command {
 		return t.link.dispatch(t.ctx, plan, nil)
 	}
-	if plan.Workload == linux.Sample && t.sampleReserved {
-		t.sampleReserved = false
+	if plan.Workload == t.reserved && t.reserved != 0 {
+		t.reserved = 0
 		return t.link.dispatch(t.ctx, plan, nil)
 	}
 	// Never share or reuse a write prerequisite. Commit a cached read only

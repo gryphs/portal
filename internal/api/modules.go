@@ -229,6 +229,8 @@ func (s *Server) modules() {
 			return linux.Security(c)
 		})
 	})
+	s.route("GET "+base+"security/probe", hostTool, false, short, s.securityProbe)
+	s.route("POST "+base+"security/probe", hostTool, false, 30*time.Second, s.securityProbe)
 	s.changeRoute("POST "+base+"security/jail", 65*time.Second, func(q *request) (any, error) {
 		a, err := decode[linux.JailChange](q)
 		if err != nil {

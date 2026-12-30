@@ -45,11 +45,13 @@ type entry struct {
 	next          time.Time
 	deferredUntil time.Time
 	done          chan struct{}
+	security      securityState
 }
 
 type gateway interface {
 	List(identity.Access) ([]inventory.Host, error)
 	Collect(context.Context, string, uint64, *linux.Snapshot) (linux.Snapshot, error)
+	ProbeSecurity(context.Context, string, uint64) (linux.ProbeSample, error)
 }
 
 type Monitor struct {
@@ -61,6 +63,7 @@ type Monitor struct {
 	wg            sync.WaitGroup
 	wake          chan struct{}
 	active        int
+	activeProbes  int
 	db            *store.DB
 	persistFailed bool
 	alerts        *alerts.Service
@@ -90,8 +93,11 @@ func (m *Monitor) notify() {
 func (m *Monitor) Upsert(h inventory.Host) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if prev := m.entries[h.ID]; prev != nil && prev.revision >= h.Revision {
-		return
+	if prev := m.entries[h.ID]; prev != nil {
+		if prev.revision >= h.Revision {
+			return
+		}
+		prev.security.cancel()
 	}
 	e := &entry{id: h.ID, revision: h.Revision, state: State{Status: "pending", Trend: []float64{}}}
 	if h.Disabled {
@@ -107,6 +113,9 @@ func (m *Monitor) Upsert(h inventory.Host) {
 func (m *Monitor) Delete(id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if e := m.entries[id]; e != nil {
+		e.security.cancel()
+	}
 	delete(m.entries, id)
 	if m.alerts != nil {
 		m.alerts.Delete(id)
@@ -130,6 +139,7 @@ func (m *Monitor) run() {
 func (m *Monitor) schedule(now time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.scheduleProbes(now)
 	due := make([]*entry, 0)
 	for _, e := range m.entries {
 		if e.done == nil && e.state.Status != "disabled" && !now.Before(e.next) {
@@ -245,6 +255,9 @@ func (m *Monitor) finish(e *entry, snap linux.Snapshot, err error, duration time
 		trend = append(trend, p.CPU)
 	}
 	e.state.Trend = trend
+	if !now.Before(e.security.next) {
+		m.notify()
+	}
 	return observed
 }
 

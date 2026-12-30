@@ -143,11 +143,12 @@ func TestToolRoutesAfterProofTimeout(t *testing.T) {
 			}
 		}
 		for _, path := range []string{"services", "services/detail?name=nginx.service", "processes", "processes/detail?pid=1",
-			"logs?source=system&limit=1&priority=3", "security", "firewall", "files?path=/", "files/text?path=/file",
+			"logs?source=system&limit=1&priority=3", "security", "security/probe", "firewall", "files?path=/", "files/text?path=/file",
 			"files/checksum?path=/file&version=" + version, "files/download?path=/file"} {
 			call("GET", path, "", "0", 409, "conflict")
 		}
 		call("POST", "disk", `{"path":"/","kind":"usage"}`, "0", 409, "conflict")
+		call("POST", "security/probe", "{}", "0", 409, "conflict")
 		call("POST", "refresh", "{}", "", 404, "not_found")
 		for feature, body := range map[string]string{
 			"services":      `{"name":"nginx.service","action":"restart"}`,

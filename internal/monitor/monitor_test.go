@@ -26,6 +26,10 @@ func (s *failingSource) Collect(context.Context, string, uint64, *linux.Snapshot
 	s.calls.Add(1)
 	return linux.Snapshot{}, remote.ErrAuth
 }
+func (s *failingSource) ProbeSecurity(context.Context, string, uint64) (linux.ProbeSample, error) {
+	s.calls.Add(1)
+	return linux.ProbeSample{}, remote.ErrAuth
+}
 
 func TestCoalesceAndBlock(t *testing.T) {
 	source := &failingSource{}

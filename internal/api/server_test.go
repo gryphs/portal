@@ -209,6 +209,8 @@ func fixtureCommand(cmd string, in io.Reader, out, stderr io.Writer) uint32 {
 		return 1
 	}
 	switch {
+	case strings.Contains(cmd, "portal:posture"):
+		io.WriteString(out, sshtest.Posture(time.Now()))
 	case strings.Contains(cmd, "portal:metrics"):
 		io.WriteString(out, strings.Join([]string{
 			"cpu 1 1 1 10", "100 80", "MemTotal: 1024 kB\nMemAvailable: 512 kB", "1 2 3 2/80 142", "node\n6.8\nx86_64", "PRETTY_NAME=Portal", "2\nmodel name : CPU", "/dev/vda 100 30 70 30% /", "boot", "cpu 2 2 1 18",
@@ -253,6 +255,12 @@ func (c *testClient) addNamedHost(name string, node *sshtest.Server) inventory.H
 		c.t.Fatal(err)
 	}
 	c.call("POST", "hosts/"+h.ID+"/refresh", nil, 200)
+	// The initial automatic probe has its own channel. Wait for both
+	// observations before asserting exact SSH dispatch counts in tests.
+	waitFor(c.t, func() bool {
+		state, err := c.server.sampler.Security(h.ID, h.Revision)
+		return err == nil && !state.Checking && len(state.History) > 0
+	})
 	return h
 }
 
@@ -316,12 +324,14 @@ func TestViewerCannotOperate(t *testing.T) {
 	c.call("PUT", "password", map[string]string{"oldPassword": loginPassword, "newPassword": loginPassword + "!"}, 204)
 	c.login("view", loginPassword+"!")
 	base := "hosts/" + h.ID
-	c.call("GET", "hosts", nil, 200)
+	if data := c.call("GET", "hosts", nil, 200); bytes.Contains(data, []byte(`"security":`)) {
+		t.Fatal("viewer received security summary")
+	}
 	c.call("GET", base, nil, 200)
-	for _, p := range []string{"members", "system", "audit", "hosts/unknown", "hosts/unknown/metrics?range=7d", base + "/files?path=/", base + "/security", base + "/services", base + "/services/detail?name=nginx.service", base + "/processes/detail?pid=1", base + "/logs", base + "/terminal"} {
+	for _, p := range []string{"members", "system", "audit", "hosts/unknown", "hosts/unknown/metrics?range=7d", base + "/files?path=/", base + "/security", base + "/security/probe", base + "/services", base + "/services/detail?name=nginx.service", base + "/processes/detail?pid=1", base + "/logs", base + "/terminal"} {
 		c.call("GET", p, nil, 403)
 	}
-	for _, p := range []string{"hosts", "hosts/probe", base + "/firewall", base + "/terminal/ticket"} {
+	for _, p := range []string{"hosts", "hosts/probe", base + "/firewall", base + "/security/probe", base + "/terminal/ticket"} {
 		c.call("POST", p, nil, 403)
 	}
 }
