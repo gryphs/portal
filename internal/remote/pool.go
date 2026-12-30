@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,7 +19,8 @@ const (
 
 	// Periodically re-authenticate even a continuously sampled host. Never
 	// interrupt a running transfer or change the transport during a lease.
-	maxLifetime = 30 * time.Minute
+	maxLifetime  = 30 * time.Minute
+	authCooldown = 10 * time.Second
 )
 
 // Target must be comparable. Any edit to identity or credentials increases
@@ -35,12 +37,21 @@ type Source interface {
 }
 
 type group struct {
-	id      string
-	ctx     context.Context
-	cancel  context.CancelFunc
-	active  int
-	writing bool
-	link    *link
+	id       string
+	ctx      context.Context
+	cancel   context.CancelFunc
+	active   int
+	writing  bool
+	link     *link
+	rejected *rejection
+}
+
+// Cache only a sanitized refusal for this exact inventory generation.
+// In particular, retain neither the supplied secret nor the peer's error.
+type rejection struct {
+	target Target
+	cause  error
+	until  time.Time
 }
 
 // A link belongs to one generation of one inventory entry. Waiters share a
@@ -160,23 +171,48 @@ func (p *Pool) lease(ctx context.Context, id string, revision uint64, writing bo
 	return err
 }
 
-func (p *Pool) dial(ctx context.Context, id string, target Target) (*connection, error) {
+func (p *Pool) dial(ctx context.Context, g *group, target Target) (*connection, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	p.mu.Lock()
+	if p.groups[g.id] != g {
+		p.mu.Unlock()
+		return nil, context.Canceled
+	}
+	if r := g.rejected; r != nil && r.target == target && time.Now().Before(r.until) {
+		p.mu.Unlock()
+		return nil, r.cause
+	}
+	p.mu.Unlock()
 	slot, err := p.limits.admit(target.Network(), dialSSH)
 	if err != nil {
 		return nil, err
 	}
 	defer slot.release()
-	cred, err := p.source.Credential(id, target.Revision)
+	cred, err := p.source.Credential(g.id, target.Revision)
 	if err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return p.dialer.dial(ctx, target.Endpoint, target.Pin, cred)
+	conn, err := p.dialer.dial(ctx, target.Endpoint, target.Pin, cred)
+	if err != nil && ctx.Err() == nil {
+		// Avoid repeating rejected credentials across tools and new PTYs.
+		// Transient network failures and cancellations are never cached.
+		for _, cause := range []error{ErrAuth, ErrCredential, ErrKey, ErrWeakKey, ErrForbidden} {
+			if errors.Is(err, cause) {
+				p.mu.Lock()
+				if p.groups[g.id] == g {
+					g.rejected = &rejection{target: target, cause: cause, until: time.Now().Add(authCooldown)}
+				}
+				p.mu.Unlock()
+				break
+			}
+		}
+	}
+	return conn, err
 }
 
 func (p *Pool) Tools(ctx context.Context, id string, revision uint64, change linux.Change, work Work) error {
@@ -270,7 +306,7 @@ func (p *Pool) attach(g *group, target Target) (*link, error) {
 }
 
 func (p *Pool) connect(g *group, l *link) {
-	conn, err := p.dial(l.ctx, g.id, l.target)
+	conn, err := p.dial(l.ctx, g, l.target)
 	if err == nil {
 		tuneToolSocket(conn.Socket)
 	}
@@ -347,7 +383,7 @@ func (p *Pool) disconnect(g *group) {
 }
 
 func (p *Pool) prune(g *group) {
-	if g.active == 0 && g.link == nil && p.groups[g.id] == g {
+	if g.active == 0 && g.link == nil && g.rejected == nil && p.groups[g.id] == g {
 		p.discard(g)
 	}
 }
@@ -372,6 +408,10 @@ func (p *Pool) Sweep() {
 	defer p.mu.Unlock()
 	now := time.Now()
 	for _, g := range p.groups {
+		if g.rejected != nil && !now.Before(g.rejected.until) {
+			g.rejected = nil
+			p.prune(g)
+		}
 		if g.link != nil && g.link.expired(now) {
 			p.disconnect(g)
 			p.prune(g)

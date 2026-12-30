@@ -68,13 +68,25 @@ func (l *link) query(ctx context.Context, key linux.Command, plan linux.Plan) ([
 		data, err := l.execute(ctx, plan)
 		return data, nil, err
 	}
-	c.expire(time.Now())
+	now := time.Now()
+	c.expire(now)
 	if e, ok := c.entries[key]; ok {
 		l.pool.hits.Add(1)
 		c.mu.Unlock()
 		return bytes.Clone(e.data), nil, nil
 	}
 	r := c.reads[key]
+	if r != nil {
+		// The first consumer can still be parsing or doing other work
+		// after SSH has finished. Its lifetime must not extend the TTL.
+		select {
+		case <-r.done:
+			if r.err != nil || !now.Before(r.expires) {
+				r = nil
+			}
+		default:
+		}
+	}
 	if r == nil {
 		if c.reads == nil {
 			c.reads = make(map[linux.Command]*read)

@@ -302,3 +302,27 @@ func BenchmarkToolPlane(b *testing.B) {
 		})
 	}
 }
+
+func TestSlowConsumerCannotExtendTTL(t *testing.T) {
+	p, _, node := testPool(t, func(_ string, in io.Reader, out, _ io.Writer) uint32 {
+		io.Copy(io.Discard, in)
+		io.WriteString(out, listResult)
+		return 0
+	})
+	err := p.Tools(t.Context(), "n", 1, linux.Change{}, func(ctx context.Context, c *Tools) error {
+		if err := listServices(ctx, c); err != nil {
+			return err
+		}
+		// The first tool is still holding the completed but unpublished read.
+		c.link.cache.mu.Lock()
+		c.pending.expires = time.Now().Add(-time.Second)
+		c.link.cache.mu.Unlock()
+		return p.Tools(ctx, "n", 1, linux.Change{}, listServices)
+	})
+	if err != nil || node.Execs.Load() != 2 {
+		t.Fatal("coalesced an expired reply", err)
+	}
+	if err := p.Tools(t.Context(), "n", 1, linux.Change{}, listServices); err != nil || node.Execs.Load() != 2 {
+		t.Fatal("old consumer evicted the new value", err)
+	}
+}

@@ -24,7 +24,7 @@ type pty struct {
 
 func (p *Pool) Terminal(ctx context.Context, id string, revision uint64, work TerminalWork) error {
 	return p.lease(ctx, id, revision, false, func(live context.Context, g *group, target Target) error {
-		conn, err := p.dial(live, id, target)
+		conn, err := p.dial(live, g, target)
 		if err != nil {
 			return err
 		}

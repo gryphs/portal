@@ -239,3 +239,38 @@ func TestSFTPWriteScope(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRejectedCredentialCooldown(t *testing.T) {
+	p, s, node := testPool(t, nil)
+	s.target.User = "unregistered"
+	run := func() error {
+		return p.Tools(t.Context(), "a", s.target.Revision, linux.Change{}, func(context.Context, *Tools) error { return nil })
+	}
+	for range 3 {
+		if err := run(); !errors.Is(err, ErrAuth) {
+			t.Fatal("expected a refusal", err)
+		}
+	}
+	err := p.Terminal(t.Context(), "a", 1, func(context.Context, *Terminal) error { return nil })
+	if !errors.Is(err, ErrAuth) || s.loads.Load() != 1 || node.AuthRequests.Load() != 1 {
+		t.Fatal("resent a refused credential", err)
+	}
+	p.mu.Lock()
+	p.groups["a"].rejected.until = time.Now().Add(-time.Second)
+	p.mu.Unlock()
+	p.Sweep()
+	p.mu.Lock()
+	retained := len(p.groups)
+	p.mu.Unlock()
+	if retained != 0 {
+		t.Fatal("retained expired refusal")
+	}
+	if err := run(); !errors.Is(err, ErrAuth) || node.AuthRequests.Load() != 2 {
+		t.Fatal("cooldown did not expire", err)
+	}
+	s.target.User = "root"
+	s.target.Revision++
+	if err := run(); err != nil || node.AuthRequests.Load() != 3 {
+		t.Fatal("refusal crossed revisions", err)
+	}
+}
