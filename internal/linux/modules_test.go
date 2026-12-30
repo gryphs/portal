@@ -96,6 +96,12 @@ func TestDiskScan(t *testing.T) {
 	if err != nil || large.Partial || large.Count != 1 || large.Items[0].Bytes != 1<<20 || large.Items[0].Path != bigFile {
 		t.Fatal(large, err)
 	}
+	if err := os.Symlink(root, filepath.Join(root, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DiskUsage(r, filepath.Join(root, "alias", filepath.Base(dir))); !errors.Is(err, ErrProtected) {
+		t.Fatal("scanned via redirected parent", err)
+	}
 	for _, p := range []string{"", "..", "/a/..", "/etc//passwd", "/proc/sys", "/dev", "/a\nb", "/sys", "/node\u202e"} {
 		if _, err := DiskUsage(r, p); !errors.Is(err, ErrInput) {
 			t.Error(p, err)

@@ -17,6 +17,8 @@ const scanStart = `# portal:disk
 command -v timeout >/dev/null 2>&1 && command -v nice >/dev/null 2>&1 || exit 127
 [ -d "$1" ] && [ ! -L "$1" ] || exit 66
 [ -r "$1" ] && [ -x "$1" ] || exit 77
+physical=$(cd -P "$1" && pwd -P) || exit 77
+[ "$physical" = "$1" ] || exit 78
 if command -v ionice >/dev/null 2>&1; then ionice -c 3 -p "$$" >/dev/null 2>&1 || :; fi
 `
 

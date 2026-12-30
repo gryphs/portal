@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pkg/sftp"
 )
@@ -60,22 +61,21 @@ func (l *responseLink) forward() {
 		_, _ = l.Conn.Write(p.payload)
 	}
 }
-func BenchmarkSFTPDownload(b *testing.B) {
+func delayedSFTP(b *testing.B, data []byte) (*sftp.Client, string) {
+	b.Helper()
 	name := filepath.Join(b.TempDir(), "file.bin")
-	const size = 2 << 20
-	if err := os.WriteFile(name, make([]byte, size), 0600); err != nil {
+	if err := os.WriteFile(name, data, 0600); err != nil {
 		b.Fatal(err)
 	}
 	a, c := net.Pipe()
-	defer a.Close()
-	defer c.Close()
+	b.Cleanup(func() { a.Close(); c.Close() })
 	link := &responseLink{a, make(chan packet, 64)}
 	go link.forward()
 	server, err := sftp.NewServer(link, sftp.ReadOnly())
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer server.Close()
+	b.Cleanup(func() { server.Close() })
 	go func() {
 		_ = server.Serve()
 		close(link.queue)
@@ -84,7 +84,13 @@ func BenchmarkSFTPDownload(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer client.Close()
+	b.Cleanup(func() { client.Close() })
+	return client, name
+}
+
+func BenchmarkSFTPDownload(b *testing.B) {
+	const size = 2 << 20
+	client, name := delayedSFTP(b, make([]byte, size))
 	for _, mode := range []string{"32KiB", "256KiB"} {
 		b.Run(mode, func(b *testing.B) {
 			b.SetBytes(size)
@@ -100,6 +106,40 @@ func BenchmarkSFTPDownload(b *testing.B) {
 					return err
 				})
 				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkSFTPText(b *testing.B) {
+	data := bytes.Repeat([]byte{'x'}, MaxEdit)
+	client, name := delayedSFTP(b, data)
+	// Compare the previous grow-as-you-read strategy under the exact same
+	// round-trip delay, metadata checks, text validation and digest.
+	grow := func(c *sftp.Client, p string) (TextFile, error) {
+		f, info, err := openRegular(c, p, MaxEdit)
+		if err != nil {
+			return TextFile{}, err
+		}
+		defer f.Close()
+		data, err := io.ReadAll(io.LimitReader(f, MaxEdit+1))
+		if err != nil || int64(len(data)) != info.Size || bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+			return TextFile{}, ErrFormat
+		}
+		return TextFile{FileInfo: info, Content: string(data), Digest: digest(data)}, nil
+	}
+	for _, mode := range []struct {
+		name string
+		read func(*sftp.Client, string) (TextFile, error)
+	}{{"grow", grow}, {"sized", ReadText}} {
+		b.Run(mode.name, func(b *testing.B) {
+			want := digest(data)
+			b.SetBytes(int64(len(data)))
+			for b.Loop() {
+				file, err := mode.read(client, name)
+				if err != nil || file.Digest != want || len(file.Content) != len(data) {
 					b.Fatal(err)
 				}
 			}

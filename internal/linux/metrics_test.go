@@ -24,6 +24,9 @@ func (l localRunner) Run(c Command) ([]byte, error) {
 	cmd := exec.CommandContext(l.ctx, "/bin/sh", "-c", plan.Script)
 	cmd.Stdin = strings.NewReader(plan.Input)
 	out, err := cmd.Output()
+	if exit, ok := err.(*exec.ExitError); ok {
+		return nil, &ExecError{Status: exit.ExitCode()}
+	}
 	if len(out) > plan.Limit {
 		return nil, ErrFormat
 	}

@@ -190,13 +190,19 @@ func ReadText(c *sftp.Client, p string) (TextFile, error) {
 		return TextFile{}, err
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, MaxEdit+1))
-	if err != nil {
+	// The size has already been checked against MaxEdit. A single large
+	// buffer lets the SFTP client pipeline packet reads, including a final
+	// byte to detect growth since FSTAT.
+	b := make([]byte, info.Size+1)
+	defer clear(b)
+	n, err := io.ReadFull(f, b)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return TextFile{}, fileErr(err)
 	}
-	if int64(len(b)) != info.Size {
+	if int64(n) != info.Size {
 		return TextFile{}, ErrChanged
 	}
+	b = b[:n]
 	if bytes.IndexByte(b, 0) >= 0 || !utf8.Valid(b) {
 		return TextFile{}, ErrBinary
 	}
@@ -257,13 +263,48 @@ func (a FileChange) Validate() error {
 	return nil
 }
 
-func absent(c *sftp.Client, p string) error {
-	_, err := c.Lstat(p)
-	if err == nil {
-		return ErrExists
+// writeStat returns nil, nil for an absent leaf only. Ask the server for
+// the physical parent at the same time as LSTAT, so an alias cannot silently
+// redirect a write on servers that resolve symlinks in REALPATH. The leaf
+// itself may be a symlink being renamed or removed. SFTP v3 cannot lock
+// the path against concurrent replacement by another client.
+func writeStat(c *sftp.Client, p string) (os.FileInfo, error) {
+	if !mutable(p) {
+		return nil, ErrProtected
 	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return fileErr(err)
+	var checked chan error
+	if dir := path.Dir(p); dir != "/" {
+		checked = make(chan error, 1)
+		go func() {
+			physical, err := c.RealPath(dir)
+			if err != nil {
+				checked <- fileErr(err)
+			} else if physical != dir {
+				checked <- ErrProtected
+			} else {
+				checked <- nil
+			}
+		}()
+	}
+	fi, err := c.Lstat(p)
+	if checked != nil {
+		if parentErr := <-checked; parentErr != nil {
+			return nil, parentErr
+		}
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return fi, fileErr(err)
+}
+
+func absent(c *sftp.Client, p string) error {
+	fi, err := writeStat(c, p)
+	if err != nil {
+		return err
+	}
+	if fi != nil {
+		return ErrExists
 	}
 	return nil
 }
@@ -290,9 +331,12 @@ func ChangeFile(c *sftp.Client, a FileChange) error {
 	if a.Action == "create" {
 		return Upload(c, a.Path, strings.NewReader(a.Content), int64(len(a.Content)))
 	}
-	fi, err := c.Lstat(a.Path)
+	fi, err := writeStat(c, a.Path)
 	if err != nil {
-		return fileErr(err)
+		return err
+	}
+	if fi == nil {
+		return ErrMissing
 	}
 	info := fileInfo(a.Path, fi)
 	if info.Version != a.Version {

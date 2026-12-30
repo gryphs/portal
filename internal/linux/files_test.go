@@ -14,10 +14,15 @@ import (
 
 func testFiles(t *testing.T, fn func(*sftp.Client)) {
 	t.Helper()
+	testFS(t, sftp.InMemHandler(), fn)
+}
+
+func testFS(t *testing.T, handlers sftp.Handlers, fn func(*sftp.Client)) {
+	t.Helper()
 	left, right := net.Pipe()
 	defer left.Close()
 	defer right.Close()
-	server := sftp.NewRequestServer(left, sftp.InMemHandler())
+	server := sftp.NewRequestServer(left, handlers)
 	defer server.Close()
 	go server.Serve()
 	c, err := sftp.NewClientPipe(right, right, sftp.MaxConcurrentRequestsPerFile(8), sftp.UseConcurrentWrites(true))
@@ -26,6 +31,67 @@ func testFiles(t *testing.T, fn func(*sftp.Client)) {
 	}
 	defer c.Close()
 	fn(c)
+}
+
+type aliasParent struct{ sftp.FileLister }
+
+func (aliasParent) RealPath(p string) (string, error) {
+	if p == "/alias" {
+		return "/physical", nil
+	}
+	return p, nil
+}
+
+func TestRefuseRedirectedFileMutation(t *testing.T) {
+	h := sftp.InMemHandler()
+	h.FileList = aliasParent{h.FileList}
+	testFS(t, h, func(c *sftp.Client) {
+		if err := c.Mkdir("/alias"); err != nil {
+			t.Fatal(err)
+		}
+		if err := Upload(c, "/source", strings.NewReader("ok"), 2); err != nil {
+			t.Fatal(err)
+		}
+		source, err := ReadText(c, "/source")
+		if err != nil {
+			t.Fatal(err)
+		}
+		const p = "/alias/new"
+		for _, change := range []FileChange{
+			{Action: "mkdir", Path: p},
+			{Action: "create", Path: p},
+			{Action: "rename", Path: "/source", Target: p, Version: source.Version},
+			{Action: "delete", Path: p, Version: source.Version},
+			{Action: "chmod", Path: p, Version: source.Version, Mode: "640"},
+			{Action: "edit", Path: p, Version: source.Version, Digest: source.Digest},
+		} {
+			if err := ChangeFile(c, change); !errors.Is(err, ErrProtected) {
+				t.Fatal(change.Action, err)
+			}
+		}
+		if _, err := UploadVerified(t.Context(), c, p, strings.NewReader("ok"), 2, ""); !errors.Is(err, ErrProtected) {
+			t.Fatal("redirected upload", err)
+		}
+		if files, err := c.ReadDir("/alias"); err != nil || len(files) != 0 {
+			t.Fatal("created a redirected temporary file", err)
+		}
+	})
+}
+
+func TestPipelinedReadText(t *testing.T) {
+	testFiles(t, func(c *sftp.Client) {
+		for i, size := range []int{0, 1, 32767, 32768, 32769, transferBlock, MaxEdit} {
+			name := "/file" + string(rune('a'+i))
+			data := strings.Repeat("x", size)
+			if err := Upload(c, name, strings.NewReader(data), int64(size)); err != nil {
+				t.Fatal(err)
+			}
+			file, err := ReadText(c, name)
+			if err != nil || file.Content != data || file.Digest != digest([]byte(data)) {
+				t.Fatal(size, err)
+			}
+		}
+	})
 }
 
 func TestFileLifecycle(t *testing.T) {

@@ -271,6 +271,8 @@ func moduleError(err error) error {
 		return ErrChanged
 	case 77:
 		return ErrPermission
+	case 78:
+		return ErrProtected
 	case 124, 137:
 		return ErrTimeout
 	case 127:
