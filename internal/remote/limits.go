@@ -202,7 +202,11 @@ func (p *permit) wait(ctx context.Context, bytes int) error {
 
 // checkEndpoint gates discovery and credential checks separately from
 // registered workloads. These never borrow an already authenticated link.
-func (p *Pool) checkEndpoint(ctx context.Context, ep Endpoint, fn func(context.Context) error) error {
+func (p *Pool) checkEndpoint(ctx context.Context, ep Endpoint, fn func(context.Context, Endpoint) error) error {
+	ep, err := ep.Normalize()
+	if err != nil {
+		return err
+	}
 	slot, err := p.limits.admit(ep.Network(), testSSH)
 	if err != nil {
 		return err
@@ -215,12 +219,12 @@ func (p *Pool) checkEndpoint(ctx context.Context, ep Endpoint, fn func(context.C
 	if p.ctx.Err() != nil || live.Err() != nil {
 		return context.Canceled
 	}
-	return fn(live)
+	return fn(live, ep)
 }
 
 func (p *Pool) Probe(ctx context.Context, ep Endpoint) (KeyInfo, error) {
 	var key KeyInfo
-	err := p.checkEndpoint(ctx, ep, func(live context.Context) error {
+	err := p.checkEndpoint(ctx, ep, func(live context.Context, ep Endpoint) error {
 		var err error
 		key, err = p.dialer.probe(live, ep)
 		return err
@@ -230,7 +234,7 @@ func (p *Pool) Probe(ctx context.Context, ep Endpoint) (KeyInfo, error) {
 
 func (p *Pool) Verify(ctx context.Context, ep Endpoint, pin string, cred Credential) (*KeyInfo, error) {
 	var key *KeyInfo
-	err := p.checkEndpoint(ctx, ep, func(live context.Context) error {
+	err := p.checkEndpoint(ctx, ep, func(live context.Context, ep Endpoint) error {
 		conn, err := p.dialer.dial(live, ep, pin, cred)
 		if err != nil {
 			return err

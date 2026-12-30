@@ -140,6 +140,26 @@ func TestSecurityReport(t *testing.T) {
 	}
 }
 
+func TestBanRequiresKnownManagementAddresses(t *testing.T) {
+	const known = "192.0.2.1"
+	a := JailChange{"banip", "192.0.2.2"}
+	state := SecurityReport{Peer: known, Fail2Ban: Jail{Active: true}}
+	for _, raw := range []string{"", "?", "::", "0.0.0.0", "224.1.1.1", "::ffff:0.0.0.0", "2001:db8::1%eth0", "::ffff:192.0.2.2"} {
+		state.Peer = known
+		if err := a.check(state, raw); !errors.Is(err, ErrProtected) {
+			t.Errorf("accepted browser source %q", raw)
+		}
+		state.Peer = raw
+		if err := a.check(state, known); !errors.Is(err, ErrProtected) {
+			t.Errorf("accepted SSH source %q", raw)
+		}
+	}
+	state.Peer = "::ffff:192.0.2.1"
+	if err := a.check(state, "::1"); err != nil {
+		t.Fatal("blocked a known local address", err)
+	}
+}
+
 func TestFirewallRequiresExplicitScope(t *testing.T) {
 	r := &stub{data: "22\x00ufw\x00Status: active\n"}
 	a := FirewallChange{Backend: "ufw", Action: "add", Version: digest([]byte(r.data)), FirewallRule: FirewallRule{Port: 443, Protocol: "tcp", Policy: "allow"}}

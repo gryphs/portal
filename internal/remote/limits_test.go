@@ -156,7 +156,7 @@ type sink struct{ io.Writer }
 func (sink) Close() error { return nil }
 
 func TestLimitsBeforeSSHDispatch(t *testing.T) {
-	p, _, node := testPool(t, func(_ string, in io.Reader, out, _ io.Writer) uint32 {
+	p, source, node := testPool(t, func(_ string, in io.Reader, out, _ io.Writer) uint32 {
 		io.Copy(io.Discard, in)
 		io.WriteString(out, listResult)
 		return 0
@@ -177,8 +177,9 @@ func TestLimitsBeforeSSHDispatch(t *testing.T) {
 		}
 	}
 	p.Invalidate("a")
+	source.target.Address = "::ffff:127.0.0.1"
 	if err := p.Tools(t.Context(), "b", 1, linux.Change{}, list); !errors.Is(err, ErrRateLimited) {
-		t.Fatal("another inventory ID reset limit", err)
+		t.Fatal("another inventory ID or address spelling reset the limit", err)
 	}
 	if node.Subsystems.Load() != int64(rules[query].burst-1) {
 		t.Fatal("rejected work reached SFTP")
@@ -227,6 +228,7 @@ func TestEnrollmentBudget(t *testing.T) {
 		}
 	}
 	cred := Credential{Mode: "password", Password: "irrelevant"}
+	source.target.Address = " ::ffff:127.0.0.1 "
 	if _, err := p.Verify(t.Context(), source.target.Endpoint, source.target.Pin, cred); !errors.Is(err, ErrRateLimited) || node.AuthRequests.Load() != 0 {
 		t.Fatal("credential check did not share the probe budget", err)
 	}

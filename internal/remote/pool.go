@@ -158,6 +158,12 @@ func (p *Pool) lease(ctx context.Context, id string, revision uint64, writing bo
 	if revision == 0 || target.Revision != revision {
 		return ErrRevision
 	}
+	// Budgeting, link identity and the actual dial must agree even if a
+	// Source returns a different spelling of the same address.
+	target.Endpoint, err = target.Endpoint.Normalize()
+	if err != nil {
+		return err
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}

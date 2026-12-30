@@ -209,10 +209,15 @@ func (a JailChange) check(state SecurityReport, clientIP string) error {
 	}
 	switch a.Action {
 	case "banip":
-		peer, err := netip.ParseAddr(state.Peer)
-		client, clientErr := netip.ParseAddr(clientIP)
-		if err != nil || clientErr != nil || peer.Unmap().String() == a.Value || client.Unmap().String() == a.Value {
-			return ErrProtected
+		for _, raw := range []string{state.Peer, clientIP} {
+			ip, err := netip.ParseAddr(raw)
+			if err != nil || ip.Zone() != "" {
+				return ErrProtected
+			}
+			ip = ip.Unmap()
+			if (!ip.IsGlobalUnicast() && !ip.IsLoopback()) || ip.String() == a.Value {
+				return ErrProtected
+			}
 		}
 		if slices.Contains(j.Banned, a.Value) {
 			return ErrExists
