@@ -45,7 +45,8 @@ export function HostForm({node,rotate,onClose}:Props) {
   const expected=pasted.length===1?pasted[0]:/^\d+$/.test(pasted[0])?pasted[1]:''
   const pinMatch=!!probe&&expected===probe.fingerprint
   const allowed=verified&&(pinMatch||(!known.trim()&&!changedKey))
-  const keyFile=probe&&keyPaths[probe.type] ? 'ssh_host_'+keyPaths[probe.type]+'_key.pub' : 'ssh_host_*_key.pub'
+  const checkCommand=probe&&Object.hasOwn(keyPaths,probe.type)?
+    'ssh-keygen -lf /etc/ssh/ssh_host_'+keyPaths[probe.type]+'_key.pub -E sha256':''
   const groups=Array.from(new Set(hosts.map(n=>n.group).filter(Boolean)))
 
   function setKey(value:string){
@@ -129,8 +130,9 @@ export function HostForm({node,rotate,onClose}:Props) {
           {changedKey&&<Notice tone="error">本次指纹与原记录不同。请先核实是否重装系统或轮换了 SSH 主机密钥。</Notice>}
           <div className="verify-help">
             <h3>通过独立渠道核对</h3>
-            <p>从云控制台或已信任的终端登录目标服务器，运行下方命令，将输出与上方指纹逐字比对。</p>
-            <div className="pin-value"><code>ssh-keygen -lf /etc/ssh/{keyFile} -E sha256</code><CopyButton text={`ssh-keygen -lf /etc/ssh/${keyFile} -E sha256`} label="复制核验命令"/></div>
+            {checkCommand?<><p>从云控制台或已信任的终端登录目标服务器，核对同类型主机公钥的指纹。下方命令使用默认公钥路径。</p>
+              <div className="pin-value"><code>{checkCommand}</code><CopyButton text={checkCommand} label="复制核验命令"/></div></>:
+              <p>未识别此公钥类型的默认路径。请从可信控制台获取对应主机公钥的 SHA-256 指纹，逐字核对。</p>}
           </div>
           <Field label={changedKey?'粘贴可信渠道提供的新指纹':'自动比对指纹（可选）'} hint={changedKey?'主机指纹发生变化，必须独立核实新指纹。原指纹为 '+node.fingerprint:'支持 SHA256 指纹或 ssh-keygen -lf 的单行输出。'}>
             <TextInput autoComplete="off" autoCapitalize="off" spellCheck={false} value={known} maxLength={1024} onChange={e=>{setKnown(e.target.value);setVerified(false)}} placeholder="SHA256:…" className="mono"/>

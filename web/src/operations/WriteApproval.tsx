@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ShieldCheck } from 'lucide-react'
 import { isCurrentSession, message, nodePath, post, serverNow } from '../api'
 import type { NodeInfo } from '../model'
@@ -21,6 +21,26 @@ type Request = {
 }
 
 const Approval = createContext<(request:Request)=>void>(request=>request.resolve(null))
+
+// Do not enable confirmation on an incomplete or incompatible server reply.
+function completeReview(r:Review,feature:Feature,body:unknown) {
+  const text=(value:unknown)=>typeof value==='string'&&value.trim().length>0
+  if(r?.access!=='write'||!text(r.title)||!text(r.node)||!text(r.impact)||
+    r.confirmLabel!==undefined&&!text(r.confirmLabel)||!text(r.expires)||!Number.isFinite(Date.parse(r.expires))||
+    !Array.isArray(r.fields)||!r.fields.length||!r.fields.every(f=>text(f?.label)&&text(f?.value))||
+    !Array.isArray(r.commands)||!r.commands.length||!r.commands.every(text)||
+    !Array.isArray(r.confirmations)||!r.confirmations.length||!r.confirmations.every(text)||
+    new Set(r.confirmations).size!==r.confirmations.length)return false
+  if(feature==='files/upload'){
+    const items=(body as {items?:{path:string}[]})?.items
+    if(!Array.isArray(items)||items.length!==r.confirmations.length||items.length!==r.fields.length||
+      !items.every((item,i)=>r.fields[i].path&&r.fields[i].value===item.path))return false
+  }else if(r.confirmations.length!==1)return false
+  if(feature.startsWith('files'))return r.protocol==='SFTP'&&r.steps===undefined
+  const order=feature==='firewall'?['read','write','read']:['read','write']
+  return r.protocol==='SSH'&&Array.isArray(r.steps)&&r.steps.length===order.length&&
+    r.steps.every((s,i)=>s?.access===order[i]&&text(s.script)&&(s.access==='read'&&s.input===undefined||text(s.input)))
+}
 
 // The initiating page owns the interaction. Navigating away, switching
 // sessions or closing the dialog cannot resume a pending write elsewhere.
@@ -93,6 +113,27 @@ function Commands({review}:{review:Review}){
   </details>
 }
 
+function ReviewFields({fields}:{fields:Review['fields']}){
+  const ref=useRef<HTMLDListElement>(null)
+  const hint=useId()
+  const [scrollable,setScrollable]=useState(false)
+  useLayoutEffect(()=>{
+    const list=ref.current!
+    const measure=()=>setScrollable(list.scrollHeight>list.clientHeight+1)
+    const observer=new ResizeObserver(measure)
+    observer.observe(list)
+    measure()
+    return ()=>observer.disconnect()
+  },[fields])
+  return <div>
+    <dl ref={ref} className="write-fields" tabIndex={scrollable?0:undefined} aria-label="操作范围" aria-describedby={scrollable?hint:undefined}>
+      {fields.map((field,i)=><div key={i}><dt>{field.label}</dt>
+        <dd>{field.path?<LiteralPath value={field.value}/>:field.value}</dd></div>)}
+    </dl>
+    {scrollable&&<p id={hint} className="write-scroll-hint">共 {fields.length} 项，滚动查看完整范围</p>}
+  </div>
+}
+
 function ApprovalDialog({request,finish}:{request:Request;finish:(value:string[]|null)=>void}){
   const {node,target,feature,body}=request
   const {hosts}=useWorkspace()
@@ -104,12 +145,7 @@ function ApprovalDialog({request,finish}:{request:Request;finish:(value:string[]
     const controller=new AbortController()
     const {signal}=controller
     post<Review>(nodePath(node,feature+'/preview'),body,{revision:node.revision,signal,verify:false}).then(r=>{
-      const protocol=feature.startsWith('files')?'SFTP':'SSH'
-      if(r?.access!=='write'||r.protocol!==protocol||!r.title||!r.node||!r.impact||!r.fields?.length||
-        !r.commands?.length||!r.confirmations?.length||!r.confirmations.every(v=>!!v)||
-        feature!=='files/upload'&&r.confirmations.length!==1||
-        protocol==='SSH'&&r.steps?.filter(s=>s.access==='write').length!==1||
-        !Number.isFinite(Date.parse(r.expires))){
+      if(!completeReview(r,feature,body)){
         throw new Error('未获得可核对的执行计划，已阻止写入')
       }
       if(!signal.aborted)setReview(r)
@@ -131,10 +167,7 @@ function ApprovalDialog({request,finish}:{request:Request;finish:(value:string[]
     <div className="form-stack" aria-live="polite">
       {!review&&!error&&!stale&&<Loading label="正在核对写入范围"/>}
       {review&&<>
-        <dl className="write-fields" tabIndex={0} aria-label="操作范围">
-          {review.fields.map((field,i)=><div key={i}><dt>{field.label}</dt>
-            <dd>{field.path?<LiteralPath value={field.value}/>:field.value}</dd></div>)}
-        </dl>
+        <ReviewFields fields={review.fields}/>
         <Notice tone="warning">{review.impact}</Notice>
         <Commands review={review}/>
       </>}
