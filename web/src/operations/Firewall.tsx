@@ -6,8 +6,10 @@ import { Actions, Button, CardHeading, CopyButton, Empty, Field, Modal, Notice, 
 import { Flag, Result, ToolHeader, usePages, useRemote, type Target } from './shared'
 import './security.css'
 
-type Rule={port:number;protocol:string;policy:string;source:string;runtime:boolean;permanent:boolean}
-type Data={backend:string;active:boolean;zone:string;sshPort:number;rules:Rule[];raw:string;version:string}
+type Family='ipv4'|'ipv6'|'dual'
+type Rule={port:number;protocol:string;policy:string;source:string;runtime:boolean;permanent:boolean;family?:Family;changeFamily?:Family}
+type Data={backend:string;active:boolean;zone:string;sshPort:number;ufwFamily?:Family;rules:Rule[];raw:string;version:string}
+const familyNames={ipv4:'IPv4',ipv6:'IPv6',dual:'IPv4 和 IPv6'}
 const names:Record<string,string>={ufw:'UFW',firewalld:'firewalld',nftables:'nftables',iptables:'iptables',none:'未检测到防火墙'}
 type FormProps=Target&{state:Data;close:()=>void;onSaved:()=>void;protectedPorts:number[]}
 
@@ -22,14 +24,16 @@ function RuleEditor({node,state,close,onSaved,protectedPorts}:FormProps){
   const [busy,setBusy]=useState(false)
   const [review,setReview]=useState(false)
   const from=limit==='network'?source.trim():'any'
+  const family=ufw?(limit==='any'?state.ufwFamily:from.includes(':')?'ipv6':'ipv4'):undefined
+  const unknown=ufw&&(!family||family==='ipv6'&&state.ufwFamily!=='dual')
   const blocked=protocol==='tcp'&&protectedPorts.includes(Number(port))
-  const invalid=!from||blocked||Number(port)<1||Number(port)>65535||!Number.isInteger(Number(port))||limit==='network'&&['any','Anywhere'].includes(from)
+  const invalid=!from||blocked||unknown||Number(port)<1||Number(port)>65535||!Number.isInteger(Number(port))||limit==='network'&&['any','Anywhere'].includes(from)
   async function submit(){
     if(busy||invalid)return
     if(!review){setReview(true);return}
     setBusy(true);setError('')
     try{
-      await nodePost(node,'firewall',{backend:state.backend,version:state.version,action:'add',port:Number(port),protocol,policy,source:from})
+      await nodePost(node,'firewall',{backend:state.backend,version:state.version,action:'add',port:Number(port),protocol,policy,source:from,family})
       toast.success('已添加规则');onSaved()
     }catch(err){setError(message(err))}finally{setBusy(false)}
   }
@@ -40,7 +44,7 @@ function RuleEditor({node,state,close,onSaved,protectedPorts}:FormProps){
           <div className="rule-preview">
             <Flag tone={policy==='allow'?'success':'error'}>{policy==='allow'?'放行':'拒绝'}</Flag>
             <strong className="mono">{port}/{protocol.toUpperCase()}</strong>
-            <span className="wrap-text">来源&nbsp; {from==='any'?'所有地址':from}</span>
+            <span className="wrap-text">来源&nbsp; {from==='any'?'所有地址':from} {family&&familyNames[family]}</span>
           </div>
           <Notice tone="warning">规则将立即生效并持久保存。{from==='any'&&'来源覆盖全部地址。'}修改前请核实业务影响，并保留备用管理通道。</Notice>
         </>:<>
@@ -50,10 +54,11 @@ function RuleEditor({node,state,close,onSaved,protectedPorts}:FormProps){
             <Field label="协议"><Select label="协议" value={protocol} choices={[['tcp','TCP'],['udp','UDP']]} onChange={v=>setProtocol(v==='udp'?'udp':'tcp')}/></Field>
           </div>
           <Field label="来源" hint={ufw?'网络地址须使用规范的 CIDR 表示法。':'在 firewalld 默认区域同时放行运行时和永久端口。'}>
-            <Select value={limit} label="来源范围" choices={[['network','指定 IP 或网段'],['any','所有地址']]} onChange={setLimit} disabled={!ufw}/>
+            <Select value={limit} label="来源范围" choices={[['network','指定 IP 或网段'],['any','所有地址'+(state.ufwFamily?' · '+familyNames[state.ufwFamily]:'')]]} onChange={setLimit} disabled={!ufw}/>
             {limit==='network'&&<TextInput value={source} onChange={e=>setSource(e.target.value)} placeholder="192.0.2.0/24" required/>}
           </Field>
           {blocked&&<Notice tone="error">此 TCP 端口受保护，请选择其他端口。</Notice>}
+          {unknown&&<Notice tone="warning">无法确认此地址族的生效范围。请核对 UFW 的 IPv6 设置或指定单个 IPv4 来源。</Notice>}
         </>}
         {error&&<Notice tone="error">{error}</Notice>}
       </div>
@@ -74,16 +79,16 @@ function Rules({state,node,refresh}:Target&{state:Data;refresh:()=>void}){
   const knownPort=Number.isInteger(state.sshPort)&&state.sshPort>0&&state.sshPort<=65535
   const editable=state.active&&supported&&knownPort
   const ports=[...new Set([22,node.port,state.sshPort,11888].filter(Boolean))]
-  const {items,pagination,reset}=usePages(state.rules.filter(r=>(r.port+'/'+r.protocol+' '+r.source+' '+r.policy).includes(q.trim().toLowerCase())))
+  const {items,pagination,reset}=usePages(state.rules.filter(r=>(r.port+'/'+r.protocol+' '+r.source+' '+r.policy+' '+(r.family||'')).includes(q.trim().toLowerCase())))
   async function erase(r:Rule) {
     if(!await confirm({title:'移除入站规则？',description:<>
       节点 <strong>{node.name}</strong> · {names[state.backend]}
-      <p className="target-command mono">{r.policy.toUpperCase()} {r.port}/{r.protocol} · {r.source==='any'?'所有地址':r.source}</p>
+      <p className="target-command mono">{r.policy.toUpperCase()} {r.port}/{r.protocol} · {r.source==='any'?'所有地址':r.source} {r.changeFamily&&familyNames[r.changeFamily]}</p>
       移除规则将立即改变入站访问，可能影响业务或开放端口。请确认备用管理通道可用。
     </>,confirm:'移除规则',danger:true}))return
     setBusy(true)
     try{
-      await nodePost(node,'firewall',{action:'remove',backend:state.backend,version:state.version,port:r.port,protocol:r.protocol,policy:r.policy,source:r.source})
+      await nodePost(node,'firewall',{action:'remove',backend:state.backend,version:state.version,port:r.port,protocol:r.protocol,policy:r.policy,source:r.source,family:r.changeFamily})
       toast.success('已移除规则')
     }catch(err){toast.error(message(err))}finally{setBusy(false);refresh()}
   }
@@ -109,11 +114,12 @@ function Rules({state,node,refresh}:Target&{state:Data;refresh:()=>void}){
                 const locked=r.protocol==='tcp'&&ports.includes(r.port)
                 return <tr key={i}>
                   <td className="mono">{r.port}/{r.protocol.toUpperCase()}</td>
-                  <td>{r.source==='any'?'所有地址':r.source}</td>
+                  <td>{r.source==='any'?'所有地址':r.source} {r.family&&<Flag>{familyNames[r.family]}</Flag>}</td>
                   <td><Flag tone={r.policy==='allow'?'success':'error'}>{r.policy==='allow'?'允许':'拒绝'}</Flag></td>
                   <td>{r.permanent&&r.runtime?'运行时与永久':r.runtime?'仅运行时':'仅永久'}</td>
                   <td className="align-right">{locked?<Tip label="关键端口受保护"><span className="inline small muted" tabIndex={0}><LockKeyhole/>受保护</span></Tip>:
-                    <Button disabled={busy} icon={Trash2} size="sm" variant="ghost" onClick={()=>erase(r)}>移除</Button>}</td>
+                    state.backend==='ufw'&&!r.changeFamily?<Tip label="地址族、注释或重复规则使变更范围不明确"><span className="inline small muted" tabIndex={0}><LockKeyhole/>仅查看</span></Tip>:
+                    <Button disabled={busy} icon={Trash2} size="sm" variant="ghost" onClick={()=>erase(r)}>{r.changeFamily==='dual'?'移除双栈':'移除'}</Button>}</td>
                 </tr>
               })}</tbody>
             </table>

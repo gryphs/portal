@@ -12,6 +12,7 @@ import (
 type fakeOps struct {
 	t        *testing.T
 	response string
+	after    string
 	dir      string
 }
 
@@ -22,6 +23,9 @@ func (f fakeOps) Run(c Command) ([]byte, error) {
 	}
 	script := plan.Script
 	if strings.Contains(script, "portal:firewall\n") || strings.Contains(script, "portal:security\n") {
+		if _, err := os.Stat(filepath.Join(f.dir, "calls")); err == nil && f.after != "" {
+			return []byte(f.after), nil
+		}
 		return []byte(f.response), nil
 	}
 	// The operation can see only temporary stand-ins for firewall tools.
@@ -29,6 +33,7 @@ func (f fakeOps) Run(c Command) ([]byte, error) {
 	if replaced == script {
 		f.t.Fatal("unisolated script")
 	}
+	replaced = strings.ReplaceAll(replaced, "/etc/default/ufw", filepath.Join(f.dir, "settings"))
 	cmd := exec.CommandContext(f.t.Context(), "/bin/sh", "-c", replaced)
 	cmd.Stdin = strings.NewReader(plan.Input)
 	output, err := cmd.Output()
@@ -60,9 +65,10 @@ func (f fakeOps) calls() string {
 
 func TestUFWChange(t *testing.T) {
 	f := fakeOps{t: t, dir: t.TempDir(), response: "2222\x00ufw\x00Status: active\n22/tcp ALLOW IN Anywhere\n22/tcp (v6) ALLOW IN Anywhere (v6)\n443/tcp ALLOW IN 10.1.0.0/16\n100:120/tcp DENY IN Anywhere\nOpenSSH ALLOW IN Anywhere\n"}
+	f.after = strings.Replace(f.response, "443/tcp ALLOW IN 10.1.0.0/16\n", "", 1)
 	f.record(t, "ufw", false)
 	state, err := Firewall(f)
-	if err != nil || len(state.Rules) != 2 || !state.Active || state.SSHPort != 2222 {
+	if err != nil || len(state.Rules) != 3 || !state.Active || state.SSHPort != 2222 {
 		t.Fatal(state, err)
 	}
 	action := FirewallChange{Backend: "ufw", Action: "remove", Version: state.Version, FirewallRule: state.Rules[0]}
@@ -77,7 +83,7 @@ func TestUFWChange(t *testing.T) {
 	if err := ChangeFirewall(f, action, 10022); !errors.Is(err, ErrProtected) {
 		t.Fatal(err)
 	}
-	action.FirewallRule = state.Rules[1]
+	action.FirewallRule = state.Rules[2]
 	if err := ChangeFirewall(f, action, 10022); err != nil {
 		t.Fatal(err)
 	}
@@ -95,18 +101,20 @@ func TestUFWChange(t *testing.T) {
 	}
 }
 
-func TestFirewalldRollback(t *testing.T) {
+func TestFirewalldReadbackWithoutRollback(t *testing.T) {
 	f := fakeOps{t: t, dir: t.TempDir(), response: "22\x00firewalld\x00public\x0080/tcp 443/tcp\x00443/tcp\x00public (active)"}
+	f.after = strings.Replace(f.response, "80/tcp 443/tcp", "80/tcp 443/tcp 8443/tcp", 1)
 	f.record(t, "firewall-cmd", true)
 	s, err := Firewall(f)
 	if err != nil || len(s.Rules) != 2 || s.Rules[0].Permanent || !s.Rules[1].Permanent {
 		t.Fatal(s, err)
 	}
 	a := FirewallChange{Backend: s.Backend, Action: "add", Version: s.Version, FirewallRule: FirewallRule{Port: 8443, Protocol: "tcp", Source: "any", Policy: "allow"}}
-	if err := ChangeFirewall(f, a, 22); !errors.Is(err, ErrChanged) {
+	var mismatch *FirewallMismatch
+	if err := ChangeFirewall(f, a, 22); !errors.As(err, &mismatch) || !errors.Is(err, ErrPartial) || !mismatch.Runtime || mismatch.Permanent {
 		t.Fatal(err)
 	}
-	want := "--zone=public --add-port=8443/tcp\n--permanent --zone=public --add-port=8443/tcp\n--zone=public --remove-port=8443/tcp\n"
+	want := "--zone=public --add-port=8443/tcp\n--permanent --zone=public --add-port=8443/tcp\n"
 	if calls := f.calls(); calls != want {
 		t.Fatal(calls)
 	}
@@ -173,6 +181,113 @@ func TestFirewallRequiresExplicitScope(t *testing.T) {
 		r.data = data
 		if _, err := Firewall(r); !errors.Is(err, ErrFormat) {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestUFWFamilyScope(t *testing.T) {
+	const prefix = "2222\x00ufw\x00Status: active\n"
+	const v4 = "8443/tcp ALLOW IN Anywhere\n"
+	const v6 = "8443/tcp (v6) ALLOW IN Anywhere (v6)\n"
+	for _, tc := range []struct {
+		lines, mode, family string
+		editable            bool
+	}{
+		{v4, "ipv4", "ipv4", true},
+		{v4, "dual", "dual", false},
+		{v6, "dual", "dual", false},
+		{v4 + v6, "dual", "dual", true},
+		{v4 + v6, "dual", "ipv4", false},
+		{v4 + v6, "unknown", "dual", false},
+		{v4 + v6, "ipv4", "ipv4", false},
+		{v4 + v6 + v6, "dual", "dual", false},
+		{v4 + "8443/tcp (v6) ALLOW IN Anywhere\n", "dual", "dual", false},
+		{v4 + "8443/tcp (v6) ALLOW IN Anywhere (v6) # managed\n", "dual", "dual", false},
+	} {
+		s, err := parseFirewall([]byte(prefix + tc.lines + "\x00" + tc.mode))
+		if err != nil || len(s.Rules) != strings.Count(tc.lines, "\n") {
+			t.Fatal(tc, s.Rules, err)
+		}
+		a := FirewallChange{Backend: "ufw", Action: "remove", Version: s.Version, FirewallRule: FirewallRule{Port: 8443, Protocol: "tcp", Source: "any", Policy: "allow", Family: tc.family}}
+		cmd, err := a.resolve(s)
+		if (err == nil) != tc.editable {
+			t.Fatalf("wrong scope %+v: %v", tc, err)
+		}
+		if !tc.editable {
+			continue
+		}
+		if cmd.args[5] != tc.family {
+			t.Fatalf("unbound family %+v", cmd)
+		}
+		if _, err := cmd.Confirm(a.Change(), []byte(prefix+tc.lines+"\x00"+tc.mode), 22); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestUFWOnlyApplyApprovedFamilies(t *testing.T) {
+	const rules = "8443/tcp ALLOW IN Anywhere\n8443/tcp (v6) ALLOW IN Anywhere (v6)\n"
+	const prefix = "2222\x00ufw\x00Status: active\n"
+	for _, config := range []string{"IPV6=yes\n", "IPV6=no\n", "IPV6=yes\nIPV6=no\n", ""} {
+		f := fakeOps{t: t, dir: t.TempDir(), response: prefix + rules + "\x00dual", after: prefix + "\x00dual"}
+		path, err := exec.LookPath("awk")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(f.dir, "awk")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(f.dir, "settings"), []byte(config), 0600); err != nil {
+			t.Fatal(err)
+		}
+		f.record(t, "ufw", false)
+		s, err := Firewall(f)
+		if err != nil || len(s.Rules) != 2 || s.Rules[0].Family != "ipv4" || s.Rules[1].Family != "ipv6" {
+			t.Fatal(s, err)
+		}
+		a := FirewallChange{Action: "remove", Backend: "ufw", Version: s.Version, FirewallRule: s.Rules[0]}
+		a.Family = s.Rules[0].ChangeFamily
+		err = ChangeFirewall(f, a, 22)
+		want := "--dry-run delete allow 8443/tcp\n"
+		if config == "IPV6=yes\n" {
+			if err != nil {
+				t.Fatal(err)
+			}
+			want += "delete allow 8443/tcp\n"
+		} else if !errors.Is(err, ErrChanged) {
+			t.Fatal("unconfirmed family", config, err)
+		}
+		if got := f.calls(); got != want {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestFirewalldRemovalAndReadback(t *testing.T) {
+	const before = "2222\x00firewalld\x00public\x008443/tcp\x008443/tcp\x00public"
+	for _, tc := range []struct {
+		result  string
+		failure bool
+		want    error
+	}{
+		{"2222\x00firewalld\x00public\x00\x008443/tcp\x00public", true, ErrPartial},
+		{before, false, ErrPartial},
+		{"2222\x00firewalld\x00public\x00\x00\x00public", false, nil},
+		{"2222\x00firewalld\x00other\x00\x00\x00other", false, ErrUncertain},
+		{"invalid", false, ErrUncertain},
+	} {
+		f := fakeOps{t: t, dir: t.TempDir(), response: before, after: tc.result}
+		f.record(t, "firewall-cmd", tc.failure)
+		s, err := Firewall(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := FirewallChange{Backend: s.Backend, Action: "remove", Version: s.Version, FirewallRule: s.Rules[0]}
+		if err := ChangeFirewall(f, a, 22); !errors.Is(err, tc.want) {
+			t.Fatalf("%v: %v", tc, err)
+		}
+		if got := f.calls(); got != "--zone=public --remove-port=8443/tcp\n--permanent --zone=public --remove-port=8443/tcp\n" {
+			t.Fatal(got)
 		}
 	}
 }

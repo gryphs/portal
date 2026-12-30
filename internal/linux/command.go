@@ -16,6 +16,7 @@ var (
 	ErrProtected   = errors.New("protected system resource")
 	ErrChanged     = errors.New("remote state changed")
 	ErrPartial     = errors.New("operation could not be completed")
+	ErrUncertain   = errors.New("remote result needs verification")
 	ErrPermission  = errors.New("remote permissions are insufficient")
 	ErrMissing     = errors.New("remote item does not exist")
 	ErrTimeout     = errors.New("remote operation timed out")
@@ -26,7 +27,7 @@ var (
 type Command struct {
 	op   opcode
 	argc int
-	args [5]string
+	args [6]string
 }
 
 type opcode uint8
@@ -149,7 +150,7 @@ var catalogue = [opcodeCount]definition{
 	security:        fixed(0, securityScript, Plan{Workload: Inspection}),
 	jailChange:      fixed(2, jailWrite, Plan{Workload: Mutation, Limit: 4096, Timeout: 30 * time.Second}),
 	firewall:        fixed(0, firewallRead, Plan{Workload: Inspection}),
-	changeUFW:       fixed(5, ufwChange, Plan{Workload: Mutation, Limit: 64 << 10, Timeout: 40 * time.Second}),
+	changeUFW:       fixed(6, ufwChange, Plan{Workload: Mutation, Limit: 64 << 10, Timeout: 40 * time.Second}),
 	changeFirewalld: fixed(5, firewalldChange, Plan{Workload: Mutation, Limit: 64 << 10, Timeout: 40 * time.Second}),
 }
 

@@ -33,6 +33,7 @@ type problem struct {
 func describe(err error) problem {
 	is := func(e error) bool { return errors.Is(err, e) }
 	var exit *linux.ExecError
+	var mismatch *linux.FirewallMismatch
 	var limited *remote.RateLimitError
 	switch {
 	case is(alerts.ErrInvalid):
@@ -149,6 +150,16 @@ func describe(err error) problem {
 		return problem{422, "unsupported", "节点缺少此功能需要的系统工具或服务"}
 	case is(linux.ErrFormat):
 		return problem{422, "format", "节点返回的系统数据格式无法识别"}
+	case errors.As(err, &mismatch):
+		presence := func(exists bool) string {
+			if exists {
+				return "存在"
+			}
+			return "不存在"
+		}
+		return problem{502, "partial", "firewalld 变更未能确认完成。回读端口规则 · 运行时" + presence(mismatch.Runtime) + "，永久配置" + presence(mismatch.Permanent) + "。未自动回滚，请核对后再操作"}
+	case is(linux.ErrUncertain):
+		return problem{502, "uncertain", "写入结果待核实，节点可能已变更。请先刷新并核对目标，不要直接重试"}
 	case is(linux.ErrPartial):
 		return problem{502, "partial", "操作未完全生效，请手动核对远程配置"}
 	case is(linux.ErrBinary):

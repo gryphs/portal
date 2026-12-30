@@ -22,10 +22,13 @@ func TestCommandBoundary(t *testing.T) {
 		command(serviceChange, "start", "a.service\x00"), command(serviceChange, "start", "a.service; echo x"),
 		command(jailChange, "banip", "192.0.2.9\n"), command(jailChange, "maxretry", "1"),
 		command(jailChange, "banip", "192.0.2.9 192.0.2.10"), command(jailChange, "restart", "sshd"),
-		command(changeUFW, "add", "deny", "10022", "tcp", "any"),
-		command(changeUFW, "remove", "allow", "22", "tcp", "any"),
-		command(changeUFW, "reset", "deny", "443", "tcp", "any"),
-		command(changeUFW, "add", "deny", "443", "tcp", ""), command(changeUFW, "add", "deny", "0443", "tcp", "any"),
+		command(changeUFW, "add", "deny", "10022", "tcp", "any", "dual"),
+		command(changeUFW, "remove", "allow", "22", "tcp", "any", "dual"),
+		command(changeUFW, "remove", "allow", "443", "tcp", "any"),
+		command(changeUFW, "remove", "allow", "443", "tcp", "any", "ipv6"),
+		command(changeUFW, "add", "allow", "443", "tcp", "10.0.0.1", "dual"),
+		command(changeUFW, "reset", "deny", "443", "tcp", "any", "dual"),
+		command(changeUFW, "add", "deny", "443", "tcp", "", "dual"), command(changeUFW, "add", "deny", "0443", "tcp", "any", "dual"),
 		command(changeFirewalld, "--all;bad", "53/udp", "remove", "yes", "yes"),
 		command(changeFirewalld, "public", "11888/tcp", "add", "yes", "yes"),
 		command(changeFirewalld, "public", "443/tcp", "add", "yes", "maybe"),
@@ -74,7 +77,7 @@ func TestWritePlans(t *testing.T) {
 	}{
 		{command(serviceChange, "start", "app.service"), command(serviceInfo, "app.service"), Change{Action: "service.start", Resource: "app.service"}},
 		{command(jailChange, "maxretry", "5"), command(security), Change{Action: "jail.maxretry", Resource: "5"}},
-		{command(changeUFW, "add", "allow", "443", "tcp", "any"), command(firewall), Change{Action: "firewall.add", Resource: "ufw allow 443/tcp any"}},
+		{command(changeUFW, "add", "allow", "443", "tcp", "any", "dual"), command(firewall), Change{Action: "firewall.add", Resource: "ufw allow 443/tcp any dual"}},
 		{command(changeFirewalld, "public", "53/udp", "remove", "yes", "no"), command(firewall), Change{Action: "firewall.remove", Resource: "firewalld allow 53/udp any"}},
 	} {
 		p, err := tc.write.Prepare(10022)
@@ -90,7 +93,7 @@ func TestWritePlans(t *testing.T) {
 
 func TestUnknownManagementPathPreventsChange(t *testing.T) {
 	r := &stub{data: "\x00ufw\x00Status: active\n"}
-	a := FirewallChange{FirewallRule: FirewallRule{Port: 8443, Policy: "allow", Protocol: "tcp", Source: "any"}, Action: "add", Backend: "ufw", Version: digest([]byte(r.data))}
+	a := FirewallChange{FirewallRule: FirewallRule{Port: 8443, Policy: "allow", Protocol: "tcp", Source: "any", Family: "dual"}, Action: "add", Backend: "ufw", Version: digest([]byte(r.data))}
 	if err := ChangeFirewall(r, a, 22); !errors.Is(err, ErrProtected) || strings.Contains(r.script, "ufw-change") {
 		t.Fatal(err)
 	}
@@ -145,7 +148,7 @@ func TestCatalogueIntegrity(t *testing.T) {
 		{command(security), securityScript, Inspection, 0},
 		{command(jailChange, "maxretry", "5"), jailWrite, Mutation, 0},
 		{command(firewall), firewallRead, Inspection, 0},
-		{command(changeUFW, "add", "allow", "443", "tcp", "any"), ufwChange, Mutation, 0},
+		{command(changeUFW, "add", "allow", "443", "tcp", "any", "dual"), ufwChange, Mutation, 0},
 		{command(changeFirewalld, "public", "443/tcp", "add", "yes", "yes"), firewalldChange, Mutation, 0},
 	}
 	seen := map[opcode]bool{}
