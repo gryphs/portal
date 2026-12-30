@@ -20,7 +20,7 @@ function JobRow({job}:{job:Job}){
   const nodes=job.node.name+(job.kind==='relay'?' → '+job.target.name:'')
   const label=job.state==='queued'?'排队中':job.state==='running'?
     (current?.fraction===1&&current.status==='正在上传'?'回读核验':(current?.status||'准备中')+(current?.fraction?' '+percent(100*current.fraction):'')):
-    success?'已完成':job.reason==='已取消'?'已取消':count?'已完成 '+count+'/'+job.items.length:'未完成'
+    success?'已完成':job.items.some(i=>i.uncertain)?'结果待核实':job.reason==='已取消'?'已取消':count?'已完成 '+count+'/'+job.items.length:'未完成'
   return <button type="button" className="transfer-row" onClick={()=>transfers.show(job.id)}>
     <span className="transfer-symbol"><Icon/></span>
     <span className="transfer-path"><b className="truncate" title={title}><LiteralPath value={title}/></b>
@@ -62,7 +62,8 @@ export default function TransferCenter(){
     <div className="transfer-items">
       {job.items.map((item,index)=><PartRow key={index} item={item} active={job.index===index} result={result[job.kind]}/>)}
     </div>
-    {done?<Notice tone={success===job.items.length?'positive':'warning'}>完成 {success} / {job.items.length} 项。{success!==job.items.length&&'若传输曾中断，请刷新后核对远程状态。'}</Notice>:
+    {done?<Notice tone={success===job.items.length?'positive':'warning'}>完成 {success} / {job.items.length} 项。{job.items.some(i=>i.uncertain)?
+      '目标文件可能已经写入，请先核对目标目录，避免重复提交。':success!==job.items.length&&'若传输曾中断，请刷新后核对远程状态。'}</Notice>:
       <p className="transfer-note" role="status">{queued?'前方还有 '+busy.findIndex(j=>j.id===job.id)+' 个任务。':''}可在后台继续并切换节点。关闭或刷新此浏览器标签页会中止传输。</p>}
     <Actions>
       <Button icon={List} variant="ghost" onClick={()=>transfers.show()}>全部任务</Button>

@@ -14,7 +14,7 @@ type Plan = {node:NodeInfo;path:string} & (
 )
 export type Part = {
   status?:string;proof?:LocalChecksum | {digest:string;using:'SFTP'};local?:File;name:string
-  size:number;fraction:number;done:boolean;error?:string;speed?:number
+  size:number;fraction:number;done:boolean;error?:string;speed?:number;uncertain?:boolean
 }
 export type Job = Plan & {
   id:string;items:Part[];state:'queued'|'running'|'finished';created:string;index:number;reason?:string
@@ -79,7 +79,13 @@ export class Transfers {
     const job=this.snapshot.jobs.find(j=>j.id===id)
     if(!job||!inFlight(job))return
     // Release every File handle, including skipped and cancelled entries.
-    const items=job.items.map(item=>({...item,local:undefined,error:item.error||(!item.done?reason:undefined)}))
+    const items=job.items.map((item,i)=>{
+      // Stopping a request does not revoke a publication on the node.
+      // Only the active write may have run. Queued entries never started.
+      const interrupted=job.kind!=='download'&&job.index===i&&!item.error&&!item.done
+      const error=interrupted?'传输已中止，写入结果待核实':item.error||(!item.done?reason:undefined)
+      return {...item,local:undefined,error,uncertain:item.uncertain||interrupted}
+    })
     this.patch(id,{state:'finished',items,index:-1,reason})
     if(!isCurrentSession(this.session))return
     if(job.kind!=='download'&&job.state==='running'){
@@ -192,7 +198,7 @@ export class Transfers {
         update({done:true,fraction:1,proof,local:undefined})
       }catch(err){
         if(signal.aborted)return
-        update({error:message(err),local:undefined})
+        update({error:message(err),local:undefined,uncertain:err instanceof APIError&&err.code==='uncertain'})
         if(err instanceof APIError&&['approval','uncertain','denied','verify','expired','csrf','forbidden','network'].includes(err.code)){
           this.finish(id,'本批次已停止，请核对节点状态和访问权限')
           return

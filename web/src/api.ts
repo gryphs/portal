@@ -40,6 +40,10 @@ export function needsRefresh(error:unknown) {
 function missingReceipt(){
   return new APIError('uncertain','写入结果待核实，未收到完整回执。请刷新并核对节点后再操作。')
 }
+function hasProblem(body:unknown):body is {code:string;message:string}{
+  return !!body&&typeof body==='object'&&'code' in body&&typeof body.code==='string'&&!!body.code&&
+    'message' in body&&typeof body.message==='string'&&!!body.message
+}
 
 interface Options {
   method?: string
@@ -89,11 +93,17 @@ export async function api<T = void>(path: string, opts: Options = {}): Promise<T
     void res.body?.cancel().catch(()=>{})
     throw new APIError('expired','当前页面的会话已切换')
   }
+  // Confirmed writes return 204. A relay must send a final digest over
+  // its progress stream. A generic 2xx page cannot acknowledge either.
+  if(opts.approval&&res.ok&&res.status!==(opts.stream?200:204)){
+    void res.body?.cancel().catch(()=>{})
+    throw missingReceipt()
+  }
   if (res.ok && opts.stream) return res as T
   if (res.status === 204) return undefined as T
   const body = await res.json().catch(() => undefined)
   if(sessionAtStart!==csrf)throw new APIError('expired','当前页面的会话已切换')
-  if(opts.approval&&body===undefined)throw missingReceipt()
+  if(opts.approval&&!hasProblem(body))throw missingReceipt()
   if (!res.ok) {
     const err = failure(body, res.status, opts.quiet || sessionAtStart !== csrf, res.headers.get('Retry-After'))
     // Only the pre-operation proof gate can cause a repeat. A transport
@@ -133,7 +143,7 @@ export function upload(node: NodeInfo, path: string, file: File, digest:string, 
     req.upload.onprogress = e => { if (e.lengthComputable) progress(e.loaded / e.total) }
     req.onload = () => {
       if(req.status!==204){
-        reject(req.response?failure(req.response,req.status,original!==csrf,req.getResponseHeader('Retry-After')):missingReceipt())
+        reject(req.status>=400&&hasProblem(req.response)?failure(req.response,req.status,original!==csrf,req.getResponseHeader('Retry-After')):missingReceipt())
         return
       }
       if(original!==csrf||signal.aborted){reject(new Error('传输已中止，请检查文件状态'));return}
@@ -203,9 +213,10 @@ export async function relayFile(node:NodeInfo,target:NodeInfo,source:string,dest
       for(const line of events){
         if(!line)continue
         const update:RelayMessage=JSON.parse(line)
-        if(update.phase==='failed')throw new APIError(update.problem.code,update.problem.message)
-        if(update.phase==='done'&&/^[a-f0-9]{64}$/.test(update.digest))return update.digest
-        if(update.phase==='copy'||update.phase==='verify')progress(update)
+        if(update.phase==='failed'&&hasProblem(update.problem))throw new APIError(update.problem.code,update.problem.message)
+        if(update.phase==='done'&&typeof update.digest==='string'&&/^[a-f0-9]{64}$/.test(update.digest))return update.digest
+        if(update.phase!=='copy'&&update.phase!=='verify')throw missingReceipt()
+        progress(update)
       }
     }
   }catch(e){

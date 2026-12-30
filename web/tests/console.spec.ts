@@ -551,7 +551,8 @@ async function reviewErrors(page:Page){
   await page.route('**/files',async route=>{
     if(route.request().method()!=='POST')return route.continue()
     submissions++
-    await route.abort('connectionreset')
+    if(submissions===1)await route.abort('connectionreset')
+    else await route.fulfill({status:200,json:{}})
   })
   await button(page,'新建目录').click()
   await d.getByLabel('目录名称').fill('review-test')
@@ -570,10 +571,14 @@ async function reviewErrors(page:Page){
   await expect(button(review,'确认执行')).toBeDisabled()
   await button(review,'取消').click()
   expect(submissions).toBe(0)
-  await button(d,'创建目录').click()
-  await confirmWrite(page,'MKDIR')
-  await expect(d).toContainText('写入结果待核实')
-  expect(submissions).toBe(1)
+  // Neither a lost connection nor an unexpected 200 JSON reply proves
+  // that the remote mkdir succeeded. Neither should replay automatically.
+  for(const n of [1,2]){
+    await button(d,'创建目录').click()
+    await confirmWrite(page,'MKDIR')
+    await expect(d).toContainText('写入结果待核实')
+    expect(submissions).toBe(n)
+  }
   await button(d,'创建目录').click()
   await reviewWrite(page,'MKDIR')
   // Simulate a tab waking after the review window. Only this test page's
@@ -582,7 +587,35 @@ async function reviewErrors(page:Page){
   await button(review,'确认执行').click()
   await expect(review).toContainText('预览已失效')
   await expect(button(review,'确认执行')).toBeDisabled()
-  expect(submissions).toBe(1)
+  expect(submissions).toBe(2)
+}
+
+async function interruptedUpload(page:Page){
+  await nav(page,'文件管理')
+  const d=page.getByRole('dialog')
+  const requests:string[]=[]
+  let release!:()=>void
+  const pause=new Promise<void>(resolve=>{release=resolve})
+  await page.route('**/files/upload?*',async route=>{
+    requests.push(new URL(route.request().url()).searchParams.get('path')!)
+    await pause
+    await route.abort('aborted').catch(()=>{})
+  })
+  try{
+    await page.locator('input[type="file"]').setInputFiles(['active.txt','queued.txt'].map(name=>({
+      name,mimeType:'text/plain',buffer:Buffer.from(name),
+    })))
+    await button(d,'上传 2 个文件').click()
+    await confirmWrite(page,'queued.txt')
+    await expect.poll(()=>requests).toEqual(['/active.txt'])
+    await button(d,'取消传输').click()
+    await expect(d.locator('.transfer-item').filter({hasText:'active.txt'})).toContainText('写入结果待核实')
+    await expect(d.locator('.transfer-item').filter({hasText:'queued.txt'})).toContainText('已取消')
+    await expect(d).toContainText('目标文件可能已经写入')
+    await button(d,'全部任务').click()
+    await expect(d.locator('.transfer-row')).toContainText('结果待核实')
+    expect(requests).toEqual(['/active.txt'])
+  }finally{release()}
 }
 
 // Hold just one real upload at the browser boundary while other page
@@ -1007,6 +1040,7 @@ test('standalone HTTPS • multi-host administration',async({page})=>{
     ['WSS, focus, split, drag, search, paste, navigation and close',terminal],
     ['SFTP file editing, compare, download, move and delete',files],
     ['failed review, missing receipt and expired confirmation',reviewErrors],
+    ['interrupted upload distinguishes an in-flight write from the queued files',interruptedUpload],
     ['background SFTP, queue cancellation, logout protection and terminal focus',background],
     ['systemd, journal, disk, access controls and audit',modules],
     ['alert rule, handling, targeted maintenance and reactivation',alerts],
