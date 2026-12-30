@@ -20,8 +20,10 @@ test('allow only release artifacts and include their bytes in the manifest diges
   for(const name of ['index-12345678.js.gz','index-ABCDEFG_.css','login-qqwwerty.woff2','checksum.worker-AbCDe_gh.js.gz','xterm-98765432.js']){
     file(join(assets,name))
   }
+  assert.throws(()=>checkEmbeds(base),/Incomplete/)
+  file(join(assets,'terminal.worker-AbCDe_gh.js.gz'))
   const original=checkEmbeds(base)
-  assert.equal(original.count,7)
+  assert.equal(original.count,8)
   assert.equal(checkEmbeds(base).digest,original.digest)
   writeFileSync(join(web,'index.html'),'changed')
   assert.notEqual(checkEmbeds(base).digest,original.digest)

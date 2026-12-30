@@ -7,16 +7,17 @@ import { toast } from 'sonner'
 import { reportedDirectory, safeDirectory, type DirectoryHints } from './directory'
 import { validCommand } from './commandText'
 import { TerminalLink } from './connection'
+import type { TerminalNetwork } from './network'
 import { download, remember, setting } from '../format'
 import type { NodeInfo } from '../model'
 import '@xterm/xterm/css/xterm.css'
 
 export type Target = Pick<NodeInfo,'id'|'name'|'address'|'user'|'port'|'revision'|'fingerprint'>
-export type Phase = 'connecting' | 'recovering' | 'open' | 'closed' | 'error'
-export type TerminalAction = 'search' | 'copy' | 'paste' | 'duplicate' | 'split' | 'close' | 'lock' | 'commands' | 'zoomIn' | 'zoomOut' | 'zoomReset'
+export type Phase = 'connecting' | 'waiting' | 'recovering' | 'open' | 'closed' | 'error'
+export type TerminalAction = 'search' | 'copy' | 'paste' | 'duplicate' | 'split' | 'close' | 'lock' | 'commands' | 'draft' | 'zoomIn' | 'zoomOut' | 'zoomReset'
 export interface Hooks {
   status: (state:Phase, hint?:string, id?:string)=>void
-  latency:(value:number)=>void
+  network:(value:TerminalNetwork)=>void
   size: (data:{cols:number;rows:number})=>void
   bell: ()=>void
   output: ()=>void
@@ -90,6 +91,7 @@ function keyAction(e:KeyboardEvent):TerminalAction | null {
   if (e.altKey && e.shiftKey && key==='t') return 'duplicate'
   if (e.altKey && e.shiftKey && key==='l') return 'lock'
   if (e.altKey && e.shiftKey && key==='s') return 'commands'
+  if (e.altKey && e.shiftKey && key==='i') return 'draft'
   if (e.altKey && e.shiftKey && key==='w') return 'close'
   if (e.ctrlKey || e.metaKey) {
     if (key==='+'||key==='=') return 'zoomIn'
@@ -265,9 +267,10 @@ export class TerminalEngine {
   async paste() {
     if(this.locked)return
     const link=this.link
+    const same=link?.inputGuard()
     try {
       const value=await navigator.clipboard.readText()
-      if (value&&!this.disposed&&!this.locked&&link===this.link&&this.element.closest('.term-pane.front')&&!document.querySelector('[role=dialog]')) this.hooks.paste(value)
+      if (value&&!this.disposed&&!this.locked&&link===this.link&&same?.()&&this.element.closest('.term-pane.front')&&!document.querySelector('[role=dialog]')) this.hooks.paste(value)
     } catch {toast.error('请允许浏览器读取剪贴板，或使用系统粘贴操作')}
   }
   find(query:string,forward:boolean,caseSensitive:boolean,incremental=false) {

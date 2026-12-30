@@ -160,6 +160,14 @@ async function trends(page:Page) {
 }
 
 async function terminal(page:Page) {
+  // Only count bytes. The browser test must not retain tickets or PTY data.
+  let packed=0
+  page.on('websocket',ws=>{
+    if(ws.url().endsWith('/terminal'))ws.on('framereceived',({payload})=>{
+      if(Buffer.isBuffer(payload)&&payload.length>3&&payload[0]===0xff&&payload[1]!==0xff&&
+        payload.length<payload.readUInt16BE(1))packed++
+    })
+  })
   await button(page,'连接 '+edge.name).click()
   const pane = page.locator('.term-pane:visible')
   const rows = (n:number) => pane.nth(n).locator('.xterm-rows')
@@ -168,6 +176,7 @@ async function terminal(page:Page) {
   await expect(terminalInput(0)).toBeFocused()
   await page.setViewportSize({width:320,height:780})
   await expect(page.locator('.node-rail')).toHaveCount(0)
+  await expect(button(pane.first(),'终端网络')).toBeVisible()
   const pad=pane.first().locator('.term-keybar')
   await button(pad,'更多辅助键').click()
   await button(pad,'功能键').click()
@@ -370,6 +379,21 @@ async function terminal(page:Page) {
   await button(d,'关闭会话').click()
   await expect(pane).toHaveCount(1)
   await expect(rows(0)).toContainText('edge-only中文')
+  await button(pane.first(),'终端网络').click()
+  await expect(d).toContainText('WASM 解压')
+  await button(d,'本地编辑单行').click()
+  const editor=d.getByLabel('待填入文本')
+  await editor.fill('first\nsecond')
+  await expect(button(d,'填入终端')).toBeDisabled()
+  await editor.fill('测试'.repeat(160)+'-local-end')
+  await editor.press('Enter')
+  await expect(rows(0)).not.toContainText('local-end')
+  const before=packed
+  await button(d,'填入终端').click()
+  await expect(terminalInput(0)).toBeFocused()
+  await page.keyboard.type('XYZ')
+  await expect(rows(0)).toContainText('local-endXYZ')
+  expect(packed).toBeGreaterThan(before)
   await button(page,'关闭 '+edge.name).click()
   await button(d,'关闭会话').click()
   await expect(page.locator('.terminal-welcome')).toBeVisible()

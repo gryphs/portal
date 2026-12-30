@@ -40,7 +40,7 @@ export function checkEmbeds(base='.') {
     }
   }
   for(const required of [/^build\/index\.html$/,/^build\/portal\.svg$/,/\/index-.*\.js(?:\.gz)?$/,/\/index-.*\.css(?:\.gz)?$/,
-    /\/xterm-.*\.js(?:\.gz)?$/,/\/checksum\.worker-.*\.js(?:\.gz)?$/,/\/login-.*\.woff2$/]){
+    /\/xterm-.*\.js(?:\.gz)?$/,/\/terminal\.worker-.*\.js(?:\.gz)?$/,/\/checksum\.worker-.*\.js(?:\.gz)?$/,/\/login-.*\.woff2$/]){
     if(!manifest.some(([path])=>required.test(path)))throw new Error('Incomplete frontend. Run make frontend before packaging.')
   }
   return {count:manifest.length,digest:sha256(JSON.stringify(manifest))}

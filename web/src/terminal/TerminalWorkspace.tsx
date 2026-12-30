@@ -64,7 +64,7 @@ function selectedTabs(node:WorkspaceNode<Target>):string[] {
 }
 const initial = {version:1 as const,root:{type:'tabset' as const,id:'root',tabs:[]}}
 const renderPane = (tab:Tab) => <TerminalPane tab={tab}/>
-const names: Record<Phase,string> = { connecting:'正在连接',recovering:'正在恢复原会话',open:'已连接',closed:'已断开',error:'连接失败' }
+const names: Record<Phase,string> = { connecting:'正在连接',waiting:'正在检测网络，输入已暂停',recovering:'正在恢复原会话',open:'已连接',closed:'已断开',error:'连接失败' }
 
 export default function TerminalWorkspace({request,onRequestDone,active,full,setFull,onCount}:Props) {
   const {hosts,connect,pick,choose}=useWorkspace()
@@ -158,7 +158,7 @@ export default function TerminalWorkspace({request,onRequestDone,active,full,set
     setPhases(old=>old[id]===phase?old:{...old,[id]:phase})
   },[])
   const close=useCallback(async (tab:Tab)=>{
-    if ((phases[tab.id]==='open'||phases[tab.id]==='recovering') && !await confirm({title:'关闭 SSH 会话？',description:<>即将断开 <b>{tab.title}</b> 与 <code>{connection(tab.data)}</code> 的连接。未保存的工作可能丢失。</>,danger:true,confirm:'关闭会话'})) return
+    if (['open','waiting','recovering'].includes(phases[tab.id]) && !await confirm({title:'关闭 SSH 会话？',description:<>即将断开 <b>{tab.title}</b> 与 <code>{connection(tab.data)}</code> 的连接。未保存的工作可能丢失。</>,danger:true,confirm:'关闭会话'})) return
     ref.current?.closeTab(tab.id)
   },[confirm,phases,ref])
   const rename=useCallback((tab:Tab)=>{setNewName(tab.title || tab.data.name);setRenaming(tab)},[])
@@ -433,7 +433,7 @@ function TerminalSettings({onClose,onKeys}:{onClose:()=>void;onKeys:()=>void}) {
 function ShortcutDialog({onClose}:{onClose:()=>void}) {
   return <Modal title="终端快捷键" onClose={onClose}>
     <div className="shortcut-list">
-      {[['新建连接','Alt T'],['快速切换与查找','Alt Shift P'],['查找全部输出','Alt Shift G'],['多终端填入','Alt Shift M'],['切换标签','Alt 1–9'],['上一个 / 下一个','Alt Shift ← / →'],['锁定或解锁当前输入','Alt Shift L'],['专注模式','Alt Shift F'],['SFTP 侧栏','Alt Shift E'],['复制选区','Ctrl Shift C'],['粘贴','Ctrl Shift V'],['搜索缓冲区','Ctrl Shift F'],['常用命令','Alt Shift S'],['当前节点新标签','Alt Shift T'],['当前节点右分屏','Alt Shift D'],['关闭终端','Alt Shift W'],['放大 / 缩小 / 重置','Ctrl + / - / 0'],['快速访问','Ctrl Shift K']].map(([label,keys])=><div key={label}>
+      {[['新建连接','Alt T'],['快速切换与查找','Alt Shift P'],['查找全部输出','Alt Shift G'],['多终端填入','Alt Shift M'],['切换标签','Alt 1–9'],['上一个 / 下一个','Alt Shift ← / →'],['锁定或解锁当前输入','Alt Shift L'],['专注模式','Alt Shift F'],['SFTP 侧栏','Alt Shift E'],['复制选区','Ctrl Shift C'],['粘贴','Ctrl Shift V'],['搜索缓冲区','Ctrl Shift F'],['常用命令','Alt Shift S'],['本地编辑单行','Alt Shift I'],['当前节点新标签','Alt Shift T'],['当前节点右分屏','Alt Shift D'],['关闭终端','Alt Shift W'],['放大 / 缩小 / 重置','Ctrl + / - / 0'],['快速访问','Ctrl Shift K']].map(([label,keys])=><div key={label}>
         <span>{label}</span><div>{keys.split(' ').map((k,i)=>k==='/'?<span key={i}>/</span>:<kbd key={i}>{k}</kbd>)}</div>
       </div>)}
     </div>

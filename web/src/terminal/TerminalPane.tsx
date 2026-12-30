@@ -3,7 +3,7 @@ import { useParentTabState, useParentTabsetState, type TabNode } from 'react-res
 import {
   ArrowDown, CaseSensitive, Check, ChevronDown, ChevronUp, Clipboard, Columns2,
   Copy, Download, Ellipsis, Eraser, FileCode2, FolderOpen, Keyboard, KeyboardOff, LoaderCircle, LockKeyhole,
-  Pencil, PlusSquare, Power, RefreshCw, Search, X,
+  Pencil, PlusSquare, Power, RefreshCw, Search, SquarePen, X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { connection, cx } from '../format'
@@ -13,6 +13,8 @@ import { TerminalEngine, themes, type Phase, type Target, type TerminalAction } 
 import { useTerm } from './TerminalWorkspace'
 import { Keypad } from './Keypad'
 import { Commands } from './Commands'
+import type { TerminalNetwork } from './network'
+import { LocalLine, NetworkStatus } from './NetworkStatus'
 import { unsafePaste, validCommand } from './commandText'
 
 export function TerminalPane({tab}:{tab:TabNode<Target>}) {
@@ -30,7 +32,8 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
   const [phase,setPhase]=useState<Phase>('connecting')
   const [hint,setHint]=useState('')
   const [gpu,setGPU]=useState(false)
-  const [latency,setLatency]=useState(0)
+  const [network,setNetwork]=useState<TerminalNetwork>()
+  const [draft,setDraft]=useState(false)
   const [sessionID,setSessionID]=useState('')
   const [bell,setBell]=useState(false)
   const [size,setSize]=useState({cols:80,rows:24})
@@ -94,6 +97,7 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
     switch (name) {
       case 'lock': toggleLock();return
       case 'commands': if(editable)setSnips(true);return
+      case 'draft': if(editable&&!stale)setDraft(true);return
       case 'copy': void engine.current?.copy();break
       case 'paste': void engine.current?.paste();break
       case 'search': showSearch();return
@@ -121,11 +125,12 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
     if (!el.current) return
     let bellTimer=0
     const term=new TerminalEngine(el.current,target,prefs,{
-      latency:setLatency,
+      network:setNetwork,
       status:(value,detail,id)=>{
         setSessionID(id||'')
         if(value!=='open'){
-          setLatency(0)
+          if(value!=='waiting')setNetwork(undefined)
+          setDraft(false)
           setMultiline('')
           setSnips(false)
           setControl(false)
@@ -156,10 +161,10 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
   },[tab.id])
 
   useEffect(()=>{engine.current?.apply(prefs)},[prefs])
-  useEffect(()=>{if(!front)setControl(false)},[front])
+  useEffect(()=>{if(!front){setControl(false);setDraft(false)}},[front])
   useEffect(()=>{
     if (shown) engine.current?.resize()
-    if (!front || searchOpen || multiline || snips || !el.current) return
+    if (!front || searchOpen || multiline || snips || draft || !el.current) return
     // A dock can temporarily hide its panels while measuring a new split
     // or focus-mode layout. Wait for the first visible frame of this pane.
     const element=el.current
@@ -170,7 +175,7 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
     })
     observer.observe(element)
     return ()=>observer.disconnect()
-  },[shown,front,full,searchOpen,multiline,snips,open])
+  },[shown,front,full,searchOpen,multiline,snips,draft,open])
   useEffect(()=>{
     if (shown && setState?.isActive) select(tab.id)
   },[shown,setState?.isActive,tab.id,select])
@@ -223,9 +228,9 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
         <IconButton size="sm" label="关闭搜索" icon={X} onClick={hideSearch}/>
       </div>}
       {phase==='connecting' && <div className="term-coming" role="status"><LoaderCircle className="spin"/>正在连接 {target.name}…</div>}
-      {phase==='recovering'&&<div className="term-coming term-recovering" role="status">
+      {(phase==='recovering'||phase==='waiting')&&<div className="term-coming term-recovering" role="status">
         <LoaderCircle className="spin"/><span>{hint}</span>
-        <Button size="sm" onClick={stop}>停止恢复</Button>
+        <Button size="sm" onClick={stop}>{phase==='waiting'?'断开连接':'停止恢复'}</Button>
       </div>}
       {disconnected && <div className="term-closed">
         <span>{hint || '连接已关闭'}</span>
@@ -246,7 +251,8 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
         <LockKeyhole className={'phase-'+phase}/><b className="truncate">{connection(target)}</b>
       </span>
       <span className="term-dim">{size.cols} × {size.rows}</span>
-      {!!latency&&<span className="term-latency" title="浏览器到平台的 WSS 往返延迟">{latency} ms</span>}
+      {open&&network&&<NetworkStatus network={network} target={target} focus={focus}
+        draft={editable&&!stale?()=>setDraft(true):undefined}/>}
       {gpu&&<span className="gpu-badge">WebGL</span>}
       <div className="grow"/>
       {open&&<IconButton size="sm" label={locked?'解锁终端输入':'锁定终端输入'} icon={locked?KeyboardOff:Keyboard} aria-pressed={locked} className="lock-input" onClick={toggleLock}/>}
@@ -256,6 +262,7 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
         <Item icon={Copy} onClick={()=>handleAction('copy')}>复制选区</Item>
         <Item icon={Clipboard} disabled={!editable} onClick={()=>handleAction('paste')}>粘贴</Item>
         <Item icon={Keyboard} disabled={!editable} onClick={()=>{setExpanded(!expanded);setControl(false);focus()}}>{expanded?'收起辅助键盘':'打开辅助键盘'}</Item>
+        <Item icon={SquarePen} disabled={!editable||stale} onClick={()=>setDraft(true)}>本地编辑单行</Item>
         <Item icon={Eraser} onClick={()=>{engine.current?.terminal.clear();focus()}}>清空回滚记录</Item>
         <Item icon={Download} onClick={save}>导出文本</Item>
         <MenuDivider/>
@@ -269,6 +276,7 @@ export function TerminalPane({tab}:{tab:TabNode<Target>}) {
         <Item icon={X} danger onClick={()=>close(tab)}>关闭标签</Item>
       </Menu>
     </div>
+    {draft&&front&&editable&&!stale&&<LocalLine target={target} review={()=>engine.current?.review()} close={()=>setDraft(false)}/>}
     {!!multiline&&<Modal title="确认粘贴到终端" description={connection(target)} onClose={()=>setMultiline('')}>
       <Notice tone="warning">内容较长或含换行、制表符，粘贴后可能立即执行。请核对目标与完整内容。</Notice>
       <textarea className="text-area mono paste-preview" maxLength={128*1024} spellCheck={false} autoCorrect="off" value={multiline} aria-label="待粘贴内容" onChange={e=>setMultiline(e.target.value)}/>
