@@ -4,12 +4,9 @@ import (
 	"errors"
 	"net/netip"
 	"regexp"
-
 	"sort"
 	"strconv"
 	"strings"
-
-	"portal/internal/remote"
 )
 
 type FirewallRule struct {
@@ -127,7 +124,7 @@ func parseUFW(raw string) []FirewallRule {
 }
 
 func Firewall(r Runner) (FirewallState, error) {
-	data, err := r.Run(command(firewallRead), nil, 512<<10)
+	data, err := r.Run(command(firewall))
 	if err != nil {
 		return FirewallState{}, moduleError(err)
 	}
@@ -188,7 +185,14 @@ func Firewall(r Runner) (FirewallState, error) {
 }
 
 func (a *FirewallChange) Validate(sshPort int) error {
-	if a.Action != "add" && a.Action != "remove" || a.Port < 1 || a.Port > 65535 || len(a.Version) != 64 {
+	if !IsSHA256(a.Version) {
+		return ErrInput
+	}
+	return a.validateRule(sshPort)
+}
+
+func (a *FirewallChange) validateRule(sshPort int) error {
+	if a.Action != "add" && a.Action != "remove" || a.Port < 1 || a.Port > 65535 {
 		return ErrInput
 	}
 	if a.Protocol != "tcp" && a.Protocol != "udp" || a.Policy != "allow" && a.Policy != "deny" {
@@ -212,6 +216,40 @@ func (a *FirewallChange) Validate(sshPort int) error {
 		return ErrUnsupported
 	}
 	return nil
+}
+
+func (a FirewallChange) Change() Change {
+	return Change{Action: "firewall." + a.Action, Resource: a.Backend + " " + a.Policy + " " + strconv.Itoa(a.Port) + "/" + a.Protocol + " " + a.Source}
+}
+
+// Reverse the positional encoding at the boundary. Reject any unexpected
+// option, non-canonical port or source, and inconsistent firewalld toggles.
+func (c Command) firewallWrite(sshPort int) (FirewallChange, error) {
+	a := c.args
+	var change FirewallChange
+	if c.op == changeUFW {
+		if !decimal(a[2], 1, 65535) {
+			return change, ErrInput
+		}
+		change.Backend, change.Action = "ufw", a[0]
+		change.FirewallRule = FirewallRule{Policy: a[1], Port: int(number(a[2])), Protocol: a[3], Source: a[4]}
+	} else {
+		port, proto, ok := parsePort(a[1])
+		if !ok || strconv.Itoa(port)+"/"+proto != a[1] || !zoneName.MatchString(a[0]) ||
+			a[3] != "yes" && a[3] != "no" || a[4] != "yes" && a[4] != "no" || a[3] == "no" && a[4] == "no" {
+			return change, ErrInput
+		}
+		change.Backend, change.Action = "firewalld", a[2]
+		change.FirewallRule = FirewallRule{Policy: "allow", Port: port, Protocol: proto, Source: "any"}
+	}
+	source := change.Source
+	if err := change.validateRule(sshPort); err != nil {
+		return change, err
+	}
+	if source != change.Source {
+		return change, ErrInput
+	}
+	return change, nil
 }
 
 const ufwChange = `# portal:ufw-change
@@ -258,6 +296,9 @@ func ChangeFirewall(r Runner, a FirewallChange, sshPort int) error {
 	if err != nil {
 		return err
 	}
+	if state.SSHPort < 1 || state.SSHPort > 65535 {
+		return ErrProtected
+	}
 	if err := a.Validate(state.SSHPort); err != nil {
 		return err
 	}
@@ -282,9 +323,9 @@ func ChangeFirewall(r Runner, a FirewallChange, sshPort int) error {
 		return ErrChanged
 	}
 	port := strconv.Itoa(a.Port)
-	var cmd string
+	var cmd Command
 	if a.Backend == "ufw" {
-		cmd = command(ufwChange, a.Action, a.Policy, port, a.Protocol, a.Source)
+		cmd = command(changeUFW, a.Action, a.Policy, port, a.Protocol, a.Source)
 	} else {
 		flag := func(enabled bool) string {
 			if enabled {
@@ -292,10 +333,10 @@ func ChangeFirewall(r Runner, a FirewallChange, sshPort int) error {
 			}
 			return "no"
 		}
-		cmd = command(firewalldChange, state.Zone, port+"/"+a.Protocol, a.Action, flag(current.Runtime != add), flag(current.Permanent != add))
+		cmd = command(changeFirewalld, state.Zone, port+"/"+a.Protocol, a.Action, flag(current.Runtime != add), flag(current.Permanent != add))
 	}
-	_, err = r.Run(cmd, nil, 64<<10)
-	var exit *remote.ExecError
+	_, err = r.Run(cmd)
+	var exit *ExecError
 	if errors.As(err, &exit) && exit.Status == 74 {
 		return ErrPartial
 	}

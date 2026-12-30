@@ -2,14 +2,11 @@ package linux
 
 import (
 	"errors"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"portal/internal/remote"
 )
 
 type fakeOps struct {
@@ -18,7 +15,12 @@ type fakeOps struct {
 	dir      string
 }
 
-func (f fakeOps) Run(script string, in io.Reader, limit int) ([]byte, error) {
+func (f fakeOps) Run(c Command) ([]byte, error) {
+	plan, err := c.Prepare(22)
+	if err != nil {
+		return nil, err
+	}
+	script := plan.Script
 	if strings.Contains(script, "portal:firewall\n") || strings.Contains(script, "portal:security\n") {
 		return []byte(f.response), nil
 	}
@@ -28,11 +30,12 @@ func (f fakeOps) Run(script string, in io.Reader, limit int) ([]byte, error) {
 		f.t.Fatal("unisolated script")
 	}
 	cmd := exec.CommandContext(f.t.Context(), "/bin/sh", "-c", replaced)
+	cmd.Stdin = strings.NewReader(plan.Input)
 	output, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
-			return nil, &remote.ExecError{Status: exit.ExitCode()}
+			return nil, &ExecError{Status: exit.ExitCode()}
 		}
 	}
 	return output, err

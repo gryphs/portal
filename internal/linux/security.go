@@ -69,7 +69,7 @@ fi
 exit 0`
 
 func Security(r Runner) (SecurityReport, error) {
-	data, err := r.Run(command(securityScript), nil, 512<<10)
+	data, err := r.Run(command(security))
 	if err != nil {
 		return SecurityReport{}, moduleError(err)
 	}
@@ -164,6 +164,13 @@ func (a JailChange) Validate() error {
 	return ErrInput
 }
 
+func (a JailChange) Change() Change {
+	return Change{Action: "jail." + a.Action, Resource: a.Value}
+}
+
+const jailWrite = `# portal:fail2ban-change
+fail2ban-client set sshd "$1" "$2"`
+
 func ChangeJail(r Runner, a JailChange, clientIP string) error {
 	if err := a.Validate(); err != nil {
 		return err
@@ -179,8 +186,8 @@ func ChangeJail(r Runner, a JailChange, clientIP string) error {
 	switch a.Action {
 	case "banip":
 		peer, err := netip.ParseAddr(state.Peer)
-		client, _ := netip.ParseAddr(clientIP)
-		if err != nil || peer.Unmap().String() == a.Value || client.Unmap().String() == a.Value {
+		client, clientErr := netip.ParseAddr(clientIP)
+		if err != nil || clientErr != nil || peer.Unmap().String() == a.Value || client.Unmap().String() == a.Value {
 			return ErrProtected
 		}
 		if slices.Contains(j.Banned, a.Value) {
@@ -191,7 +198,6 @@ func ChangeJail(r Runner, a JailChange, clientIP string) error {
 			return ErrChanged
 		}
 	}
-	_, err = r.Run(command(`# portal:fail2ban-change
-fail2ban-client set sshd "$1" "$2"`, a.Action, a.Value), nil, 4096)
+	_, err = r.Run(command(jailChange, a.Action, a.Value))
 	return moduleError(err)
 }

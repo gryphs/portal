@@ -2,23 +2,25 @@ package linux
 
 import (
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"portal/internal/remote"
 )
 
 type stub struct {
 	data   string
 	err    error
 	script string
+	input  string
 }
 
-func (s *stub) Run(cmd string, in io.Reader, limit int) ([]byte, error) {
-	s.script = cmd
+func (s *stub) Run(cmd Command) ([]byte, error) {
+	plan, err := cmd.Prepare(22)
+	if err != nil {
+		return nil, err
+	}
+	s.script, s.input = plan.Script, plan.Input
 	return []byte(s.data), s.err
 }
 
@@ -35,10 +37,10 @@ func TestUnits(t *testing.T) {
 		}
 	}
 	r.data = "Id=app@svc-01.service\nNames=app@svc-01.service\nLoadState=loaded\nActiveState=active\n"
-	if err := ChangeService(r, UnitAction{"app@svc-01.service", "restart"}); err != nil || !strings.HasSuffix(r.script, "'restart' 'app@svc-01.service'") {
+	if err := ChangeService(r, UnitAction{"app@svc-01.service", "restart"}); err != nil || r.input != "restart\napp@svc-01.service\n" || strings.Contains(r.script, "app@svc-01.service") {
 		t.Fatal(err)
 	}
-	r.err = &remote.ExecError{Status: 127}
+	r.err = &ExecError{Status: 127}
 	if _, err := Services(r); !errors.Is(err, ErrUnsupported) {
 		t.Fatal(err)
 	}

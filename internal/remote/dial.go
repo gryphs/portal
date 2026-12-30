@@ -30,7 +30,7 @@ type KeyInfo struct {
 type Connection struct {
 	// LoginKey describes the authenticated SSH user key, distinct from the host key.
 	LoginKey *KeyInfo
-	Revision uint64
+	port     int
 	*ssh.Client
 	Socket net.Conn
 }

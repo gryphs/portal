@@ -69,7 +69,7 @@ func InspectProcess(r Runner, pid, expected string) (ProcessDetails, error) {
 	if err != nil || id == 0 || strconv.FormatUint(id, 10) != pid || expected != "" && !IsSHA256(expected) {
 		return ProcessDetails{}, ErrInput
 	}
-	data, err := r.Run(command(processDetail, pid), nil, 16<<10)
+	data, err := r.Run(command(processInfo, pid))
 	if err != nil {
 		err = moduleError(err)
 		if errors.Is(err, ErrMissing) || errors.Is(err, ErrChanged) {

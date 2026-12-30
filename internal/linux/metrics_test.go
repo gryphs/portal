@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -14,22 +13,21 @@ import (
 
 type localRunner struct{ ctx context.Context }
 
-func (l localRunner) Run(script string, in io.Reader, limit int) ([]byte, error) {
-	cmd := exec.CommandContext(l.ctx, "/bin/sh", "-c", script)
-	cmd.Stdin = in
+func (l localRunner) Run(c Command) ([]byte, error) {
+	plan, err := c.Prepare(22)
+	if err != nil {
+		return nil, err
+	}
+	if plan.Change != (Change{}) {
+		return nil, ErrProtected
+	}
+	cmd := exec.CommandContext(l.ctx, "/bin/sh", "-c", plan.Script)
+	cmd.Stdin = strings.NewReader(plan.Input)
 	out, err := cmd.Output()
-	if len(out) > limit {
+	if len(out) > plan.Limit {
 		return nil, ErrFormat
 	}
 	return out, err
-}
-
-func TestCommandArgumentRoundTrip(t *testing.T) {
-	arg := "a's data \"quote\" $PATH * ; & >\nsecond"
-	got, err := (localRunner{t.Context()}).Run(command(`printf '%s' "$1"`, arg), nil, 1024)
-	if err != nil || string(got) != arg {
-		t.Fatal(err, string(got))
-	}
 }
 
 func TestCollectOnLinux(t *testing.T) {

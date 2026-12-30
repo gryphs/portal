@@ -201,10 +201,7 @@ func (s *Server) terminal(q *request) (any, error) {
 	defer ws.CloseNow()
 	ws.SetReadLimit(32 << 10)
 	opened := false
-	err = s.nodes.Use(ctx, h.ID, true, func(live context.Context, conn *remote.Connection) error {
-		if conn.Revision != v.revision {
-			return store.ErrConflict
-		}
+	err = s.nodes.Terminal(ctx, h.ID, v.revision, func(live context.Context, conn *remote.Connection) error {
 		if err := conn.Socket.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
 			return remote.ErrConnect
 		}

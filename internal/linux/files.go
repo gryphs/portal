@@ -223,13 +223,17 @@ func (a FileChange) Validate() error {
 	if !mutable(a.Path) {
 		return ErrProtected
 	}
+	if a.Action != "rename" && a.Target != "" || a.Action != "chmod" && a.Mode != "" ||
+		a.Action != "edit" && a.Digest != "" || a.Action != "edit" && a.Action != "create" && a.Content != "" {
+		return ErrInput
+	}
 	switch a.Action {
 	case "mkdir", "create":
-		if a.Version != "" || a.Digest != "" {
+		if a.Version != "" {
 			return ErrInput
 		}
 	case "rename", "chmod", "delete", "edit":
-		if len(a.Version) != 64 {
+		if !IsSHA256(a.Version) {
 			return ErrInput
 		}
 	default:
@@ -241,7 +245,7 @@ func (a FileChange) Validate() error {
 	if a.Action == "chmod" && !validMode.MatchString(a.Mode) {
 		return ErrInput
 	}
-	if a.Action == "edit" && len(a.Digest) != 64 {
+	if a.Action == "edit" && !IsSHA256(a.Digest) {
 		return ErrInput
 	}
 	if len(a.Content) > MaxEdit {
@@ -421,4 +425,17 @@ func publishVerified(c *sftp.Client, p string, previous *FileInfo, expect string
 	}
 	published = true
 	return nil
+}
+
+// Change includes the destination or mode in the approved operation and
+// audit target. File contents never become part of the grant or audit log.
+func (a FileChange) Change() Change {
+	resource := a.Path
+	switch a.Action {
+	case "rename":
+		resource = strconv.Quote(a.Path) + " → " + strconv.Quote(a.Target)
+	case "chmod":
+		resource += " · " + a.Mode
+	}
+	return Change{Action: "file." + a.Action, Resource: resource}
 }

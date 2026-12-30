@@ -2,56 +2,153 @@ package remote
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
+	"strings"
+	"sync/atomic"
+	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"portal/internal/linux"
 )
 
-type ExecError struct{ Status int }
+// Tools is scoped to one admitted operation. It intentionally exposes no
+// socket, SSH client, interactive session or general-purpose SFTP client.
+type Tools struct {
+	ctx      context.Context
+	conn     *Connection
+	port     int
+	change   linux.Change
+	previous linux.Command
+	written  bool
+	busy     atomic.Bool
+}
 
-func (e *ExecError) Error() string { return "remote command failed" }
+type Work func(context.Context, *Tools) error
 
+func (t *Tools) authorize(change linux.Change) error {
+	if err := t.ctx.Err(); err != nil {
+		return err
+	}
+	if change == (linux.Change{}) || change != t.change || t.written {
+		return linux.ErrProtected
+	}
+	t.written = true
+	return nil
+}
+
+// Run only accepts an opaque Linux command. A mutation needs both an exact,
+// single-use grant and its own successful live check on this lease.
+func (t *Tools) Run(command linux.Command) ([]byte, error) {
+	if !t.busy.CompareAndSwap(false, true) {
+		return nil, ErrBusy
+	}
+	defer t.busy.Store(false)
+	previous := t.previous
+	t.previous = linux.Command{}
+	plan, err := command.Prepare(t.port)
+	if err != nil {
+		return nil, err
+	}
+	if plan.Change != (linux.Change{}) {
+		if previous != plan.Prerequisite {
+			return nil, linux.ErrProtected
+		}
+		if err := t.authorize(plan.Change); err != nil {
+			return nil, err
+		}
+	}
+	out, err := t.conn.execute(t.ctx, plan)
+	if err == nil {
+		t.previous = command
+	}
+	return out, err
+}
+
+const stderrLimit = 256 << 10
+
+// Overflow aborts this channel even when the peer never stops writing.
+// Neither stderr nor the peer's error strings are logged or propagated.
 type boundedOutput struct {
-	buf      bytes.Buffer
-	limit    int
-	exceeded bool
+	dst    io.Writer
+	left   int
+	cancel context.CancelCauseFunc
 }
 
 func (b *boundedOutput) Write(p []byte) (int, error) {
-	remaining := b.limit - b.buf.Len()
-	if len(p) > remaining {
-		b.exceeded = true
+	if len(p) > b.left {
+		b.cancel(ErrLimit)
+		return 0, ErrLimit
 	}
-	b.buf.Write(p[:min(remaining, len(p))])
-	return len(p), nil
+	b.left -= len(p)
+	return b.dst.Write(p)
 }
 
-// Run executes commands supplied by the internal Linux modules. stderr is
-// drained but never forwarded into error messages, logs or audit records.
-func (c *Connection) Run(command string, stdin io.Reader, limit int) ([]byte, error) {
-	if limit < 0 || limit > 16<<20 {
-		return nil, ErrLimit
-	}
-	s, err := c.NewSession()
+func (c *Connection) execute(parent context.Context, plan linux.Plan) ([]byte, error) {
+	ctx, stop := context.WithTimeout(parent, plan.Timeout)
+	defer stop()
+	var out bytes.Buffer
+	err := c.session(ctx, func(s *ssh.Session, cancel context.CancelCauseFunc) error {
+		if plan.Input != "" {
+			s.Stdin = strings.NewReader(plan.Input)
+		}
+		s.Stdout = &boundedOutput{&out, plan.Limit, cancel}
+		s.Stderr = &boundedOutput{io.Discard, stderrLimit, cancel}
+		if err := s.Run(plan.Script); err != nil {
+			var exit *ssh.ExitError
+			if errors.As(err, &exit) {
+				return &linux.ExecError{Status: exit.ExitStatus()}
+			}
+			return ErrConnect
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, ErrConnect
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// Cancellation normally closes only this channel. The SSH library has no
+// context-aware channel open or close. A peer that stops responding even to
+// channel close must not retain an unbounded number of blocked goroutines.
+func (c *Connection) session(parent context.Context, fn func(*ssh.Session, context.CancelCauseFunc) error) error {
+	ctx, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var current atomic.Pointer[ssh.Session]
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		fallback := time.AfterFunc(5*time.Second, func() { c.Socket.Close() })
+		defer fallback.Stop()
+		if s := current.Load(); s != nil {
+			s.Close()
+		}
+		<-done
+	})
+	defer close(done)
+	defer stop()
+	open := time.AfterFunc(HandshakeTimeout, func() { cancel(ErrTimeout) })
+	s, err := c.NewSession()
+	open.Stop()
+	if err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
+		}
+		return ErrConnect
 	}
 	defer s.Close()
-	out := &boundedOutput{limit: limit}
-	s.Stdin = stdin
-	s.Stdout = out
-	s.Stderr = io.Discard
-	err = s.Run(command)
-	if out.exceeded {
-		return nil, ErrLimit
+	current.Store(s)
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
 	}
-	if err != nil {
-		var exit *ssh.ExitError
-		if errors.As(err, &exit) {
-			return nil, &ExecError{Status: exit.ExitStatus()}
-		}
-		return nil, ErrConnect
+	err = fn(s, cancel)
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
 	}
-	return out.buf.Bytes(), nil
+	return err
 }

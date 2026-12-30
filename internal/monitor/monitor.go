@@ -48,7 +48,7 @@ type entry struct {
 
 type gateway interface {
 	List(identity.Access) ([]inventory.Host, error)
-	Use(context.Context, string, bool, remote.Work) error
+	Tools(context.Context, string, uint64, linux.Change, remote.Work) error
 }
 
 type Monitor struct {
@@ -155,7 +155,7 @@ func (m *Monitor) start(e *entry) {
 		ctx, cancel := context.WithTimeout(m.ctx, 15*time.Second)
 		defer cancel()
 		var snap linux.Snapshot
-		err := m.nodes.Use(ctx, e.id, false, func(_ context.Context, c *remote.Connection) error {
+		err := m.nodes.Tools(ctx, e.id, e.revision, linux.Change{}, func(_ context.Context, c *remote.Tools) error {
 			var err error
 			snap, err = linux.Collect(c, prev)
 			return err

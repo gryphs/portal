@@ -69,7 +69,7 @@ func DiskUsage(r Runner, root string) (DiskReport, error) {
 	if !scanAllowed(root) {
 		return DiskReport{}, ErrInput
 	}
-	data, err := r.Run(command(duScript, root), nil, 8<<20)
+	data, err := r.Run(command(diskUsage, root))
 	if err != nil {
 		return DiskReport{}, moduleError(err)
 	}
@@ -81,7 +81,7 @@ func LargeFiles(r Runner, root string, minMiB int) (DiskReport, error) {
 	if !scanAllowed(root) || minMiB < 1 || minMiB > 1<<20 {
 		return DiskReport{}, ErrInput
 	}
-	data, err := r.Run(command(largeScript, root, strconv.FormatInt((int64(minMiB)<<20)-1, 10)), nil, 8<<20)
+	data, err := r.Run(command(largeFiles, root, strconv.Itoa(minMiB)))
 	if err != nil {
 		return DiskReport{}, moduleError(err)
 	}

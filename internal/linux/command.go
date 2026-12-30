@@ -1,15 +1,12 @@
-// Package linux implements typed Linux operations using fixed scripts, with
-// validated parameters passed as positional arguments. It exposes no generic
-// "execute this string" API to the browser.
+// Package linux implements a closed set of Linux operations. Only the
+// transport compiles a Command, immediately before opening an SSH channel.
 package linux
 
 import (
 	"errors"
-	"io"
 	"strconv"
 	"strings"
-
-	"portal/internal/remote"
+	"time"
 )
 
 var (
@@ -19,28 +16,216 @@ var (
 	ErrProtected   = errors.New("protected system resource")
 	ErrChanged     = errors.New("remote state changed")
 	ErrPartial     = errors.New("operation could not be completed")
+	ErrPermission  = errors.New("remote permissions are insufficient")
+	ErrMissing     = errors.New("remote item does not exist")
+	ErrTimeout     = errors.New("remote operation timed out")
 )
 
+// Command is immutable and comparable. It contains neither shell source nor
+// an arbitrary input stream. Its zero value and unknown operations fail closed.
+type Command struct {
+	op   opcode
+	argc int
+	args [5]string
+}
+
+type opcode uint8
+
+const (
+	metrics opcode = iota + 1
+	services
+	serviceInfo
+	serviceChange
+	processes
+	processInfo
+	systemLog
+	journal
+	diskUsage
+	largeFiles
+	security
+	jailChange
+	firewall
+	changeUFW
+	changeFirewalld
+)
+
+func command(op opcode, args ...string) Command {
+	c := Command{op: op, argc: len(args)}
+	copy(c.args[:], args)
+	return c
+}
+
 type Runner interface {
-	Run(command string, stdin io.Reader, limit int) ([]byte, error)
+	Run(Command) ([]byte, error)
+}
+
+// Change binds the operation admitted by the API to the exact action and
+// resource sent over the wire. The zero value grants no write access.
+type Change struct {
+	Action   string
+	Resource string
+}
+
+// Plan contains wire data and hard limits derived solely from the catalogue.
+// A write must follow its live prerequisite on the same connection.
+type Plan struct {
+	Script       string
+	Input        string
+	Limit        int
+	Timeout      time.Duration
+	CacheTTL     time.Duration
+	Change       Change
+	Prerequisite Command
 }
 
 const preamble = `export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C LANG=C SYSTEMD_COLORS=0 SYSTEMD_PAGER=cat PAGER=cat
+unset ENV BASH_ENV CDPATH
 umask 077
+set -f
 `
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 
-func command(script string, args ...string) string {
+// Only the static script and arity reach the login shell. Even paths with
+// quotes, dollar signs or backticks go through stdin, one literal line per
+// argument. Stop on truncated input before running any tool.
+func program(script string, argc int) string {
 	var b strings.Builder
-	b.WriteString("exec /bin/sh -c ")
-	b.WriteString(quote(preamble + script))
-	b.WriteString(" portal")
-	for _, arg := range args {
-		b.WriteByte(' ')
-		b.WriteString(quote(arg))
+	b.WriteString(preamble)
+	for range argc {
+		b.WriteString("IFS= read -r arg || exit 64\nset -- \"$@\" \"$arg\"\n")
 	}
-	return b.String()
+	b.WriteString("exec </dev/null\n")
+	b.WriteString(script)
+	return "exec /bin/sh -c " + quote(b.String()) + " portal"
+}
+
+func decimal(s string, low, high int64) bool {
+	n, err := strconv.ParseInt(s, 10, 64)
+	return err == nil && n >= low && n <= high && strconv.FormatInt(n, 10) == s
+}
+
+// Prepare validates again at the send boundary, independently of HTTP
+// validation. The configured SSH port is supplied by the pinned transport.
+func (c Command) Prepare(sshPort int) (Plan, error) {
+	a, n := c.args, c.argc
+	if n < 0 || n > len(a) {
+		return Plan{}, ErrInput
+	}
+	for i, value := range a {
+		if i >= n && value != "" || len(value) > 4096 || strings.ContainsAny(value, "\x00\r\n") {
+			return Plan{}, ErrInput
+		}
+	}
+	var script string
+	p := Plan{Timeout: 25 * time.Second, Limit: 512 << 10}
+	switch c.op {
+	case metrics:
+		if n != 1 || a[0] != "initial" && a[0] != "delta" {
+			return Plan{}, ErrInput
+		}
+		script, p.Timeout = sampleScript, 15*time.Second
+	case services:
+		if n != 0 {
+			return Plan{}, ErrInput
+		}
+		script, p.Limit, p.CacheTTL = systemdCheck+serviceList, 4<<20, 2*time.Second
+	case serviceInfo:
+		if n != 1 || !serviceName(a[0]) {
+			return Plan{}, ErrInput
+		}
+		script, p.Limit, p.CacheTTL = systemdCheck+serviceDetails, 256<<10, time.Second
+	case serviceChange:
+		if n != 2 {
+			return Plan{}, ErrInput
+		}
+		change := UnitAction{Name: a[1], Action: a[0]}
+		if err := change.Validate(); err != nil {
+			return Plan{}, err
+		}
+		script, p.Limit, p.Timeout = systemdCheck+serviceWrite, 64<<10, 90*time.Second
+		p.Change, p.Prerequisite = change.Change(), command(serviceInfo, change.Name)
+	case processes:
+		if n != 0 {
+			return Plan{}, ErrInput
+		}
+		script, p.Limit, p.CacheTTL = processList, 4<<20, time.Second
+	case processInfo:
+		if n != 1 || !decimal(a[0], 1, 1<<31-1) {
+			return Plan{}, ErrInput
+		}
+		script, p.Limit, p.Timeout = processDetail, 16<<10, 15*time.Second
+	case systemLog:
+		if n != 2 || a[0] != "system" && a[0] != "auth" || !decimal(a[1], 1, 1000) {
+			return Plan{}, ErrInput
+		}
+		script, p.Limit, p.Timeout = fileLogScript, 4<<20, 30*time.Second
+	case journal:
+		if n != 5 || !decimal(a[0], 1, 1000) || !decimal(a[1], 0, 7) ||
+			a[3] != "kernel" && a[3] != "journal" || a[4] != "" && (a[3] != "journal" || !validUnit.MatchString(a[4])) {
+			return Plan{}, ErrInput
+		}
+		since, ok := logWindow(a[2])
+		if !ok {
+			return Plan{}, ErrInput
+		}
+		a[2] = since
+		script, p.Limit, p.Timeout = journalScript, 4<<20, 30*time.Second
+	case diskUsage, largeFiles:
+		if !scanAllowed(a[0]) {
+			return Plan{}, ErrInput
+		}
+		if c.op == diskUsage && n == 1 {
+			script = duScript
+		} else if c.op == largeFiles && n == 2 && decimal(a[1], 1, 1<<20) {
+			script = largeScript
+			a[1] = strconv.FormatUint((number(a[1])<<20)-1, 10)
+		} else {
+			return Plan{}, ErrInput
+		}
+		p.Limit, p.Timeout = 8<<20, 65*time.Second
+	case security:
+		if n != 0 {
+			return Plan{}, ErrInput
+		}
+		script = securityScript
+	case jailChange:
+		if n != 2 {
+			return Plan{}, ErrInput
+		}
+		change := JailChange{Action: a[0], Value: a[1]}
+		if err := change.Validate(); err != nil {
+			return Plan{}, err
+		}
+		script, p.Limit, p.Timeout = jailWrite, 4096, 30*time.Second
+		p.Change, p.Prerequisite = change.Change(), command(security)
+	case firewall:
+		if n != 0 {
+			return Plan{}, ErrInput
+		}
+		script = firewallRead
+	case changeUFW, changeFirewalld:
+		if n != 5 || sshPort < 1 || sshPort > 65535 {
+			return Plan{}, ErrInput
+		}
+		change, err := c.firewallWrite(sshPort)
+		if err != nil {
+			return Plan{}, err
+		}
+		script = ufwChange
+		if c.op == changeFirewalld {
+			script = firewalldChange
+		}
+		p.Limit, p.Timeout = 64<<10, 40*time.Second
+		p.Change, p.Prerequisite = change.Change(), command(firewall)
+	default:
+		return Plan{}, ErrInput
+	}
+	p.Script = program(script, n)
+	if n != 0 {
+		p.Input = strings.Join(a[:n], "\n") + "\n"
+	}
+	return p, nil
 }
 
 func number(s string) uint64 {
@@ -51,15 +236,13 @@ func number(s string) uint64 {
 	return n
 }
 
-var (
-	ErrPermission = errors.New("remote permissions are insufficient")
-	ErrMissing    = errors.New("remote item does not exist")
-	ErrTimeout    = errors.New("remote operation timed out")
-)
+type ExecError struct{ Status int }
+
+func (e *ExecError) Error() string { return "remote command failed" }
 
 // Fixed scripts reserve distinct exit codes for conditions the UI can act on.
 func moduleError(err error) error {
-	var exit *remote.ExecError
+	var exit *ExecError
 	if !errors.As(err, &exit) {
 		return err
 	}

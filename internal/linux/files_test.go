@@ -10,25 +10,22 @@ import (
 	"testing"
 
 	"github.com/pkg/sftp"
-
-	"portal/internal/remote"
-	"portal/internal/sshtest"
 )
 
 func testFiles(t *testing.T, fn func(*sftp.Client)) {
 	t.Helper()
-	server := sshtest.New(t, nil)
-	policy, _ := remote.ParsePolicy("127.0.0.1/32")
-	c, err := (remote.Dialer{Policy: policy}).Dial(t.Context(),
-		remote.Endpoint{Address: "127.0.0.1", Port: server.Port, User: "root"}, server.Fingerprint,
-		remote.Credential{Mode: "password", Password: sshtest.Password})
+	left, right := net.Pipe()
+	defer left.Close()
+	defer right.Close()
+	server := sftp.NewRequestServer(left, sftp.InMemHandler())
+	defer server.Close()
+	go server.Serve()
+	c, err := sftp.NewClientPipe(right, right, sftp.MaxConcurrentRequestsPerFile(8), sftp.UseConcurrentWrites(true))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	if err := c.SFTP(ProtocolLimit, func(client *sftp.Client) error { fn(client); return nil }); err != nil {
-		t.Fatal(err)
-	}
+	fn(c)
 }
 
 func TestFileLifecycle(t *testing.T) {
@@ -137,6 +134,11 @@ func TestFileFailureCleanup(t *testing.T) {
 func TestFileValidation(t *testing.T) {
 	for _, tc := range []FileChange{
 		{Action: "mkdir", Path: ".."},
+		{Action: "mkdir", Path: "/new", Target: "/other"},
+		{Action: "delete", Path: "/file", Version: strings.Repeat("x", 64)},
+		{Action: "delete", Path: "/file", Version: strings.Repeat("a", 64), Content: "unexpected"},
+		{Action: "create", Path: "/new", Mode: "777"},
+		{Action: "chmod", Path: "/file", Version: strings.Repeat("a", 64), Mode: "644", Target: "/other"},
 		{Action: "mkdir", Path: "/x/../y"},
 		{Action: "delete", Path: "/etc", Version: strings.Repeat("x", 64)},
 		{Action: "chmod", Path: "/target", Mode: "7777", Version: strings.Repeat("x", 64)},

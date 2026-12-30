@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"portal/internal/linux"
 )
 
 const (
@@ -26,7 +28,7 @@ type Source interface {
 	Credential(id string, revision uint64) (Credential, error)
 }
 
-type Work func(context.Context, *Connection) error
+type TerminalWork func(context.Context, *Connection) error
 
 type idleConn struct {
 	conn     *Connection
@@ -106,11 +108,21 @@ func (p *Pool) release(id string, g *group, conn *Connection, target Target, cac
 	}
 }
 
-// Use registers a lease before looking up the target. An inventory mutation
+func (p *Pool) Tools(ctx context.Context, id string, revision uint64, change linux.Change, work Work) error {
+	return p.use(ctx, id, revision, false, func(live context.Context, conn *Connection) error {
+		return work(live, &Tools{ctx: live, conn: conn, port: conn.port, change: change})
+	})
+}
+
+func (p *Pool) Terminal(ctx context.Context, id string, revision uint64, work TerminalWork) error {
+	return p.use(ctx, id, revision, true, work)
+}
+
+// use registers a lease before looking up the target. An inventory mutation
 // calls Invalidate after its transaction commits, canceling in-flight dials as
 // well as established sessions. Only a transport health check may be retried.
 // A work callback is invoked at most once.
-func (p *Pool) Use(ctx context.Context, id string, dedicated bool, work Work) (err error) {
+func (p *Pool) use(ctx context.Context, id string, revision uint64, dedicated bool, work TerminalWork) (err error) {
 	g, idle, err := p.take(id, dedicated)
 	if err != nil {
 		return err
@@ -133,6 +145,9 @@ func (p *Pool) Use(ctx context.Context, id string, dedicated bool, work Work) (e
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if revision == 0 || target.Revision != revision {
+		return ErrRevision
+	}
 	if idle != nil && (idle.target != target || time.Since(idle.lastUsed) >= IdleTTL || !idle.conn.alive(ctx)) {
 		conn.Socket.Close()
 		conn = nil
@@ -152,7 +167,7 @@ func (p *Pool) Use(ctx context.Context, id string, dedicated bool, work Work) (e
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	conn.Revision = target.Revision
+	conn.port = target.Port
 	err = work(ctx, conn)
 	if ctx.Err() != nil {
 		return ctx.Err()

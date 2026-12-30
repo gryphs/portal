@@ -53,6 +53,11 @@ done
 exit 66
 `
 
+func logWindow(raw string) (string, bool) {
+	since, ok := map[string]string{"15m": "15 minutes ago", "1h": "1 hour ago", "6h": "6 hours ago", "24h": "24 hours ago", "7d": "7 days ago"}[raw]
+	return since, ok
+}
+
 func Logs(r Runner, q LogQuery) ([]LogLine, error) {
 	if q.Limit < 1 || q.Limit > 1000 || q.Priority < 0 || q.Priority > 7 {
 		return nil, ErrInput
@@ -63,7 +68,7 @@ func Logs(r Runner, q LogQuery) ([]LogLine, error) {
 	limit := strconv.Itoa(q.Limit)
 	out := make([]LogLine, 0)
 	if q.Source == "system" || q.Source == "auth" {
-		data, err := r.Run(command(fileLogScript, q.Source, limit), nil, 4<<20)
+		data, err := r.Run(command(systemLog, q.Source, limit))
 		if err != nil {
 			return nil, moduleError(err)
 		}
@@ -77,11 +82,10 @@ func Logs(r Runner, q LogQuery) ([]LogLine, error) {
 	if q.Source != "journal" && q.Source != "kernel" {
 		return nil, ErrInput
 	}
-	since, ok := map[string]string{"15m": "15 minutes ago", "1h": "1 hour ago", "6h": "6 hours ago", "24h": "24 hours ago", "7d": "7 days ago"}[q.Window]
-	if !ok {
+	if _, ok := logWindow(q.Window); !ok {
 		return nil, ErrInput
 	}
-	data, err := r.Run(command(journalScript, limit, strconv.Itoa(q.Priority), since, q.Source, q.Unit), nil, 4<<20)
+	data, err := r.Run(command(journal, limit, strconv.Itoa(q.Priority), q.Window, q.Source, q.Unit))
 	if err != nil {
 		return nil, moduleError(err)
 	}

@@ -34,7 +34,7 @@ systemctl --no-ask-password --no-legend --no-pager --full --type=service list-un
 `
 
 func Services(r Runner) ([]Unit, error) {
-	data, err := r.Run(command(systemdCheck+serviceList), nil, 4<<20)
+	data, err := r.Run(command(services))
 	if err != nil {
 		return nil, moduleError(err)
 	}
@@ -93,6 +93,13 @@ func (a UnitAction) Validate() error {
 	return nil
 }
 
+func (a UnitAction) Change() Change {
+	return Change{Action: "service." + a.Action, Resource: a.Name}
+}
+
+const serviceWrite = `# portal:service-change
+systemctl --no-ask-password --no-pager "$1" -- "$2"`
+
 func ChangeService(r Runner, a UnitAction) error {
 	if err := a.Validate(); err != nil {
 		return err
@@ -112,8 +119,7 @@ func ChangeService(r Runner, a UnitAction) error {
 	if a.Action == "reload" && !unit.CanReload {
 		return ErrUnsupported
 	}
-	_, err = r.Run(command(systemdCheck+`# portal:service-change
-systemctl --no-ask-password --no-pager "$1" -- "$2"`, a.Action, a.Name), nil, 64<<10)
+	_, err = r.Run(command(serviceChange, a.Action, a.Name))
 	return moduleError(err)
 }
 
@@ -128,11 +134,13 @@ type Process struct {
 	Name   string  `json:"name"`
 }
 
-func Processes(r Runner) ([]Process, error) {
-	// Only comm is collected. Command-line arguments may contain secrets.
-	data, err := r.Run(command(`# portal:processes
+// Only comm is collected. Command-line arguments may contain secrets.
+const processList = `# portal:processes
 command -v ps >/dev/null 2>&1 || exit 127
-ps -eo pid=,user:32=,pcpu=,pmem=,rss=,etimes=,stat=,comm= --sort=-pcpu || exit 127`), nil, 4<<20)
+ps -eo pid=,user:32=,pcpu=,pmem=,rss=,etimes=,stat=,comm= --sort=-pcpu || exit 127`
+
+func Processes(r Runner) ([]Process, error) {
+	data, err := r.Run(command(processes))
 	if err != nil {
 		return nil, moduleError(err)
 	}

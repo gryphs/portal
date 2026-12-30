@@ -31,7 +31,7 @@ type problem struct {
 
 func describe(err error) problem {
 	is := func(e error) bool { return errors.Is(err, e) }
-	var exit *remote.ExecError
+	var exit *linux.ExecError
 	switch {
 	case is(alerts.ErrInvalid):
 		return problem{400, "alert_input", "请检查告警阈值、连续次数和维护静默时长"}
@@ -93,7 +93,7 @@ func describe(err error) problem {
 		return problem{500, "audit_integrity", "审计链校验失败，请联系平台主机管理员并保留现场"}
 	case is(store.ErrNotFound):
 		return problem{404, "not_found", "记录不存在或已被移除"}
-	case is(store.ErrConflict), is(linux.ErrChanged):
+	case is(store.ErrConflict), is(remote.ErrRevision), is(linux.ErrChanged):
 		return problem{409, "conflict", "记录已存在或内容已变化，请刷新后重试"}
 	case is(inventory.ErrDetails):
 		return problem{400, "host_details", "请检查节点名称、分组、标签和备注"}

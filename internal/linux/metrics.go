@@ -270,7 +270,7 @@ func Collect(r Runner, prev *Snapshot) (Snapshot, error) {
 		mode = "initial"
 	}
 	start := time.Now()
-	data, err := r.Run(command(sampleScript, mode), nil, 512<<10)
+	data, err := r.Run(command(metrics, mode))
 	if err != nil {
 		return Snapshot{}, err
 	}

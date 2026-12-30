@@ -197,6 +197,9 @@ func TestAuthBoundary(t *testing.T) {
 }
 
 func fixtureCommand(cmd string, in io.Reader, out, stderr io.Writer) uint32 {
+	if _, err := io.Copy(io.Discard, in); err != nil {
+		return 1
+	}
 	switch {
 	case strings.Contains(cmd, "portal:metrics"):
 		io.WriteString(out, strings.Join([]string{

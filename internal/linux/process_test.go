@@ -7,8 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"portal/internal/remote"
 )
 
 func TestLocalProcessDetails(t *testing.T) {
@@ -77,7 +75,7 @@ nonvoluntary_ctxt_switches: 62
 			t.Fatal(pid, err)
 		}
 	}
-	r.err = &remote.ExecError{Status: 66}
+	r.err = &ExecError{Status: 66}
 	if _, err := InspectProcess(r, "43", ""); !errors.Is(err, ErrProcessChanged) {
 		t.Fatal(err)
 	}

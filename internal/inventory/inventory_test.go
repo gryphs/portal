@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"portal/internal/identity"
+	"portal/internal/linux"
 	"portal/internal/remote"
 	"portal/internal/sshtest"
 	"portal/internal/store"
@@ -86,8 +87,8 @@ func TestInventoryLifecycle(t *testing.T) {
 	if _, err := s.Save(ctx, h.ID, in, actor); !errors.Is(err, remote.ErrAuth) {
 		t.Fatal(err)
 	}
-	ok := func(context.Context, *remote.Connection) error { return nil }
-	if err := s.Use(ctx, h.ID, false, ok); err != nil {
+	ok := func(context.Context, *remote.Tools) error { return nil }
+	if err := s.Tools(ctx, h.ID, h.Revision, linux.Change{}, ok); err != nil {
 		t.Fatal("failed rotation broke saved login", err)
 	}
 	in.Credential = &remote.Credential{Mode: "key", PrivateKey: server.PrivateKey}
@@ -95,7 +96,7 @@ func TestInventoryLifecycle(t *testing.T) {
 	if err != nil || rotated.Mode != "key" || rotated.Revision != 2 {
 		t.Fatal(err)
 	}
-	if err := s.Use(ctx, h.ID, false, ok); err != nil {
+	if err := s.Tools(ctx, h.ID, rotated.Revision, linux.Change{}, ok); err != nil {
 		t.Fatal(err)
 	}
 	in.Credential = nil
@@ -108,7 +109,7 @@ func TestInventoryLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Use(ctx, h.ID, false, ok); !errors.Is(err, ErrDisabled) {
+	if err := s.Tools(ctx, h.ID, rotated.Revision, linux.Change{}, ok); !errors.Is(err, ErrDisabled) {
 		t.Fatal(err)
 	}
 	if err := s.Delete(ctx, h.ID, 1, actor); !errors.Is(err, store.ErrConflict) {

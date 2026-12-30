@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"portal/internal/linux"
 	"portal/internal/sshtest"
 )
 
@@ -34,39 +35,43 @@ func testPool(t *testing.T, exec sshtest.ExecFunc) (*Pool, *testSource, *sshtest
 
 func TestConnectionReuseAndInvalidation(t *testing.T) {
 	p, s, server := testPool(t, func(cmd string, in io.Reader, out, stderr io.Writer) uint32 {
+		io.Copy(io.Discard, in)
 		io.WriteString(out, "response")
 		return 0
 	})
-	run := func(_ context.Context, c *Connection) error {
-		b, err := c.Run("test", nil, 20)
-		if string(b) != "response" {
-			t.Fatal("command result", string(b), err)
+	run := func(_ context.Context, c *Tools) error {
+		b, err := linux.Logs(c, linux.LogQuery{Source: "system", Limit: 5})
+		if len(b) != 1 || b[0].Message != "response" {
+			t.Fatal("command result", b, err)
 		}
 		return err
 	}
 	for range 3 {
-		if err := p.Use(t.Context(), "a", false, run); err != nil {
+		if err := p.Tools(t.Context(), "a", 1, linux.Change{}, run); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if s.loads.Load() != 1 || server.Connections.Load() != 1 {
 		t.Fatal("no reuse")
 	}
-	if err := p.Use(t.Context(), "a", true, run); err != nil {
+	if err := p.Terminal(t.Context(), "a", 1, func(context.Context, *Connection) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if s.loads.Load() != 2 {
 		t.Fatal("dedicated socket reused")
 	}
 	s.target.Revision++
-	if err := p.Use(t.Context(), "a", false, run); err != nil {
+	if err := p.Tools(t.Context(), "a", 1, linux.Change{}, run); !errors.Is(err, ErrRevision) || s.loads.Load() != 2 {
+		t.Fatal("stale revision admitted", err)
+	}
+	if err := p.Tools(t.Context(), "a", 2, linux.Change{}, run); err != nil {
 		t.Fatal(err)
 	}
 	if s.loads.Load() != 3 {
 		t.Fatal("stale revision used")
 	}
 	p.Invalidate("a")
-	if err := p.Use(t.Context(), "a", false, run); err != nil {
+	if err := p.Tools(t.Context(), "a", 2, linux.Change{}, run); err != nil {
 		t.Fatal(err)
 	}
 	if s.loads.Load() != 4 {
@@ -77,35 +82,43 @@ func TestConnectionReuseAndInvalidation(t *testing.T) {
 func TestBoundedExec(t *testing.T) {
 	var calls atomic.Int64
 	p, _, _ := testPool(t, func(cmd string, in io.Reader, out, stderr io.Writer) uint32 {
+		input, _ := io.ReadAll(in)
 		calls.Add(1)
-		switch cmd {
-		case "oversize":
+		switch string(input) {
+		case "1\n":
 			io.WriteString(out, strings.Repeat("x", 128*1024))
-			return 0
-		case "nonzero":
+		case "2\n":
+			io.WriteString(stderr, strings.Repeat("x", stderrLimit+1))
+		case "3\n":
 			io.WriteString(stderr, "private error")
 			return 9
 		default:
-			io.Copy(out, in)
-			return 0
+			out.Write(input)
 		}
+		return 0
 	})
-	if err := p.Use(t.Context(), "id", false, func(_ context.Context, c *Connection) error {
-		if _, err := c.Run("oversize", nil, 512); !errors.Is(err, ErrLimit) {
+	if err := p.Tools(t.Context(), "id", 1, linux.Change{}, func(_ context.Context, c *Tools) error {
+		if _, err := c.Run(linux.Command{}); !errors.Is(err, linux.ErrInput) {
+			t.Fatal("zero command admitted", err)
+		}
+		for _, pid := range []string{"1", "2"} {
+			if _, err := linux.InspectProcess(c, pid, ""); !errors.Is(err, ErrLimit) {
+				t.Fatal(err)
+			}
+		}
+		var exit *linux.ExecError
+		if _, err := linux.InspectProcess(c, "3", ""); !errors.As(err, &exit) || exit.Status != 9 || strings.Contains(err.Error(), "private") {
 			t.Fatal(err)
 		}
-		var exit *ExecError
-		if _, err := c.Run("nonzero", nil, 512); !errors.As(err, &exit) || exit.Status != 9 || strings.Contains(err.Error(), "private") {
-			t.Fatal(err)
-		}
-		if b, err := c.Run("echo", strings.NewReader("a"), 1); err != nil || string(b) != "a" {
-			t.Fatal(err, string(b))
+		b, err := linux.Logs(c, linux.LogQuery{Source: "auth", Limit: 1})
+		if err != nil || len(b) != 2 || b[0].Message != "auth" || b[1].Message != "1" {
+			t.Fatal(err, b)
 		}
 		return ErrConnect
 	}); !errors.Is(err, ErrConnect) {
 		t.Fatal(err)
 	}
-	if calls.Load() != 3 {
+	if calls.Load() != 4 {
 		t.Fatal("work unexpectedly retried")
 	}
 }
@@ -115,7 +128,7 @@ func TestCancelActiveConnection(t *testing.T) {
 	blocked := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- p.Use(t.Context(), "a", true, func(ctx context.Context, c *Connection) error {
+		done <- p.Terminal(t.Context(), "a", 1, func(ctx context.Context, c *Connection) error {
 			session, err := c.NewSession()
 			if err != nil {
 				return err
@@ -143,5 +156,77 @@ func TestCancelActiveConnection(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("connection not canceled")
+	}
+}
+
+func TestToolWriteScope(t *testing.T) {
+	var commands atomic.Int64
+	p, _, _ := testPool(t, func(cmd string, in io.Reader, out, stderr io.Writer) uint32 {
+		input, _ := io.ReadAll(in)
+		switch {
+		case strings.Contains(cmd, "portal:service-details"):
+			io.WriteString(out, "Id=app.service\nNames=app.service\nLoadState=loaded\nActiveState=active\n")
+		case strings.Contains(cmd, "portal:service-change"):
+			if string(input) != "restart\napp.service\n" || strings.Contains(cmd, "app.service") {
+				t.Error("argument not isolated")
+			}
+			commands.Add(1)
+		default:
+			t.Error("unapproved command")
+		}
+		return 0
+	})
+	a := linux.UnitAction{Name: "app.service", Action: "restart"}
+	file := linux.FileChange{Action: "create", Path: "/file", Content: "data"}
+	for _, grant := range []linux.Change{{}, {Action: "service.start", Resource: a.Name}, {Action: a.Change().Action, Resource: "other.service"}, file.Change()} {
+		err := p.Tools(t.Context(), "id", 1, grant, func(_ context.Context, c *Tools) error {
+			return linux.ChangeService(c, a)
+		})
+		if !errors.Is(err, linux.ErrProtected) || commands.Load() != 0 {
+			t.Fatal("mismatched grant was used", err)
+		}
+	}
+	var saved *Tools
+	err := p.Tools(t.Context(), "id", 1, a.Change(), func(_ context.Context, c *Tools) error {
+		saved = c
+		if err := c.ChangeFile(file); !errors.Is(err, linux.ErrProtected) {
+			t.Fatal("service grant applied to SFTP", err)
+		}
+		if err := linux.ChangeService(c, a); err != nil {
+			t.Fatal(err)
+		}
+		return linux.ChangeService(c, a)
+	})
+	if !errors.Is(err, linux.ErrProtected) || commands.Load() != 1 {
+		t.Fatal("write repeated", err, commands.Load())
+	}
+	if err := linux.ChangeService(saved, a); !errors.Is(err, context.Canceled) {
+		t.Fatal("outlived callback", err)
+	}
+}
+
+func TestSFTPWriteScope(t *testing.T) {
+	p, _, _ := testPool(t, nil)
+	a := linux.FileChange{Action: "create", Path: "/file", Content: "ok"}
+	for _, grant := range []linux.Change{{}, {Action: "file.create", Resource: "/other"}, a.Change()} {
+		err := p.Tools(t.Context(), "id", 1, grant, func(_ context.Context, c *Tools) error {
+			return c.ChangeFile(a)
+		})
+		if grant == a.Change() {
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else if !errors.Is(err, linux.ErrProtected) {
+			t.Fatal("wrong file grant", err)
+		}
+	}
+	if err := p.Tools(t.Context(), "id", 1, linux.Change{}, func(_ context.Context, c *Tools) error {
+		f, err := c.ReadText(a.Path)
+		if f.Content != a.Content {
+			t.Fatal("wrong content", err)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

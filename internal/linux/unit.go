@@ -72,7 +72,7 @@ func InspectService(r Runner, name string) (UnitDetails, error) {
 	if !serviceName(name) {
 		return UnitDetails{}, ErrInput
 	}
-	data, err := r.Run(command(systemdCheck+serviceDetails, name), nil, 256<<10)
+	data, err := r.Run(command(serviceInfo, name))
 	if err != nil {
 		return UnitDetails{}, moduleError(err)
 	}

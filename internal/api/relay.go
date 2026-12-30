@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/pkg/sftp"
-
 	"portal/internal/identity"
 	"portal/internal/inventory"
 	"portal/internal/linux"
@@ -87,20 +85,14 @@ func (s *Server) relay(q *request) (any, error) {
 		}
 		return p
 	}
-	op := operation{action: "file.relay", mutation: true, dedicated: true, resource: shortPath(in.Source) + " → " + dest.Name + " [" + dest.ID + "] " + shortPath(in.Destination)}
+	op := operation{action: "file.relay", mutation: true, resource: shortPath(in.Source) + " → " + dest.Name + " [" + dest.ID + "] " + shortPath(in.Destination)}
 	err = s.exclusive("mutation:"+in.Target, func() error {
-		_, err := s.execute(q, op, func(ctx context.Context, src *remote.Connection, _ inventory.Host) (any, error) {
-			return nil, s.nodes.Use(ctx, dest.ID, true, func(both context.Context, dst *remote.Connection) error {
-				if dst.Revision != in.TargetRevision {
-					return store.ErrConflict
-				}
-				return src.SFTP(linux.MaxTransfer+linux.ProtocolLimit, func(a *sftp.Client) error {
-					return dst.SFTP(linux.MaxTransfer+linux.ProtocolLimit, func(b *sftp.Client) error {
-						var err error
-						digest, err = linux.Relay(both, a, b, in.Source, in.Destination, in.Version, progress)
-						return err
-					})
-				})
+		_, err := s.execute(q, op, func(ctx context.Context, src *remote.Tools, _ inventory.Host) (any, error) {
+			grant := linux.Change{Action: "file.relay", Resource: in.Destination}
+			return nil, s.nodes.Tools(ctx, dest.ID, in.TargetRevision, grant, func(_ context.Context, dst *remote.Tools) error {
+				var err error
+				digest, err = src.Relay(dst, in.Source, in.Destination, in.Version, progress)
+				return err
 			})
 		})
 		return err

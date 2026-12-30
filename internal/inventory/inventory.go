@@ -15,6 +15,7 @@ import (
 
 	"portal/internal/alerts"
 	"portal/internal/identity"
+	"portal/internal/linux"
 	"portal/internal/remote"
 	"portal/internal/store"
 	"portal/internal/telemetry"
@@ -343,8 +344,12 @@ func (s *Service) Delete(ctx context.Context, id string, revision uint64, actor 
 	return err
 }
 
-func (s *Service) Use(ctx context.Context, id string, dedicated bool, work remote.Work) error {
-	return s.pool.Use(ctx, id, dedicated, work)
+func (s *Service) Tools(ctx context.Context, id string, revision uint64, change linux.Change, work remote.Work) error {
+	return s.pool.Tools(ctx, id, revision, change, work)
+}
+
+func (s *Service) Terminal(ctx context.Context, id string, revision uint64, work remote.TerminalWork) error {
+	return s.pool.Terminal(ctx, id, revision, work)
 }
 
 func (s *Service) Close() { s.pool.Close() }

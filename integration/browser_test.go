@@ -215,7 +215,12 @@ func commands(i int, name string) sshtest.ExecFunc {
 	var step, userTime atomic.Int64
 	var active atomic.Bool
 	active.Store(true)
-	return func(cmd string, _ io.Reader, out, _ io.Writer) uint32 {
+	return func(cmd string, in io.Reader, out, _ io.Writer) uint32 {
+		raw, err := io.ReadAll(io.LimitReader(in, 8192))
+		if err != nil {
+			return 1
+		}
+		input := string(raw)
 		switch {
 		case strings.Contains(cmd, "portal:metrics"):
 			n := 2 + int(step.Add(1))
@@ -242,10 +247,10 @@ func commands(i int, name string) sshtest.ExecFunc {
 			fmt.Fprintf(out, "nginx.service loaded %s Nginx Web Server\nssh.service loaded active running OpenSSH Server\ncron.service loaded active running Regular background program processing daemon\npostgresql.service loaded active running PostgreSQL Server\nredis-server.service loaded failed failed Redis service\n\x00nginx.service enabled enabled\nssh.service enabled enabled\ncron.service enabled enabled\nredis-server.service disabled disabled\npostgresql.service enabled enabled\n", state)
 		case strings.Contains(cmd, "portal:service-details"):
 			unit := "nginx.service"
-			if strings.HasSuffix(cmd, "'cron.service'") {
+			if input == "cron.service\n" {
 				unit = "cron.service"
 			}
-			if strings.HasSuffix(cmd, "'ssh.service'") {
+			if input == "ssh.service\n" {
 				unit = "ssh.service"
 			}
 			state := "active"
@@ -278,14 +283,14 @@ WantedBy=multi-user.target
 TriggeredBy=%s.socket
 `, unit, unit, state, unit, strings.TrimSuffix(unit, ".service"))
 		case strings.Contains(cmd, "portal:service-change"):
-			if strings.Contains(cmd, "'stop'") {
+			if strings.HasPrefix(input, "stop\n") {
 				active.Store(false)
 			} else {
 				active.Store(true)
 			}
 		case strings.Contains(cmd, "portal:process-details"):
 			name, pid, parent, service := "nginx", "535", "1", "nginx.service"
-			if strings.HasSuffix(cmd, "'1'") {
+			if input == "1\n" {
 				name, pid, parent, service = "systemd", "1", "0", ""
 			}
 			fmt.Fprint(out, strings.Join([]string{
@@ -309,7 +314,7 @@ TriggeredBy=%s.socket
 			switch {
 			case strings.Contains(cmd, "-type f"):
 				io.WriteString(out, "3489660928\t/var/log/archive.tar\x00123456789\t/data/test.dat\x00\x00portal-status=0\x00")
-			case strings.Contains(cmd, "'/var'"):
+			case input == "/var\n":
 				io.WriteString(out, "4294967296\t/var/log\x005368709120\t/var\x00\x00portal-status=0\x00")
 			default:
 				io.WriteString(out, "25769803776\t/var\x0012884901888\t/usr\x008589934592\t/home\x006442450944\t/opt\x003221225472\t/root\x001073741824\t/etc\x0066571993088\t/\x00\x00portal-status=0\x00")
