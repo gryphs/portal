@@ -246,9 +246,31 @@ func (s *Server) files(q *request, path string, op operation, fn func(*remote.To
 		return nil, errInput
 	}
 	op.resource = path
-	return s.execute(q, op, func(_ context.Context, c *remote.Tools, _ inventory.Host) (any, error) {
+	return s.execute(q, op, func(ctx context.Context, c *remote.Tools, _ inventory.Host) (any, error) {
+		switch op.action {
+		case "file.upload":
+			defer interruptStream(ctx, http.NewResponseController(q.w).SetReadDeadline)()
+		case "file.download":
+			defer interruptStream(ctx, http.NewResponseController(q.w).SetWriteDeadline)()
+		}
 		return fn(c)
 	})
+}
+
+// Interrupt stalled HTTP I/O when a login, node or SSH link goes away.
+// The handler must join any running callback before its ResponseWriter
+// can be reused. No deadline is changed on ordinary completion.
+func interruptStream(ctx context.Context, deadline func(time.Time) error) func() {
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(done)
+		_ = deadline(time.Now())
+	})
+	return func() {
+		if !stop() {
+			<-done
+		}
+	}
 }
 
 func (s *Server) upload(q *request) (any, error) {

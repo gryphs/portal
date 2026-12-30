@@ -66,3 +66,72 @@ func TestUploadIntegrityAndChecksum(t *testing.T) {
 		t.Fatal("invalid audit detail")
 	}
 }
+
+func TestStalledUploadReleased(t *testing.T) {
+	for _, cause := range []string{"logout", "disconnect"} {
+		t.Run(cause, func(t *testing.T) {
+			c := fixture(t)
+			user := c.login("admin", loginPassword)
+			node := sshtest.New(t, fixtureCommand)
+			h := c.addHost(node)
+			base := "hosts/" + h.ID
+			other := *c
+			other.cookie = nil
+			other.login("admin", loginPassword)
+
+			// Leave most of the HTTP body pending. The node will have an
+			// unpublished file when the login or SSH transport is revoked.
+			r, w := io.Pipe()
+			done := make(chan struct{})
+			defer func() {
+				w.Close()
+				r.Close()
+				<-done
+			}()
+			req, err := http.NewRequestWithContext(t.Context(), "POST", testURL+"/api/"+base+"/files/upload?path=/pending",
+				io.MultiReader(bytes.NewReader(make([]byte, 65536)), r))
+			if err != nil {
+				close(done)
+				t.Fatal(err)
+			}
+			req.ContentLength = 1 << 20
+			req.Header.Set("Origin", c.origin)
+			req.Header.Set("Content-Type", "application/octet-stream")
+			req.Header.Set("X-Portal-CSRF", c.csrf)
+			req.Header.Set("X-Portal-Session", c.identity)
+			req.Header.Set("X-Portal-Revision", c.rev)
+			req.AddCookie(c.cookie)
+			go func() {
+				defer close(done)
+				if resp, _ := c.http.Do(req); resp != nil {
+					defer resp.Body.Close()
+					if resp.StatusCode == http.StatusNoContent {
+						t.Error("acknowledged unfinished upload")
+					}
+				}
+			}()
+			waitFor(t, func() bool { return node.Subsystems.Load() == 1 })
+			waitFor(t, func() bool {
+				b := other.call("GET", base+"/files?path=/", nil, 200)
+				return bytes.Contains(b, []byte(".portal-"))
+			})
+			conns := node.Connections.Load()
+			if cause == "logout" {
+				if err := c.server.auth.Revoke(user, user.ID, "127.0.0.1"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				node.Disconnect()
+			}
+			waitFor(t, func() bool { return c.server.nodes.SSHStats().Active == 0 })
+			other.call("GET", base+"/services", nil, 200)
+			if cause == "logout" && node.Connections.Load() != conns {
+				t.Fatal("cancellation took down a shared transport")
+			}
+			b := other.call("GET", base+"/files?path=/", nil, 200)
+			if bytes.Contains(b, []byte("/pending")) {
+				t.Fatal("published partial file")
+			}
+		})
+	}
+}

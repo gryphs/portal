@@ -209,7 +209,10 @@ func (p *Pool) Tools(ctx context.Context, id string, revision uint64, change lin
 		if l.ctx.Err() != nil {
 			return ErrConnect
 		}
-		ctx, cancel := context.WithCancel(live)
+		ctx, cancel := context.WithCancelCause(live)
+		// A browser may be blocked on its own upload or download even
+		// after SSH has disconnected. Wake both ends of the operation.
+		stopLink := context.AfterFunc(l.ctx, func() { cancel(ErrConnect) })
 		state := new(leaseState)
 		t := &Tools{ctx: ctx, link: l, port: target.Port, change: change, leaseState: state}
 		if change != (linux.Change{}) {
@@ -218,12 +221,16 @@ func (p *Pool) Tools(ctx context.Context, id string, revision uint64, change lin
 		}
 		success := false
 		defer func() {
-			cancel()
+			stopLink()
+			cancel(nil)
 			state.mu.Lock()
 			defer state.mu.Unlock()
 			l.cache.finish(state.pending, success)
 		}()
 		err = work(ctx, t)
+		if err != nil && context.Cause(ctx) == ErrConnect {
+			return ErrConnect
+		}
 		success = err == nil && live.Err() == nil && l.ctx.Err() == nil
 		return err
 	})

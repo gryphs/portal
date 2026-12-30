@@ -89,7 +89,8 @@ func (s *Server) relay(q *request) (any, error) {
 	err = s.exclusive("mutation:"+in.Target, func() error {
 		_, err := s.execute(q, op, func(ctx context.Context, src *remote.Tools, _ inventory.Host) (any, error) {
 			grant := linux.Change{Action: "file.relay", Resource: in.Destination}
-			return nil, s.nodes.Tools(ctx, dest.ID, in.TargetRevision, grant, func(_ context.Context, dst *remote.Tools) error {
+			return nil, s.nodes.Tools(ctx, dest.ID, in.TargetRevision, grant, func(live context.Context, dst *remote.Tools) error {
+				defer interruptStream(live, http.NewResponseController(q.w).SetWriteDeadline)()
 				var err error
 				digest, err = src.Relay(dst, in.Source, in.Destination, in.Version, progress)
 				return err
