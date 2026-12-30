@@ -6,7 +6,10 @@ import (
 	"time"
 )
 
-const terminalWindow = 512 << 10
+const (
+	terminalWindow = 512 << 10
+	initialFlight  = 128 << 10
+)
 
 // flight limits how much unparsed PTY output we put ahead of the next echo
 // or ping. It operates inside the owner’s mutex, independently of TCP and of
@@ -25,9 +28,15 @@ func (f *flight) room(pending int) int {
 		return terminalWindow - pending
 	}
 	if f.limit == 0 {
-		f.limit = 128 << 10
+		f.limit = initialFlight
 	}
-	return max(0, f.limit-pending)
+	// A new heartbeat can arrive between ACKs. Don't enqueue any more
+	// behind the outstanding data until the smaller window has room.
+	limit := f.limit
+	if sample := f.wire.quality.Load(); sample != nil && sample.congested {
+		limit = min(limit, initialFlight)
+	}
+	return max(0, limit-pending)
 }
 
 func (f *flight) sent(end uint64) {
@@ -45,13 +54,15 @@ func (f *flight) parsed(end uint64) {
 	if sample != nil {
 		budget = max(budget, sample.rtt+max(250*time.Millisecond, 4*sample.jitter))
 	}
-	if time.Since(f.started) > budget {
+	stalled := time.Since(f.started) > budget
+	if stalled {
 		f.limit = max(64<<10, f.limit/2)
-	} else if sample != nil && sample.congested {
+	}
+	if sample != nil && sample.congested {
 		// Avoid building a long queue behind TCP retransmissions, even
 		// when the elevated RTT has already entered the smoothed baseline.
-		f.limit = min(f.limit, 128<<10)
-	} else if f.limited {
+		f.limit = min(f.limit, initialFlight)
+	} else if f.limited && !stalled {
 		f.limit = min(terminalWindow, f.limit+f.limit/2)
 	}
 	f.started, f.limited = time.Time{}, false

@@ -140,5 +140,18 @@ func TestAdaptiveFlight(t *testing.T) {
 		if err := w.reserve(t.Context(), terminalFrame); err != nil || !w.acknowledge(terminalFrame) || w.flight.limit != 128<<10 {
 			t.Fatal("TCP retries ignored")
 		}
+		wire.quality.Store(&linkSample{})
+		w.flight.limit = terminalWindow
+		if err := w.reserve(t.Context(), terminalFrame); err != nil {
+			t.Fatal(err)
+		}
+		wire.quality.Store(&linkSample{congested: true})
+		if w.flight.room(w.outstanding) != initialFlight-terminalFrame {
+			t.Fatal("new retransmissions should limit sends before the next ACK")
+		}
+		time.Sleep(2 * time.Second)
+		if !w.acknowledge(terminalFrame) || w.flight.limit != initialFlight {
+			t.Fatal("late ACK bypassed the TCP retry limit")
+		}
 	})
 }
