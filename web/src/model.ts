@@ -39,7 +39,7 @@ export interface Usage {
   available: number
   percent: number
 }
-export interface Mount extends Usage { device: string; path: string }
+export interface Mount extends Usage { device: string; path: string; canInspect: boolean }
 export interface Point {
   at: string
   cpu: number

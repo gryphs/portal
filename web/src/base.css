@@ -109,6 +109,9 @@ kbd { font: 11px/1.5 var(--font); color: var(--muted); padding: 1px 5px; backgro
 ::placeholder { opacity: 1; color: var(--subtle) }
 .min-zero { min-width: 0 }
 .truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.literal-path { white-space: break-spaces; overflow-wrap: anywhere; font-variant-ligatures: none }
+.truncate .literal-path, .file-crumbs .literal-path { white-space: pre }
+.literal-path mark { color: inherit; background: color-mix(in srgb,var(--amber) 30%,transparent); border-bottom: 2px dotted var(--amber) }
 .muted { color: var(--muted) }
 .subtle { color: var(--subtle) }
 .danger { color: var(--red) }

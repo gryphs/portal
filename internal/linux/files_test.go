@@ -57,6 +57,9 @@ func TestRefuseRedirectedFileMutation(t *testing.T) {
 			t.Fatal(err)
 		}
 		const p = "/alias/new"
+		if _, err := ReadText(c, p); !errors.Is(err, ErrProtected) {
+			t.Fatal("redirected content read", err)
+		}
 		for _, change := range []FileChange{
 			{Action: "mkdir", Path: p},
 			{Action: "create", Path: p},
@@ -130,8 +133,53 @@ func TestFileLifecycle(t *testing.T) {
 		if err := Upload(c, name, strings.NewReader(""), 0); !errors.Is(err, ErrExists) {
 			t.Fatal("overwrite", err)
 		}
+		for _, tc := range []struct {
+			path  string
+			mode  os.FileMode
+			octal string
+		}{
+			{dir, 0750 | os.ModeSticky, "1750"},
+			{dir, 0750 | os.ModeSetgid, "2750"},
+			{name, 0750 | os.ModeSetuid, "4750"},
+			{name, 0750 | os.ModeSetgid, "2750"},
+		} {
+			if err := os.Chmod(tc.path, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			fi, err := c.Lstat(tc.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			item := fileInfo(tc.path, fi)
+			if !item.SpecialMode || item.Mode != tc.octal {
+				t.Fatalf("missing special mode %s: %v", tc.octal, item)
+			}
+			change := FileChange{Action: "chmod", Path: tc.path, Mode: "770", Version: item.Version}
+			if err := ChangeFile(c, change); !errors.Is(err, ErrSpecialMode) || !errors.Is(err, ErrProtected) {
+				t.Fatal("special chmod", err)
+			}
+			if tc.path == name {
+				change.Action, change.Mode, change.Digest = "edit", "", digest([]byte(hello))
+				if err := ChangeFile(c, change); !errors.Is(err, ErrSpecialMode) {
+					t.Fatal("special edit", err)
+				}
+			}
+			if after, err := os.Stat(tc.path); err != nil || after.Mode()&^os.ModeType != tc.mode {
+				t.Fatal("mode changed", tc.octal, err)
+			}
+			if err := os.Chmod(tc.path, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		item, err := ReadText(c, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ChangeFile(c, FileChange{Action: "chmod", Path: name, Mode: "640", Version: item.Version}); err != nil {
+			t.Fatal("handle chmod", err)
+		}
 		contents, err := ReadText(c, name)
-		if err != nil || contents.Content != hello {
+		if err != nil || contents.Content != hello || contents.Mode != "640" {
 			t.Fatal("read", err)
 		}
 		old := FileChange{Action: "edit", Path: name, Version: contents.Version, Digest: contents.Digest, Content: "Hello Portal 2\n"}

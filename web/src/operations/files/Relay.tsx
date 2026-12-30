@@ -4,7 +4,7 @@ import { message } from '../../api'
 import { pending } from './queue'
 import { bytes, connection, dirname, join } from '../../format'
 import { canManage, type Host } from '../../model'
-import { Actions, Button, Empty, Field, IconButton, Loading, Modal, Notice, Select, TextInput } from '../../ui'
+import { LiteralPath, Actions, Button, Empty, Field, IconButton, Loading, Modal, Notice, Select, TextInput } from '../../ui'
 import { useWorkspace } from '../../workspace'
 import { useRemote, type Target } from '../shared'
 import { type Directory, type Entry, maxTransfer, protectedPath, validName, validPath } from './model'
@@ -15,13 +15,13 @@ function FolderPicker({node,path,choose}:{node:Host;path:string;choose:(dir:stri
   return <section className="relay-picker">
     <div className="row">
       <IconButton icon={ArrowUp} size="sm" label="上级目录" disabled={path==='/'} onClick={()=>choose(dirname(path))}/>
-      <code className="truncate grow" title={path}>{path}</code>
+      <code className="truncate grow" title={path}><LiteralPath value={path}/></code>
       <span className="muted small">{dirs.length} 个目录</span>
     </div>
     {query.isPending?<Loading/>:query.error?<Notice tone="error">{message(query.error)}</Notice>:
       !dirs.length?<p className="muted small">没有子目录，可使用当前目录。</p>:
       <div className="relay-dirs">
-        {dirs.slice(0,200).map(d=><button type="button" key={d.name} onClick={()=>choose(d.path)} title={d.name}><Folder/><span className="truncate">{d.name}</span></button>)}
+        {dirs.slice(0,200).map(d=><button type="button" key={d.name} onClick={()=>choose(d.path)} title={d.name}><Folder/><span className="truncate"><LiteralPath value={d.name}/></span></button>)}
         {dirs.length>200&&<p className="muted small">仅展示前 200 个目录，也可直接输入绝对路径。</p>}
       </div>}
   </section>
@@ -49,7 +49,7 @@ export function Relay({node,entry,close}:Target&{entry:Entry;close:()=>void}){
     <div className="form-stack">
       <div className="relay-end">
         <div className="row"><span className="inline min-zero"><Server/><b className="truncate">{node.name}</b></span><span className="mono truncate">{connection(node)}</span></div>
-        <div className="row"><span className="inline min-zero"><File/><span className="mono wrap-text">{entry.path}</span></span><span>{bytes(entry.size)}</span></div>
+        <div className="row"><span className="inline min-zero"><File/><span className="mono wrap-text"><LiteralPath value={entry.path}/></span></span><span>{bytes(entry.size)}</span></div>
       </div>
       {!candidates.length&&!target?<Empty icon={Server} title="没有其他可用节点" note="需对来源和目标都拥有运维权限。"/>:<>
         <span className="relay-flow"><ArrowDown/> SFTP</span>

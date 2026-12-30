@@ -5,7 +5,7 @@ import { ChevronRight, CornerDownLeft, File, FileArchive, FileCode2, FileText, F
 import type { Target } from '../shared'
 import { checksum } from './checksum'
 import { dateTime } from '../../format'
-import { Button, CopyButton, IconButton, Modal, TextInput } from '../../ui'
+import { LiteralPath, Button, CopyButton, IconButton, Modal, TextInput } from '../../ui'
 import { maxEdit, maxTransfer, names, validPath, type Entry } from './model'
 
 export function FileIcon({entry}:{entry:Entry}){
@@ -41,7 +41,7 @@ export function Breadcrumbs({path,navigate}:{path:string;navigate:(p:string)=>vo
     <div className="file-crumbs" ref={container}>
       <button onClick={()=>navigate('/')} aria-label="根目录"><HardDrive/> /</button>
       {parts.map((p,i)=><span className="inline" key={i}>
-        <ChevronRight/><button onClick={()=>navigate('/'+parts.slice(0,i+1).join('/'))}>{p}</button>
+        <ChevronRight/><button onClick={()=>navigate('/'+parts.slice(0,i+1).join('/'))}><LiteralPath value={p}/></button>
       </span>)}
     </div>
     <IconButton label="输入路径" icon={Pencil} size="sm" onClick={open}/>
@@ -53,9 +53,9 @@ export function Details({entry,close,node}:Target&{entry:Entry;close:()=>void}){
   const canVerify=entry.kind==='file'&&entry.size<=maxTransfer
   const hash=useQuery({queryKey:['file-checksum',node.id,node.revision,entry.path,entry.version],enabled:false,
     queryFn:({signal})=>checksum(node,entry,signal),gcTime:0})
-  return <Modal title="文件属性" description={entry.name} onClose={close}>
+  return <Modal title="文件属性" description={<LiteralPath value={entry.name}/>} onClose={close}>
     <dl className="data-lines">
-      <div><dt>位置</dt><dd className="mono">{entry.path}<CopyButton text={entry.path}/></dd></div>
+      <div><dt>位置</dt><dd className="mono"><LiteralPath value={entry.path}/><CopyButton text={entry.path}/></dd></div>
       <div><dt>类型</dt><dd>{names[entry.kind]}</dd></div>
       <div><dt>大小</dt><dd>{entry.size.toLocaleString()} B</dd></div>
       <div><dt>修改时间</dt><dd>{dateTime(entry.modified,true)}</dd></div>
@@ -67,6 +67,7 @@ export function Details({entry,close,node}:Target&{entry:Entry;close:()=>void}){
         {hash.error&&<p className="danger small">{hash.error.message}</p>}
       </dd></div>}
     </dl>
+    {entry.specialMode&&<p className="ops-caption">含 sticky、setuid 或 setgid 特殊权限位，禁止在线改权和替换内容。</p>}
     {entry.kind==='link'&&<p className="ops-caption">出于安全考虑，文件工具不打开符号链接的目标。</p>}
     {entry.kind==='file'&&entry.size>maxEdit&&<p className="ops-caption">在线编辑限 1 MiB 以内的 UTF-8 文本文件。</p>}
   </Modal>

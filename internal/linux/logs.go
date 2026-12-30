@@ -45,7 +45,10 @@ case "$1" in
 esac
 limit=$1
 shift
+physical=$(cd -P /var/log && pwd -P) || exit 77
+[ "$physical" = /var/log ] || exit 78
 for file do
+  [ ! -L "$file" ] || exit 78
   [ -f "$file" ] || continue
   [ -r "$file" ] || exit 77
   exec tail -n "$limit" -- "$file"

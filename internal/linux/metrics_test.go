@@ -103,6 +103,25 @@ func TestSnapshotParser(t *testing.T) {
 	}
 }
 
+func TestMountPathsAreLiteral(t *testing.T) {
+	const prefix = "/dev/vda   100  40 60 40%   "
+	var raw strings.Builder
+	paths := []string{"/data one", "/data  one", "/data / two ", "/escaped\\040name", "/unknown?", "/sys", "/var/../test", "/repeat"}
+	for _, path := range append(paths, "/repeat", "/bad\tpath", "/bad\rpath") {
+		raw.WriteString(prefix + path + "\n")
+	}
+	raw.WriteString("device with spaces 100 40 60 40% /ambiguous\n")
+	mounts, _ := parseMounts(raw.String())
+	if len(mounts) != len(paths) {
+		t.Fatal(mounts)
+	}
+	for i, m := range mounts {
+		if m.Path != paths[i] || m.CanInspect != (i < 3) {
+			t.Fatalf("unexpected path or scan permission %+v", m)
+		}
+	}
+}
+
 func TestMetricDeltaAndFallback(t *testing.T) {
 	const boot = "11111111-2222-3333-4444-555555555555"
 	at := time.Now().Add(-20 * time.Second)

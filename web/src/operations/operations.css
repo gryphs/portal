@@ -5,7 +5,7 @@
 .target-line .mono { font-size: 12px; max-width: 100% }
 .target-name { color: var(--body); font-weight: 500; max-width: min(250px,55vw) }
 .target-name:hover { color: var(--blue) }
-.target-command { margin: 13px 0; padding: 11px 13px; font-size: 13px; background: var(--input); color: var(--blue); border-radius: 8px; overflow-wrap: anywhere }
+.target-command { margin: 13px 0; padding: 11px 13px; font-size: 13px; background: var(--input); color: var(--blue); border-radius: 8px; overflow-wrap: anywhere; white-space: break-spaces }
 .tools-row, .log-controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding: 16px 21px }
 .tools-row .search-box { width: min(100%,268px) }
 .tools-row .select-wrap { max-width: 220px; background: transparent; border-color: var(--line); min-height: 35px }

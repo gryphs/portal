@@ -41,6 +41,13 @@ export function CopyButton({ text, label = '复制' }: { text: string; label?: s
     } catch { toast.error('浏览器不允许写入剪贴板，请手动复制') }
   }}/>
 }
+// Highlight whitespace at the edges of each component without changing
+// textContent, clipboard contents or the path used by an operation.
+export function LiteralPath({value}:{value:string}) {
+  const parts=value.split(/((?:^|(?<=\/))\s+|\s+(?=\/|$))/u)
+  return <bdi dir="ltr" className="literal-path">{parts.map((part,i)=>i%2?
+    <mark key={i} title={part.length+' 个首尾空白字符'}>{part}</mark>:part)}</bdi>
+}
 export function Menu({ trigger, children, align = 'end', className }: { trigger: ReactNode; children: ReactNode; align?: 'start' | 'end'; className?: string }) {
   return <Dropdown.Root modal={false}>
     <Dropdown.Trigger asChild>{trigger}</Dropdown.Trigger>

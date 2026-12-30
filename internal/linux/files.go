@@ -34,6 +34,7 @@ var (
 	ErrTooLarge      = errors.New("file or directory exceeds limit")
 	ErrExists        = errors.New("remote item already exists")
 	ErrFileOperation = errors.New("remote file operation failed")
+	ErrSpecialMode   = fmt.Errorf("%w: special permission bits", ErrProtected)
 	validMode        = regexp.MustCompile(`^[0-7]{3}$`)
 )
 
@@ -44,6 +45,7 @@ type FileInfo struct {
 	Size        int64     `json:"size"`
 	Modified    time.Time `json:"modified"`
 	Mode        string    `json:"mode"`
+	SpecialMode bool      `json:"specialMode"`
 	Permissions string    `json:"permissions"`
 	UID         uint32    `json:"uid"`
 	GID         uint32    `json:"gid"`
@@ -64,6 +66,20 @@ type TextFile struct {
 
 func fileInfo(p string, fi os.FileInfo) FileInfo {
 	out := FileInfo{Name: path.Base(p), Path: p, Size: fi.Size(), Modified: fi.ModTime().UTC(), Mode: fmt.Sprintf("%03o", fi.Mode().Perm()), Permissions: fi.Mode().String()}
+	var special int
+	if fi.Mode()&os.ModeSetuid != 0 {
+		special |= 4
+	}
+	if fi.Mode()&os.ModeSetgid != 0 {
+		special |= 2
+	}
+	if fi.Mode()&os.ModeSticky != 0 {
+		special |= 1
+	}
+	if special != 0 {
+		out.SpecialMode = true
+		out.Mode = strconv.Itoa(special) + out.Mode
+	}
 	switch {
 	case fi.IsDir():
 		out.Kind = "dir"
@@ -137,9 +153,9 @@ func openRegular(c *sftp.Client, p string, maxBytes int64) (*sftp.File, FileInfo
 	if !scanAllowed(p) {
 		return nil, FileInfo{}, ErrInput
 	}
-	fi, err := c.Lstat(p)
+	fi, err := checkedStat(c, p)
 	if err != nil {
-		return nil, FileInfo{}, fileErr(err)
+		return nil, FileInfo{}, err
 	}
 	if !fi.Mode().IsRegular() {
 		return nil, FileInfo{}, ErrProtected
@@ -263,15 +279,11 @@ func (a FileChange) Validate() error {
 	return nil
 }
 
-// writeStat returns nil, nil for an absent leaf only. Ask the server for
-// the physical parent at the same time as LSTAT, so an alias cannot silently
-// redirect a write on servers that resolve symlinks in REALPATH. The leaf
+// Ask the server for the physical parent at the same time as LSTAT, so an
+// alias cannot silently redirect content access or writes. The leaf
 // itself may be a symlink being renamed or removed. SFTP v3 cannot lock
 // the path against concurrent replacement by another client.
-func writeStat(c *sftp.Client, p string) (os.FileInfo, error) {
-	if !mutable(p) {
-		return nil, ErrProtected
-	}
+func checkedStat(c *sftp.Client, p string) (os.FileInfo, error) {
 	var checked chan error
 	if dir := path.Dir(p); dir != "/" {
 		checked = make(chan error, 1)
@@ -292,83 +304,108 @@ func writeStat(c *sftp.Client, p string) (os.FileInfo, error) {
 			return nil, parentErr
 		}
 	}
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
 	return fi, fileErr(err)
 }
 
 func absent(c *sftp.Client, p string) error {
-	fi, err := writeStat(c, p)
-	if err != nil {
-		return err
+	if !mutable(p) {
+		return ErrProtected
 	}
-	if fi != nil {
-		return ErrExists
-	}
-	return nil
-}
-
-// ChangeFile never follows final symlinks for writes, deletes recursively,
-// or falls back to in-place truncation on servers without atomic rename.
-func ChangeFile(c *sftp.Client, a FileChange) error {
-	if err := a.Validate(); err != nil {
-		return err
-	}
-	if a.Action == "mkdir" {
-		if err := absent(c, a.Path); err != nil {
-			return err
-		}
-		if err := c.Mkdir(a.Path); err != nil {
-			return fileErr(err)
-		}
-		if err := c.Chmod(a.Path, 0700); err != nil {
-			c.RemoveDirectory(a.Path)
-			return fileErr(err)
-		}
+	_, err := checkedStat(c, p)
+	if errors.Is(err, ErrMissing) {
 		return nil
 	}
-	if a.Action == "create" {
-		return Upload(c, a.Path, strings.NewReader(a.Content), int64(len(a.Content)))
+	if err == nil {
+		return ErrExists
 	}
-	fi, err := writeStat(c, a.Path)
+	return err
+}
+
+// InspectFileChange is read-only. Repeat these checks on the write lease,
+// even when the caller already obtained a preview.
+func InspectFileChange(c *sftp.Client, a FileChange) (FileInfo, error) {
+	if err := a.Validate(); err != nil {
+		return FileInfo{}, err
+	}
+	switch a.Action {
+	case "mkdir", "create":
+		return FileInfo{}, absent(c, a.Path)
+	case "rename":
+		if err := absent(c, a.Target); err != nil {
+			return FileInfo{}, err
+		}
+	}
+	fi, err := checkedStat(c, a.Path)
 	if err != nil {
-		return err
-	}
-	if fi == nil {
-		return ErrMissing
+		return FileInfo{}, err
 	}
 	info := fileInfo(a.Path, fi)
 	if info.Version != a.Version {
-		return ErrChanged
+		return FileInfo{}, ErrChanged
 	}
-	if info.Kind == "special" {
-		return ErrProtected
+	if info.Kind == "special" || a.Action == "chmod" && info.Kind == "link" || a.Action == "edit" && info.Kind != "file" {
+		return FileInfo{}, ErrProtected
+	}
+	if (a.Action == "chmod" || a.Action == "edit") && info.SpecialMode {
+		return FileInfo{}, ErrSpecialMode
+	}
+	if a.Action == "edit" {
+		if _, ok := c.HasExtension("posix-rename@openssh.com"); !ok {
+			return FileInfo{}, ErrUnsupported
+		}
+	}
+	return info, nil
+}
+
+// ChangeFile never intentionally follows final symlinks for writes, deletes
+// recursively, or falls back to in-place truncation without atomic rename.
+func ChangeFile(c *sftp.Client, a FileChange) error {
+	info, err := InspectFileChange(c, a)
+	if err != nil {
+		return err
 	}
 	switch a.Action {
-	case "rename":
-		if err := absent(c, a.Target); err != nil {
-			return err
+	case "mkdir":
+		if err := c.Mkdir(a.Path); err != nil {
+			return fileErr(err)
 		}
+		// Check the newly created leaf before a path-based SETSTAT. Do not
+		// remove an unknown replacement or clear an inherited setgid bit.
+		fi, err := checkedStat(c, a.Path)
+		if err != nil || !fi.IsDir() || fi.Mode()&(os.ModeSetuid|os.ModeSticky) != 0 {
+			return ErrPartial
+		}
+		if err := c.Chmod(a.Path, 0700|(fi.Mode()&os.ModeSetgid)); err != nil {
+			return ErrPartial
+		}
+		return nil
+	case "create":
+		return publish(c, a.Path, strings.NewReader(a.Content), int64(len(a.Content)), nil, "")
+	case "rename":
 		return fileErr(c.Rename(a.Path, a.Target))
 	case "delete":
-		if fi.IsDir() {
+		if info.Kind == "dir" {
 			return fileErr(c.RemoveDirectory(a.Path))
 		}
 		return fileErr(c.Remove(a.Path))
 	case "chmod":
-		if info.Kind == "link" {
-			return ErrProtected
-		}
 		mode, _ := strconv.ParseUint(a.Mode, 8, 32)
+		if info.Kind == "file" {
+			// Bind chmod to the checked file handle, even if the name is
+			// changed after FSTAT. Never fall back to following the path.
+			f, err := c.Open(a.Path)
+			if err != nil {
+				return fileErr(err)
+			}
+			defer f.Close()
+			opened, err := f.Stat()
+			if err != nil || fileInfo(a.Path, opened).Version != info.Version {
+				return ErrChanged
+			}
+			return fileErr(f.Chmod(os.FileMode(mode)))
+		}
 		return fileErr(c.Chmod(a.Path, os.FileMode(mode)))
 	case "edit":
-		if !fi.Mode().IsRegular() || fi.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
-			return ErrProtected
-		}
-		if _, ok := c.HasExtension("posix-rename@openssh.com"); !ok {
-			return ErrUnsupported
-		}
 		return publish(c, a.Path, strings.NewReader(a.Content), int64(len(a.Content)), &info, a.Digest)
 	}
 	return ErrInput
@@ -451,6 +488,10 @@ func publishVerified(c *sftp.Client, p string, previous *FileInfo, expect string
 			return fileErr(err)
 		}
 	}
+	staged, err := f.Stat()
+	if err != nil || !staged.Mode().IsRegular() {
+		return ErrChanged
+	}
 	if err := f.Close(); err != nil {
 		return fileErr(err)
 	}
@@ -459,9 +500,22 @@ func publishVerified(c *sftp.Client, p string, previous *FileInfo, expect string
 			return err
 		}
 	}
+	leaf, err := checkedStat(c, tmp)
+	if err != nil || fileInfo(tmp, leaf).Version != fileInfo(tmp, staged).Version {
+		return ErrChanged
+	}
 	if previous != nil {
+		current, statErr := checkedStat(c, p)
+		if statErr != nil || fileInfo(p, current).Version != previous.Version {
+			return ErrChanged
+		}
 		err = c.PosixRename(tmp, p)
 	} else {
+		if verify == nil {
+			if err := absent(c, p); err != nil {
+				return err
+			}
+		}
 		err = c.Rename(tmp, p)
 	}
 	if err != nil {

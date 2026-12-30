@@ -1,7 +1,7 @@
 export type Kind='dir'|'file'|'link'|'special'
 export type Entry={
   name:string;path:string;kind:Kind;size:number;modified:string;mode:string;permissions:string
-  uid:number;gid:number;version:string
+  uid:number;gid:number;version:string;specialMode:boolean
 }
 export type Directory={path:string;items:Entry[];skipped:number}
 export type TextFile=Entry&{content:string;digest:string}

@@ -5,7 +5,7 @@ import { APIError, message, nodePost } from '../api'
 import { basename, bytes, clock, cx, dirname, percent } from '../format'
 import { useHostDetails } from '../nodes/history'
 import { MountTable } from '../nodes/MountTable'
-import { Button, CardHeading, CopyButton, Empty, ErrorState, Field, Loading, Notice, SearchBox, Segments, TextInput } from '../ui'
+import { LiteralPath, Button, CardHeading, CopyButton, Empty, ErrorState, Field, Loading, Notice, SearchBox, Segments, TextInput } from '../ui'
 import { useWorkspace } from '../workspace'
 import { ToolHeader, usePages, type Target } from './shared'
 import './disk.css'
@@ -49,7 +49,7 @@ function Breakdown({scan,inspect}: {scan:Completed;inspect?: (path:string)=>void
       {chart.map((v,i)=><button key={i} title={v.path||v.name} className={cx('row',selected===v&&'hover')}
         onMouseEnter={()=>setSelected(v)} onMouseLeave={()=>setSelected(null)} onFocus={()=>setSelected(v)} onBlur={()=>setSelected(null)}
         aria-disabled={!v.path||!inspect} onClick={()=>v.path&&inspect?.(v.path)}>
-        <span className="dot" style={{color:v.fill}}/><span className="truncate">{v.name}</span><b>{percent(v.bytes/report.total*100)}</b>
+        <span className="dot" style={{color:v.fill}}/><span className="truncate"><LiteralPath value={v.name}/></span><b>{percent(v.bytes/report.total*100)}</b>
       </button>)}
     </div>
   </section>
@@ -73,7 +73,7 @@ function ScanResult({node,scan,run}:Target&{scan:Completed;run?:(scan:Scan)=>voi
         </CardHeading>
         <div className="row scan-path">
           {scan.path!=='/'&&<Button size="sm" icon={ArrowUp} variant="ghost" disabled={!run} onClick={()=>run?.({kind,path:dirname(scan.path),minMiB:scan.minMiB})}>上级</Button>}
-          <span className="mono truncate grow" title={scan.path}>{scan.path}</span>
+          <span className="mono truncate grow" title={scan.path}><LiteralPath value={scan.path}/></span>
           <CopyButton text={scan.path}/>
           <Button size="sm" icon={FolderOpen} onClick={()=>go('files',node,scan.path)}>打开目录</Button>
         </div>
@@ -83,7 +83,7 @@ function ScanResult({node,scan,run}:Target&{scan:Completed;run?:(scan:Scan)=>voi
               <thead><tr><th>{usage?'目录':'文件路径'}</th><th className="align-right">{usage?'实际占用':'逻辑大小'}</th><th/></tr></thead>
               <tbody>{items.map(entry=><tr key={entry.path}>
                 <td><button className="entry-name" title={entry.path} disabled={!inspect} onClick={()=>inspect?.(entry.path)}>
-                  {usage?<Folder/>:<File/>}<span className="truncate">{usage?basename(entry.path):entry.path}</span>
+                  {usage?<Folder/>:<File/>}<span className="truncate"><LiteralPath value={usage?basename(entry.path):entry.path}/></span>
                 </button></td>
                 <td className="align-right"><span>{bytes(entry.bytes)}</span>
                   <span className="relative-bar"><i style={{width:Math.min(100,entry.bytes/Math.max(1,report.items[0].bytes)*100)+'%'}}/></span>
@@ -162,7 +162,7 @@ export default function Disk({node}:Target){
         </form>
       </section>
       {pending&&<div className="card scan-pending">
-        <LoaderCircle className="spin"/><span className="wrap-text">正在扫描 {pending.path}</span>
+        <LoaderCircle className="spin"/><span className="wrap-text">正在扫描 <LiteralPath value={pending.path}/></span>
       </div>}
       {error&&<Notice tone="error">{error}</Notice>}
       {!!retryAt&&<Notice tone="warning">扫描请求已限流，请在 {clock(new Date(retryAt).toISOString())} 后手动重试。{result&&'下方保留上次扫描结果。'}</Notice>}

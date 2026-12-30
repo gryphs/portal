@@ -139,6 +139,8 @@ func describe(err error) problem {
 		return problem{409, "process_changed", "进程已退出或 PID 已被复用，请返回列表重新选择"}
 	case is(linux.ErrMissing):
 		return problem{404, "missing", "节点上的目标资源不存在"}
+	case is(linux.ErrSpecialMode):
+		return problem{403, "special_mode", "对象带有 sticky、setuid 或 setgid 特殊权限，不能在此修改权限或替换内容"}
 	case is(linux.ErrProtected):
 		return problem{403, "protected", "为保护系统或管理连接，已阻止此操作"}
 	case is(linux.ErrPermission):

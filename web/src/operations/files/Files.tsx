@@ -9,7 +9,7 @@ import {
 import { message, nodePost } from '../../api'
 import { bytes, cx, dateTime, dirname } from '../../format'
 import { useWorkspace } from '../../workspace'
-import { Button, Empty, IconButton, Item, Loading, Menu, MenuDivider, Modal, Notice, SearchBox, Tip, useConfirm } from '../../ui'
+import { LiteralPath, Button, Empty, IconButton, Item, Loading, Menu, MenuDivider, Modal, Notice, SearchBox, Tip, useConfirm } from '../../ui'
 import { Result, ToolHeader, usePages, useRemote, type Target } from '../shared'
 import { ActionDialog } from './Actions'
 import { Transfer } from './Transfer'
@@ -62,7 +62,7 @@ export default function Files({node}:Target){
   async function erase(entry:Entry){
     if(deleting||!await confirm({title:'永久删除'+names[entry.kind]+'？',description:<>
       即将从节点 <strong>{node.name}</strong> 删除
-      <p className="target-command mono">{entry.path}</p>
+      <p className="target-command mono"><LiteralPath value={entry.path}/></p>
       {entry.kind==='dir'?'只允许删除空目录。':entry.kind==='link'?'仅删除链接本身。':''}操作无法撤销，请先确认已有备份。
     </>,match:entry.name,danger:true,confirm:'永久删除'}))return
     setDeleting(true)
@@ -84,7 +84,7 @@ export default function Files({node}:Target){
       list.push({text:'打开目录',icon:FolderOpen,run:()=>open(entry)},{text:'分析磁盘占用',icon:HardDrive,run:()=>go('disk',node,entry.path)})
     }
     if(entry.kind==='file'){
-      list.push({text:'在线编辑',icon:PencilLine,run:()=>open(entry),disabled:!mutable||entry.size>maxEdit},
+      list.push({text:'在线编辑',icon:PencilLine,run:()=>open(entry),disabled:!mutable||entry.size>maxEdit||entry.specialMode},
         {text:'下载',icon:Download,run:()=>setSheet({type:'transfer',entry}),disabled:entry.size>maxTransfer},
         {text:'复制到其他节点',icon:ArrowRightLeft,run:()=>setSheet({type:'relay',entry}),disabled:entry.size>maxTransfer})
     }
@@ -93,7 +93,7 @@ export default function Files({node}:Target){
     }},{text:'属性',icon:Shield,run:()=>info(entry)})
     if(mutable){
       list.push({text:'重命名或移动',icon:Pencil,run:()=>setSheet({type:'action',action:'rename',entry}),divide:true})
-      if(entry.kind!=='link')list.push({text:'修改权限',icon:KeyRound,run:()=>setSheet({type:'action',action:'chmod',entry})})
+      if(entry.kind!=='link')list.push({text:'修改权限',disabled:entry.specialMode,icon:KeyRound,run:()=>setSheet({type:'action',action:'chmod',entry})})
       list.push({text:'删除',icon:Trash2,run:()=>erase(entry),danger:true,disabled:deleting})
     }
     return list
@@ -110,7 +110,7 @@ export default function Files({node}:Target){
       <input ref={input} hidden type="file" multiple onChange={e=>{pick(Array.from(e.target.files||[]));e.target.value=''}}/>
     </ToolHeader>
     <section className="card files-panel" {...dragProps}>
-      {dragging&&<div className="drop-zone"><Upload/>上传至 {node.name}<span className="mono wrap-text">{path}</span></div>}
+      {dragging&&<div className="drop-zone"><Upload/>上传至 {node.name}<span className="mono wrap-text"><LiteralPath value={path}/></span></div>}
       <div className="file-toolbar">
         <div className="inline file-nav">
           <IconButton label="后退" icon={ArrowLeft} disabled={!previous.length} onClick={()=>navigate(previous.at(-1)!,-1)}/>
@@ -141,7 +141,7 @@ export default function Files({node}:Target){
                 <ContextMenu.Trigger asChild>
                   <tr>
                     <td><button className={cx('file-title',entry.kind)} onClick={()=>open(entry)} title={entry.name}>
-                      <FileIcon entry={entry}/><span className="truncate">{entry.name}</span>
+                      <FileIcon entry={entry}/>{entry.specialMode&&<Tip label="带特殊权限位，禁止改权与替换"><LockKeyhole className="protected-icon"/></Tip>}<span className="truncate"><LiteralPath value={entry.name}/></span>
                       {protectedPath(entry.path)&&<Tip label="受保护的路径"><LockKeyhole className="protected-icon"/></Tip>}
                     </button></td>
                     <td className="muted">{entry.kind==='file'?bytes(entry.size):'—'}</td>

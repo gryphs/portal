@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { Actions, Button, Field, Modal, Notice, TextInput } from '../../ui'
+import { LiteralPath, Actions, Button, Field, Modal, Notice, TextInput } from '../../ui'
 import { message, nodePost } from '../../api'
 import { dirname, join } from '../../format'
 import type { Target } from '../shared'
@@ -34,7 +34,7 @@ export function ActionDialog({node,path,entry,action,close,saved}:Props) {
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const target=join(targetDir,name)
-  const valid=action==='chmod'?/^[0-7]{3}$/.test(mode)&&mode!==entry?.mode:
+  const valid=action==='chmod'?!entry?.specialMode&&/^[0-7]{3}$/.test(mode)&&mode!==entry?.mode:
     validName(name)&&validPath(targetDir)&&target!==entry?.path&&!protectedPath(target)
   async function submit(){
     if(!valid||busy)return
@@ -46,7 +46,7 @@ export function ActionDialog({node,path,entry,action,close,saved}:Props) {
       saved()
     }catch(err){setError(message(err))}finally{setBusy(false)}
   }
-  return <Modal title={titles[action]} description={node.name+' · '+(entry?.path||path)} onClose={close} locked={busy}>
+  return <Modal title={titles[action]} description={<>{node.name} · <LiteralPath value={entry?.path||path}/></>} onClose={close} locked={busy}>
     <form onSubmit={e=>{e.preventDefault();void submit()}}>
       <div className="form-stack">
         {action==='chmod'?<>

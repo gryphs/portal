@@ -8,7 +8,7 @@ import { FileDiff, FilePlus2, Save, Search, WrapText } from 'lucide-react'
 import { toast } from 'sonner'
 import { message, nodePost } from '../../api'
 import { bytes, join, platformKey } from '../../format'
-import { Actions, Button, IconButton, Modal, Notice, Select, TextInput, useConfirm } from '../../ui'
+import { LiteralPath, Actions, Button, IconButton, Modal, Notice, Select, TextInput, useConfirm } from '../../ui'
 import { Result, useRemote, type Target } from '../shared'
 import { maxEdit, protectedPath, validName, type Entry, type TextFile } from './model'
 
@@ -45,7 +45,7 @@ function Document({node,path,close,saved,file}:Props&{file?:TextFile}){
   const output=useMemo(()=>crlf?value.replaceAll('\n','\r\n'):value,[crlf,value])
   const size=useMemo(()=>new TextEncoder().encode(output).byteLength,[output])
   const target=file?.path||join(path,name)
-  const invalid=size>maxEdit||mixed||!validName(name)||protectedPath(target)||!dirty||busy
+  const invalid=!!file?.specialMode||size>maxEdit||mixed||!validName(name)||protectedPath(target)||!dirty||busy
   const {mode,picked,choose,options}=useSyntax(target)
   const [position,setPosition]=useState('1:1')
   const saveButton=useRef<HTMLButtonElement>(null)
@@ -68,13 +68,13 @@ function Document({node,path,close,saved,file}:Props&{file?:TextFile}){
     return ()=>window.removeEventListener('beforeunload',warn)
   },[dirty])
   async function attemptClose(){
-    if(!busy&&(!dirty||await confirm({title:'放弃未保存的更改？',description:<span className="mono">{target}</span>,confirm:'放弃更改',danger:true})))close()
+    if(!busy&&(!dirty||await confirm({title:'放弃未保存的更改？',description:<span className="mono"><LiteralPath value={target}/></span>,confirm:'放弃更改',danger:true})))close()
   }
   async function save(){
     if(invalid)return
     if(file&&!await confirm({title:'保存远程文件？',description:<>
       即将更新 <strong>{node.name}</strong> 上的文件。
-      <p className="target-command mono">{target}</p>
+      <p className="target-command mono"><LiteralPath value={target}/></p>
       将校验原内容并原子替换。所有者和普通权限会保留，扩展属性、ACL 和硬链接关系可能变化。
     </>,confirm:'写入文件'}))return
     setBusy(true);setError('')
@@ -84,7 +84,7 @@ function Document({node,path,close,saved,file}:Props&{file?:TextFile}){
       saved()
     }catch(err){setError(message(err))}finally{setBusy(false)}
   }
-  return <Modal title={file?'编辑文件':'新建文件'} description={node.name+' · '+(file?.path||path)} className="editor-modal" locked={busy} onClose={attemptClose}>
+  return <Modal title={file?'编辑文件':'新建文件'} description={<>{node.name} · <LiteralPath value={file?.path||path}/></>} className="editor-modal" locked={busy} onClose={attemptClose}>
     <div className="editor-actions">
       {!file?<TextInput placeholder="文件名" icon={FilePlus2} autoFocus value={name} onChange={e=>setName(e.target.value)} aria-label="文件名" autoComplete="off"/>:
         <span className="small muted mono truncate">{file.permissions} · UID {file.uid} · GID {file.gid}</span>}
@@ -95,7 +95,7 @@ function Document({node,path,close,saved,file}:Props&{file?:TextFile}){
     </div>
     <div className="editor-wrap">
       <CodeMirror ref={ref} value={value} onChange={setValue} height="100%" basicSetup={setup} extensions={extensions}
-        readOnly={busy||mixed} theme={document.documentElement.dataset.theme==='light'?'light':oneDark}/>
+        readOnly={busy||mixed||file?.specialMode} theme={document.documentElement.dataset.theme==='light'?'light':oneDark}/>
     </div>
     <div className="editor-foot">
       <Select label="语法高亮" value={picked} choices={options} onChange={choose}/>
@@ -103,6 +103,7 @@ function Document({node,path,close,saved,file}:Props&{file?:TextFile}){
       <span className="grow"/><span>{dirty?'尚未保存':file?'内容未更改':'新文件权限 0600'}</span>
     </div>
     {size>maxEdit&&<Notice tone="error">文件超过 1 MiB，无法在线保存。</Notice>}
+    {file?.specialMode&&<Notice tone="warning">文件带有特殊权限位，仅允许查看。</Notice>}
     {mixed&&<Notice tone="warning">检测到混合或旧式换行符，已切换为只读以保护原始文件。</Notice>}
     {error&&<Notice tone="error">{error}</Notice>}
     <Actions>
@@ -116,7 +117,7 @@ function Document({node,path,close,saved,file}:Props&{file?:TextFile}){
 function RemoteDocument({entry,...props}:Props&{entry:Entry}){
   const query=useRemote<TextFile>(props.node,'files/text?'+new URLSearchParams({path:entry.path,version:entry.version}))
   if(query.isSuccess)return <Document {...props} file={query.data}/>
-  return <Modal title="打开文件" description={entry.path} onClose={props.close}>
+  return <Modal title="打开文件" description={<LiteralPath value={entry.path}/>} onClose={props.close}>
     <Result query={query}>{()=>null}</Result>
   </Modal>
 }

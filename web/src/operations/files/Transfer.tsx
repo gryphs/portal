@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { CheckCircle2, CircleAlert, Download, File, Upload, X } from 'lucide-react'
 import { bytes, connection, percent } from '../../format'
-import { Actions, Button, CopyButton, IconButton, Modal, Notice, Toggle } from '../../ui'
+import { LiteralPath, Actions, Button, CopyButton, IconButton, Modal, Notice, Toggle } from '../../ui'
 import { useWorkspace } from '../../workspace'
 import type { Target } from '../shared'
 import type { Entry } from './model'
@@ -19,7 +19,7 @@ export function Transfer({node,path,files,entry,close}:Props){
     else close()
   }
   const count=items.filter(v=>!v.error).length
-  return <Modal title={entry?'下载文件':'上传文件'} description={node.name+' · '+connection(node)+' · '+path} onClose={close} className="transfer-modal" wide>
+  return <Modal title={entry?'下载文件':'上传文件'} description={<>{node.name} · {connection(node)} · <LiteralPath value={path}/></>} onClose={close} className="transfer-modal" wide>
     <div className="transfer-items">
       {items.map((item,i)=><PartRow key={i} item={item} remove={entry?undefined:()=>setItems(list=>list.filter((_,k)=>k!==i))}/>)}
     </div>
@@ -42,7 +42,7 @@ export function PartRow({item,remove,active,result}:{item:Part;remove?:()=>void;
   return <div className="transfer-item">
     {item.error?<CircleAlert className="danger"/>:item.done?<CheckCircle2 className="positive"/>:<File/>}
     <div className="grow">
-      <div className="row"><b className="truncate" title={item.name}>{item.name}</b>
+      <div className="row"><b className="truncate" title={item.name}><LiteralPath value={item.name}/></b>
         <span className="small muted">{bytes(item.size)}</span></div>
       {item.error?<div className="danger small">{item.error}</div>:active?
         <div className="row file-progress">

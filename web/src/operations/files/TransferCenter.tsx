@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { ArrowDownToLine, ArrowRightLeft, ArrowUpFromLine, ChevronRight, FolderOpen, List, Minimize2, X } from 'lucide-react'
 import { bytes, clock, connection, cx, percent } from '../../format'
-import { Actions, Button, Modal, Notice } from '../../ui'
+import { LiteralPath, Actions, Button, Modal, Notice } from '../../ui'
 import { useWorkspace } from '../../workspace'
 import { inFlight, jobTitles, targetOf, type Job } from './queue'
 import { PartRow } from './Transfer'
@@ -23,7 +23,7 @@ function JobRow({job}:{job:Job}){
     success?'已完成':job.reason==='已取消'?'已取消':count?'已完成 '+count+'/'+job.items.length:'未完成'
   return <button type="button" className="transfer-row" onClick={()=>transfers.show(job.id)}>
     <span className="transfer-symbol"><Icon/></span>
-    <span className="transfer-path"><b className="truncate" title={title}>{title}</b>
+    <span className="transfer-path"><b className="truncate" title={title}><LiteralPath value={title}/></b>
       <span className="small muted truncate">{jobTitles[job.kind]} · {nodes}</span></span>
     <span className="transfer-summary">
       <span className={cx('small',success?'positive':inFlight(job)?'blue':'muted')}>{label}</span>
@@ -57,8 +57,8 @@ export default function TransferCenter(){
   const queued=job.state==='queued'
   const done=!inFlight(job)
   const targetPath=job.kind==='relay'?job.destination:job.path
-  return <Modal title={jobTitles[job.kind]} description={target.name+' · '+connection(target)+' · '+targetPath} onClose={transfers.hide} className="transfer-modal" wide>
-    {job.kind==='relay'&&<div className="transfer-source small muted">来源 · {job.node.name} · {connection(job.node)} · {job.entry.path}</div>}
+  return <Modal title={jobTitles[job.kind]} description={<>{target.name} · {connection(target)} · <LiteralPath value={targetPath}/></>} onClose={transfers.hide} className="transfer-modal" wide>
+    {job.kind==='relay'&&<div className="transfer-source small muted">来源 · {job.node.name} · {connection(job.node)} · <LiteralPath value={job.entry.path}/></div>}
     <div className="transfer-items">
       {job.items.map((item,index)=><PartRow key={index} item={item} active={job.index===index} result={result[job.kind]}/>)}
     </div>

@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from 'react'
 import { ArrowDownToLine, ArrowRightToLine, ArrowUp, ChevronRight, Copy, Ellipsis, LocateFixed, Eye, EyeOff, FilePlus2, FolderInput, FolderOpen, FolderPlus, RefreshCw, Shield, Upload, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { bytes, connection, cx, dirname } from '../format'
-import { Button, IconButton, Item, Loading, Menu, MenuDivider, SearchBox, useConfirm } from '../ui'
+import { LiteralPath, Button, IconButton, Item, Loading, Menu, MenuDivider, SearchBox, useConfirm } from '../ui'
 import { useWorkspace } from '../workspace'
 import { useRemote, Result, usePages, type Target } from '../operations/shared'
 import { maxEdit, maxTransfer, protectedPath, type Entry, type Directory } from '../operations/files/model'
@@ -56,6 +56,7 @@ export default function SftpPanel({node,directory,hints,editable,remember,close,
     const value=(cd?'cd -- ':'')+"'"+full.replaceAll("'","'\\''")+"'"
     if(!await confirm({title:cd?'填入切换目录命令？':'填入文件路径？',description:<>
       <b>{node.name}</b> · <span className="mono">{connection(node)}</span>
+      <p className="mono">完整路径 · <LiteralPath value={full}/></p>
       <p className="target-command mono" dir="ltr">{value}</p>
       请确认当前在兼容 POSIX 的 shell 提示符处，未处于引号内。只填入上方内容，不附带回车。
     </>,confirm:'填入终端'}))return
@@ -66,7 +67,7 @@ export default function SftpPanel({node,directory,hints,editable,remember,close,
   const saved=()=>{done();void query.refetch()}
   const disabled=!query.isSuccess
   return <aside className="sftp-panel" aria-label="SFTP 文件" {...dragProps}>
-    {dragging&&<div className="drop-zone"><Upload/>上传至 {node.name}<span className="mono wrap-text">{path}</span></div>}
+    {dragging&&<div className="drop-zone"><Upload/>上传至 {node.name}<span className="mono wrap-text"><LiteralPath value={path}/></span></div>}
     <div className="sftp-head">
       <div className="min-zero"><div className="inline"><b>SFTP</b><strong className="truncate">{node.name}</strong></div>
         <small className="mono truncate">{connection(node)}</small>
@@ -90,7 +91,7 @@ export default function SftpPanel({node,directory,hints,editable,remember,close,
       <Result query={query}>{data=><>
         {items.map(entry=><div key={entry.name} className="sftp-item">
           <button type="button" className={cx('file-title',entry.kind)} onClick={()=>show(entry)} title={entry.name}>
-            <FileIcon entry={entry}/><span className="truncate">{entry.name}</span>
+            <FileIcon entry={entry}/><span className="truncate"><LiteralPath value={entry.name}/></span>
             {entry.kind==='file'?<small>{bytes(entry.size)}</small>:entry.kind==='dir'?<ChevronRight/>:null}
           </button>
           <Menu trigger={<Button size="sm" className="icon-btn" variant="ghost" aria-label={entry.name+' 操作'} icon={Ellipsis}/>}>

@@ -3,7 +3,7 @@ import type { Host, Mount } from '../model'
 import { canManage } from '../model'
 import { useWorkspace } from '../workspace'
 import { bytes } from '../format'
-import { Button, CardHeading, Empty, Meter } from '../ui'
+import { Button, CardHeading, Empty, LiteralPath, Meter } from '../ui'
 
 export function MountTable({node,mounts,onInspect}:{node:Host;mounts?:Mount[] | null;onInspect?:(path:string)=>void}){
   const {go,me}=useWorkspace()
@@ -16,11 +16,13 @@ export function MountTable({node,mounts,onInspect}:{node:Host;mounts?:Mount[] | 
       <table className="data-table">
         <thead><tr><th>挂载点</th><th>设备</th><th>总容量</th><th>已用</th><th>可用</th><th>使用率</th>{enabled&&<th/>}</tr></thead>
         <tbody>{mounts.map((m,i)=><tr key={m.path+i}>
-          <td className="mono">{m.path}</td>
+          <td className="mono"><LiteralPath value={m.path}/></td>
           <td className="mono muted">{m.device}</td>
           <td>{bytes(m.total)}</td><td>{bytes(m.used)}</td><td>{bytes(m.available)}</td>
           <td><Meter value={m.percent} color="var(--aqua)"/></td>
-          {enabled&&<td className="align-right"><Button variant="ghost" size="sm" onClick={()=>onInspect?onInspect(m.path):go('disk',node,m.path)}>分析 <ArrowRight/></Button></td>}
+          {enabled&&<td className="align-right">{m.canInspect?
+            <Button variant="ghost" size="sm" onClick={()=>onInspect?onInspect(m.path):go('disk',node,m.path)}>分析 <ArrowRight/></Button>:
+            <span className="muted small" title="路径有歧义或不在可扫描范围">不可分析</span>}</td>}
         </tr>)}</tbody>
       </table>
     </div>}

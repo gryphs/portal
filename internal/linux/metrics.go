@@ -56,7 +56,7 @@ else
   grep -m 1 -E '^(model name|Hardware|Processor)[[:space:]]*:' /proc/cpuinfo 2>/dev/null || :
 fi
 sep
-df -Plk -x tmpfs -x devtmpfs -x squashfs 2>/dev/null || df -Pk 2>/dev/null
+df -Plk -x tmpfs -x devtmpfs -x squashfs 2>/dev/null || df -Plk 2>/dev/null
 sep
 printf '%s' "$boot"
 sep
@@ -73,8 +73,9 @@ type Usage struct {
 
 type Mount struct {
 	Usage
-	Device string `json:"device"`
-	Path   string `json:"path"`
+	Device     string `json:"device"`
+	Path       string `json:"path"`
+	CanInspect bool   `json:"canInspect"`
 }
 
 type Point struct {
@@ -189,39 +190,47 @@ func parseMemory(s string) (Usage, Usage) {
 	return memory(m["MemTotal"], avail), memory(m["SwapTotal"], m["SwapFree"])
 }
 
+// Match only the fixed columns. The final field is a path, including every
+// space up to the newline. A device containing whitespace is ambiguous.
+var dfRow = regexp.MustCompile(`^([^ \t]+)[ \t]+([0-9]+)[ \t]+([0-9]+)[ \t]+([0-9]+)[ \t]+[0-9]+%[ \t]+(/.*)$`)
+
 func parseMounts(s string) ([]Mount, Usage) {
 	list := make([]Mount, 0)
 	var root Usage
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	for line := range strings.SplitSeq(s, "\n") {
 		if len(line) > 8192 {
 			continue
 		}
-		f := strings.Fields(line)
-		if len(f) < 6 || !strings.HasSuffix(f[4], "%") {
+		f := dfRow.FindStringSubmatch(line)
+		if f == nil || !validTextPath(f[1]) || len(f[5]) > 4096 || !validTextPath(f[5]) {
 			continue
 		}
-		path := strings.Join(f[5:], " ")
-		if !strings.HasPrefix(path, "/") || seen[path] || len(path) > 4096 {
+		path := f[5]
+		if i, ok := seen[path]; ok {
+			list[i].CanInspect = false
 			continue
 		}
-		switch f[0] {
+		switch f[1] {
 		case "tmpfs", "devtmpfs", "shm", "overlay", "none":
 			if path != "/" {
 				continue
 			}
 		}
-		total, used, avail := number(f[1])*1024, number(f[2])*1024, number(f[3])*1024
-		if total == 0 || used > total || avail > total {
+		total, used, avail := number(f[2]), number(f[3]), number(f[4])
+		if total == 0 || total > math.MaxUint64/1024 || used > total || avail > total {
 			continue
 		}
-		u := Usage{Total: total, Used: used, Available: avail, Percent: percent(used, used+avail)}
+		u := Usage{Total: total * 1024, Used: used * 1024, Available: avail * 1024, Percent: percent(used, used+avail)}
 		if path == "/" {
 			root = u
 		}
 		if len(list) < 128 || path == "/" {
-			list = append(list, Mount{Device: strings.Clone(f[0]), Path: strings.Clone(path), Usage: u})
-			seen[path] = true
+			// Some df implementations escape or replace non-printable bytes.
+			// Never guess whether a displayed escape is part of the name.
+			safe := scanAllowed(path) && !strings.ContainsAny(path, "\\?\uFFFD")
+			seen[path] = len(list)
+			list = append(list, Mount{Device: strings.Clone(f[1]), Path: strings.Clone(path), Usage: u, CanInspect: safe})
 		}
 	}
 	return list, root
@@ -321,7 +330,7 @@ func parseSnapshot(data []byte, prev *Snapshot, now time.Time, elapsed time.Dura
 	}
 	_, procs, _ := strings.Cut(load[3], "/")
 	s.Processes = int(number(procs))
-	s.Mounts, s.Root = parseMounts(field(7))
+	s.Mounts, s.Root = parseMounts(string(parts[7]))
 	s.Disk = s.Root.Percent
 	if s.Cores <= 0 || s.Cores > 1<<20 {
 		return Snapshot{}, ErrFormat
