@@ -12,7 +12,7 @@ import (
 	"portal/internal/sshtest"
 )
 
-func loopback(t *testing.T) Dialer {
+func loopback(t testing.TB) Dialer {
 	t.Helper()
 	p, err := ParsePolicy("127.0.0.1/32")
 	if err != nil {

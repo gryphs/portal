@@ -18,7 +18,8 @@ import (
 // socket, SSH client, interactive session or general-purpose SFTP client.
 type Tools struct {
 	ctx      context.Context
-	conn     *Connection
+	link     *link
+	pending  *read
 	port     int
 	change   linux.Change
 	previous linux.Command
@@ -46,6 +47,9 @@ func (t *Tools) Run(command linux.Command) ([]byte, error) {
 		return nil, ErrBusy
 	}
 	defer t.busy.Store(false)
+	if err := t.ctx.Err(); err != nil {
+		return nil, err
+	}
 	previous := t.previous
 	t.previous = linux.Command{}
 	plan, err := command.Prepare(t.port)
@@ -60,7 +64,14 @@ func (t *Tools) Run(command linux.Command) ([]byte, error) {
 			return nil, err
 		}
 	}
-	out, err := t.conn.execute(t.ctx, plan)
+	// Never share or reuse a write prerequisite. Commit a cached read only
+	// after the application has validated the result.
+	if plan.CacheTTL > 0 && t.change == (linux.Change{}) && t.pending == nil {
+		var out []byte
+		out, t.pending, err = t.link.query(t.ctx, command, plan)
+		return out, err
+	}
+	out, err := t.link.conn.execute(t.ctx, plan)
 	if err == nil {
 		t.previous = command
 	}

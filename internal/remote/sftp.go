@@ -34,7 +34,7 @@ func (t *Tools) sftp(ctx context.Context, transfer bool, change linux.Change, fn
 	}
 	ctx, stop := context.WithTimeout(ctx, timeout)
 	defer stop()
-	return t.conn.session(ctx, func(session *ssh.Session, cancel context.CancelCauseFunc) error {
+	return t.link.conn.session(ctx, func(session *ssh.Session, cancel context.CancelCauseFunc) error {
 		input, err := session.StdinPipe()
 		if err != nil {
 			return ErrConnect
@@ -112,7 +112,7 @@ func (t *Tools) Download(path string, write func(linux.FileInfo, io.Reader) erro
 // Relay binds both channels to both leases. Revoking either host must
 // interrupt a blocked read or write on the other side as well.
 func (t *Tools) Relay(dst *Tools, from, to, version string, report linux.RelayProgress) (sum string, err error) {
-	if t == dst || t.conn == dst.conn {
+	if t == dst || t.link == dst.link {
 		return "", linux.ErrInput
 	}
 	ctx, cancel := context.WithCancel(t.ctx)

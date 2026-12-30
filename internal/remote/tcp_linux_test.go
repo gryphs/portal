@@ -13,7 +13,7 @@ import (
 func TestToolSocketOptions(t *testing.T) {
 	p, _, _ := testPool(t, nil)
 	err := p.Tools(t.Context(), "linux", 1, linux.Change{}, func(_ context.Context, c *Tools) error {
-		raw, err := c.conn.Socket.(*net.TCPConn).SyscallConn()
+		raw, err := c.link.conn.Socket.(*net.TCPConn).SyscallConn()
 		if err != nil {
 			return err
 		}

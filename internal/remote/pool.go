@@ -56,6 +56,7 @@ type link struct {
 	users    int
 	created  time.Time
 	lastUsed time.Time
+	cache    responses
 }
 
 // Pool multiplexes tool channels on a single authenticated SSH connection per
@@ -199,7 +200,16 @@ func (p *Pool) Tools(ctx context.Context, id string, revision uint64, change lin
 		if l.ctx.Err() != nil {
 			return ErrConnect
 		}
-		return work(live, &Tools{ctx: live, conn: l.conn, port: target.Port, change: change})
+		t := &Tools{ctx: live, link: l, port: target.Port, change: change}
+		if change != (linux.Change{}) {
+			l.cache.invalidate(true)
+			defer l.cache.invalidate(false)
+		}
+		success := false
+		defer func() { l.cache.finish(t.pending, success) }()
+		err = work(live, t)
+		success = err == nil && live.Err() == nil && l.ctx.Err() == nil
+		return err
 	})
 }
 
@@ -337,6 +347,11 @@ func (p *Pool) Sweep() {
 		if g.link != nil && g.link.expired(now) {
 			p.disconnect(g)
 			p.prune(g)
+		} else if g.link != nil {
+			cache := &g.link.cache
+			cache.mu.Lock()
+			cache.expire(now)
+			cache.mu.Unlock()
 		}
 	}
 }

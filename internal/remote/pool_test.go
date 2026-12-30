@@ -24,7 +24,7 @@ func (s *testSource) Credential(string, uint64) (Credential, error) {
 	return Credential{Mode: "password", Password: sshtest.Password}, nil
 }
 
-func testPool(t *testing.T, exec sshtest.ExecFunc) (*Pool, *testSource, *sshtest.Server) {
+func testPool(t testing.TB, exec sshtest.ExecFunc) (*Pool, *testSource, *sshtest.Server) {
 	t.Helper()
 	server := sshtest.New(t, exec)
 	source := &testSource{target: Target{Endpoint: Endpoint{"127.0.0.1", server.Port, "root"}, Pin: server.Fingerprint, Revision: 1}}
