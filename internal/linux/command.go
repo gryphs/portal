@@ -1,5 +1,5 @@
 // Package linux implements a closed set of Linux operations. Only the
-// transport compiles a Command, immediately before opening an SSH channel.
+// transport prepares a Command, immediately before opening an SSH channel.
 package linux
 
 import (
@@ -47,6 +47,7 @@ const (
 	firewall
 	changeUFW
 	changeFirewalld
+	opcodeCount
 )
 
 func command(op opcode, args ...string) Command {
@@ -73,10 +74,11 @@ type Change struct {
 type Workload uint8
 
 const (
-	Query Workload = iota
+	Query Workload = iota + 1
 	Sample
 	Inspection
 	Scan
+	Mutation
 )
 
 // Plan contains wire data and hard limits derived solely from the catalogue.
@@ -114,6 +116,43 @@ func program(script string, argc int) string {
 	return "exec /bin/sh -c " + quote(b.String()) + " portal"
 }
 
+// Build the entire shell program once, before any user input exists.
+// Prepare takes a value copy and can only populate data and authorization
+// fields. Argument count and the fixed stdin reader cannot drift apart.
+type definition struct {
+	argc int
+	plan Plan
+}
+
+func fixed(argc int, script string, plan Plan) definition {
+	if plan.Timeout == 0 {
+		plan.Timeout = 25 * time.Second
+	}
+	if plan.Limit == 0 {
+		plan.Limit = 512 << 10
+	}
+	plan.Script = program(script, argc)
+	return definition{argc, plan}
+}
+
+var catalogue = [opcodeCount]definition{
+	metrics:         fixed(2, sampleScript, Plan{Workload: Sample, Timeout: 15 * time.Second}),
+	services:        fixed(0, systemdCheck+serviceList, Plan{Workload: Query, Limit: 4 << 20, CacheTTL: 2 * time.Second}),
+	serviceInfo:     fixed(1, systemdCheck+serviceDetails, Plan{Workload: Query, Limit: 256 << 10, CacheTTL: time.Second}),
+	serviceChange:   fixed(2, systemdCheck+serviceWrite, Plan{Workload: Mutation, Limit: 64 << 10, Timeout: 90 * time.Second}),
+	processes:       fixed(0, processList, Plan{Workload: Query, Limit: 4 << 20, CacheTTL: time.Second}),
+	processInfo:     fixed(1, processDetail, Plan{Workload: Query, Limit: 16 << 10, Timeout: 15 * time.Second}),
+	systemLog:       fixed(2, fileLogScript, Plan{Workload: Inspection, Limit: 4 << 20, Timeout: 30 * time.Second}),
+	journal:         fixed(5, journalScript, Plan{Workload: Inspection, Limit: 4 << 20, Timeout: 30 * time.Second}),
+	diskUsage:       fixed(1, duScript, Plan{Workload: Scan, Limit: 8 << 20, Timeout: 65 * time.Second}),
+	largeFiles:      fixed(2, largeScript, Plan{Workload: Scan, Limit: 8 << 20, Timeout: 65 * time.Second}),
+	security:        fixed(0, securityScript, Plan{Workload: Inspection}),
+	jailChange:      fixed(2, jailWrite, Plan{Workload: Mutation, Limit: 4096, Timeout: 30 * time.Second}),
+	firewall:        fixed(0, firewallRead, Plan{Workload: Inspection}),
+	changeUFW:       fixed(5, ufwChange, Plan{Workload: Mutation, Limit: 64 << 10, Timeout: 40 * time.Second}),
+	changeFirewalld: fixed(5, firewalldChange, Plan{Workload: Mutation, Limit: 64 << 10, Timeout: 40 * time.Second}),
+}
+
 func decimal(s string, low, high int64) bool {
 	n, err := strconv.ParseInt(s, 10, 64)
 	return err == nil && n >= low && n <= high && strconv.FormatInt(n, 10) == s
@@ -123,7 +162,7 @@ func decimal(s string, low, high int64) bool {
 // validation. The configured SSH port is supplied by the pinned transport.
 func (c Command) Prepare(sshPort int) (Plan, error) {
 	a, n := c.args, c.argc
-	if n < 0 || n > len(a) {
+	if c.op == 0 || c.op >= opcodeCount || n < 0 || n > len(a) || n != catalogue[c.op].argc {
 		return Plan{}, ErrInput
 	}
 	for i, value := range a {
@@ -131,55 +170,35 @@ func (c Command) Prepare(sshPort int) (Plan, error) {
 			return Plan{}, ErrInput
 		}
 	}
-	var script string
-	p := Plan{Timeout: 25 * time.Second, Limit: 512 << 10}
+	p := catalogue[c.op].plan
 	switch c.op {
+	case services, processes, security, firewall:
+		// Fixed, argument-free reads.
 	case metrics:
-		p.Workload = Sample
-		if n != 2 || !(a[0] == "initial" && a[1] == "" ||
+		if !(a[0] == "initial" && a[1] == "" ||
 			(a[0] == "delta" || a[0] == "fast") && bootIDPattern.MatchString(a[1])) {
 			return Plan{}, ErrInput
 		}
-		script, p.Timeout = sampleScript, 15*time.Second
-	case services:
-		if n != 0 {
-			return Plan{}, ErrInput
-		}
-		script, p.Limit, p.CacheTTL = systemdCheck+serviceList, 4<<20, 2*time.Second
 	case serviceInfo:
-		if n != 1 || !serviceName(a[0]) {
+		if !serviceName(a[0]) {
 			return Plan{}, ErrInput
 		}
-		script, p.Limit, p.CacheTTL = systemdCheck+serviceDetails, 256<<10, time.Second
 	case serviceChange:
-		if n != 2 {
-			return Plan{}, ErrInput
-		}
 		change := UnitAction{Name: a[1], Action: a[0]}
 		if err := change.Validate(); err != nil {
 			return Plan{}, err
 		}
-		script, p.Limit, p.Timeout = systemdCheck+serviceWrite, 64<<10, 90*time.Second
 		p.Change, p.Prerequisite = change.Change(), command(serviceInfo, change.Name)
-	case processes:
-		if n != 0 {
-			return Plan{}, ErrInput
-		}
-		script, p.Limit, p.CacheTTL = processList, 4<<20, time.Second
 	case processInfo:
-		if n != 1 || !decimal(a[0], 1, 1<<31-1) {
+		if !decimal(a[0], 1, 1<<31-1) {
 			return Plan{}, ErrInput
 		}
-		script, p.Limit, p.Timeout = processDetail, 16<<10, 15*time.Second
 	case systemLog:
-		p.Workload = Inspection
-		if n != 2 || a[0] != "system" && a[0] != "auth" || !decimal(a[1], 1, 1000) {
+		if a[0] != "system" && a[0] != "auth" || !decimal(a[1], 1, 1000) {
 			return Plan{}, ErrInput
 		}
-		script, p.Limit, p.Timeout = fileLogScript, 4<<20, 30*time.Second
 	case journal:
-		p.Workload = Inspection
-		if n != 5 || !decimal(a[0], 1, 1000) || !decimal(a[1], 0, 7) ||
+		if !decimal(a[0], 1, 1000) || !decimal(a[1], 0, 7) ||
 			a[3] != "kernel" && a[3] != "journal" || a[4] != "" && (a[3] != "journal" || !validUnit.MatchString(a[4])) {
 			return Plan{}, ErrInput
 		}
@@ -188,61 +207,38 @@ func (c Command) Prepare(sshPort int) (Plan, error) {
 			return Plan{}, ErrInput
 		}
 		a[2] = since
-		script, p.Limit, p.Timeout = journalScript, 4<<20, 30*time.Second
 	case diskUsage, largeFiles:
-		p.Workload = Scan
 		if !scanAllowed(a[0]) {
 			return Plan{}, ErrInput
 		}
-		if c.op == diskUsage && n == 1 {
-			script = duScript
-		} else if c.op == largeFiles && n == 2 && decimal(a[1], 1, 1<<20) {
-			script = largeScript
+		if c.op == largeFiles {
+			if !decimal(a[1], 1, 1<<20) {
+				return Plan{}, ErrInput
+			}
 			a[1] = strconv.FormatUint((number(a[1])<<20)-1, 10)
-		} else {
-			return Plan{}, ErrInput
 		}
-		p.Limit, p.Timeout = 8<<20, 65*time.Second
-	case security:
-		p.Workload = Inspection
-		if n != 0 {
-			return Plan{}, ErrInput
-		}
-		script = securityScript
 	case jailChange:
-		if n != 2 {
-			return Plan{}, ErrInput
-		}
 		change := JailChange{Action: a[0], Value: a[1]}
 		if err := change.Validate(); err != nil {
 			return Plan{}, err
 		}
-		script, p.Limit, p.Timeout = jailWrite, 4096, 30*time.Second
 		p.Change, p.Prerequisite = change.Change(""), command(security)
-	case firewall:
-		p.Workload = Inspection
-		if n != 0 {
-			return Plan{}, ErrInput
-		}
-		script = firewallRead
 	case changeUFW, changeFirewalld:
-		if n != 5 || sshPort < 1 || sshPort > 65535 {
+		if sshPort < 1 || sshPort > 65535 {
 			return Plan{}, ErrInput
 		}
 		change, err := c.firewallWrite(sshPort)
 		if err != nil {
 			return Plan{}, err
 		}
-		script = ufwChange
-		if c.op == changeFirewalld {
-			script = firewalldChange
-		}
-		p.Limit, p.Timeout = 64<<10, 40*time.Second
 		p.Change, p.Prerequisite = change.Change(), command(firewall)
 	default:
 		return Plan{}, ErrInput
 	}
-	p.Script = program(script, n)
+	write := p.Workload == Mutation
+	if write != (p.Change != Change{}) || write != p.Prerequisite.IsPreflight() || write && p.CacheTTL != 0 {
+		return Plan{}, ErrProtected
+	}
 	if n != 0 {
 		p.Input = strings.Join(a[:n], "\n") + "\n"
 	}

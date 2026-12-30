@@ -122,3 +122,58 @@ func TestConfirmFirewallZoneFlagsAndVersion(t *testing.T) {
 		t.Fatal("ignored approved version", err)
 	}
 }
+
+func TestCatalogueIntegrity(t *testing.T) {
+	// Pin each wire program independently of the dispatch table. A new
+	// operation must declare its work class, input shape and caching policy.
+	cases := []struct {
+		cmd    Command
+		source string
+		class  Workload
+		ttl    time.Duration
+	}{
+		{command(metrics, "initial", ""), sampleScript, Sample, 0},
+		{command(services), systemdCheck + serviceList, Query, 2 * time.Second},
+		{command(serviceInfo, "app.service"), systemdCheck + serviceDetails, Query, time.Second},
+		{command(serviceChange, "restart", "app.service"), systemdCheck + serviceWrite, Mutation, 0},
+		{command(processes), processList, Query, time.Second},
+		{command(processInfo, "1"), processDetail, Query, 0},
+		{command(systemLog, "auth", "10"), fileLogScript, Inspection, 0},
+		{command(journal, "10", "7", "1h", "journal", ""), journalScript, Inspection, 0},
+		{command(diskUsage, "/"), duScript, Scan, 0},
+		{command(largeFiles, "/tmp", "1"), largeScript, Scan, 0},
+		{command(security), securityScript, Inspection, 0},
+		{command(jailChange, "maxretry", "5"), jailWrite, Mutation, 0},
+		{command(firewall), firewallRead, Inspection, 0},
+		{command(changeUFW, "add", "allow", "443", "tcp", "any"), ufwChange, Mutation, 0},
+		{command(changeFirewalld, "public", "443/tcp", "add", "yes", "yes"), firewalldChange, Mutation, 0},
+	}
+	seen := map[opcode]bool{}
+	for _, tc := range cases {
+		c := tc.cmd
+		seen[c.op] = true
+		p, err := c.Prepare(22)
+		if err != nil || p.Script != program(tc.source, c.argc) || p.Workload != tc.class || p.CacheTTL != tc.ttl ||
+			p.Limit < 1 || p.Limit > 8<<20 || p.Timeout <= 0 || p.Timeout > 90*time.Second ||
+			strings.Count(p.Input, "\n") != c.argc || (tc.class == Mutation) != (p.Change != Change{}) {
+			t.Errorf("unsafe command definition %d: %v", c.op, err)
+		}
+		for _, n := range []int{c.argc - 1, c.argc + 1} {
+			bad := c
+			bad.argc = n
+			if p, err := bad.Prepare(22); err == nil || p != (Plan{}) {
+				t.Errorf("accepted wrong argument count for %d", c.op)
+			}
+		}
+		for i := range c.args {
+			bad := c
+			bad.args[i] += "\nextra"
+			if p, err := bad.Prepare(22); err == nil || p != (Plan{}) {
+				t.Errorf("accepted additional input for %d", c.op)
+			}
+		}
+	}
+	if len(seen) != int(opcodeCount)-1 {
+		t.Fatal("incomplete command coverage")
+	}
+}
