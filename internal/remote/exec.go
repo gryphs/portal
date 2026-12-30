@@ -31,6 +31,7 @@ type leaseState struct {
 	mu       sync.Mutex
 	pending  *read
 	previous linux.Command
+	reply    []byte
 	written  bool
 }
 
@@ -60,17 +61,21 @@ func (t *Tools) Run(command linux.Command) ([]byte, error) {
 	if err := t.ctx.Err(); err != nil {
 		return nil, err
 	}
-	previous := t.previous
-	t.previous = linux.Command{}
+	previous, reply := t.previous, t.reply
+	t.previous, t.reply = linux.Command{}, nil
 	plan, err := command.Prepare(t.port)
 	if err != nil {
 		return nil, err
 	}
 	if plan.Change != (linux.Change{}) {
-		if previous != plan.Prerequisite {
+		if previous != plan.Prerequisite || plan.Change.Action != t.change.Action || plan.Change.Resource != t.change.Resource || t.written {
 			return nil, linux.ErrProtected
 		}
-		if err := t.authorize(plan.Change); err != nil {
+		confirmed, err := command.Confirm(t.change, reply, t.port)
+		if err != nil {
+			return nil, err
+		}
+		if err := t.authorize(confirmed); err != nil {
 			return nil, err
 		}
 	}
@@ -82,8 +87,9 @@ func (t *Tools) Run(command linux.Command) ([]byte, error) {
 		return out, err
 	}
 	out, err := t.link.execute(t.ctx, plan)
-	if err == nil {
+	if err == nil && command.IsPreflight() && t.change != (linux.Change{}) {
 		t.previous = command
+		t.reply = bytes.Clone(out)
 	}
 	return out, err
 }

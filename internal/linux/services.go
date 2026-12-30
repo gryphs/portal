@@ -147,6 +147,14 @@ func ChangeService(r Runner, a UnitAction) error {
 	if err != nil {
 		return err
 	}
+	if err := a.check(unit); err != nil {
+		return err
+	}
+	_, err = r.Run(command(serviceChange, a.Action, a.Name))
+	return moduleError(err)
+}
+
+func (a UnitAction) check(unit UnitDetails) error {
 	if unit.Locked || unit.Protected && a.Action != "start" && a.Action != "enable" {
 		return ErrProtected
 	}
@@ -156,8 +164,7 @@ func ChangeService(r Runner, a UnitAction) error {
 	if a.Action == "reload" && !unit.CanReload {
 		return ErrUnsupported
 	}
-	_, err = r.Run(command(serviceChange, a.Action, a.Name))
-	return moduleError(err)
+	return nil
 }
 
 type Process struct {

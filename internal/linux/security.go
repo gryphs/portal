@@ -73,6 +73,10 @@ func Security(r Runner) (SecurityReport, error) {
 	if err != nil {
 		return SecurityReport{}, moduleError(err)
 	}
+	return parseSecurity(data)
+}
+
+func parseSecurity(data []byte) (SecurityReport, error) {
 	fields := strings.SplitN(string(data), "\x00", 7)
 	if len(fields) != 6 {
 		return SecurityReport{}, ErrFormat
@@ -173,8 +177,11 @@ func (a JailChange) Validate() error {
 	return ErrInput
 }
 
-func (a JailChange) Change() Change {
-	return Change{Action: "jail." + a.Action, Resource: a.Value}
+func (a JailChange) Change(clientIP string) Change {
+	if a.Action != "banip" {
+		clientIP = ""
+	}
+	return Change{Action: "jail." + a.Action, Resource: a.Value, binding: clientIP}
 }
 
 const jailWrite = `# portal:fail2ban-change
@@ -188,6 +195,14 @@ func ChangeJail(r Runner, a JailChange, clientIP string) error {
 	if err != nil {
 		return err
 	}
+	if err := a.check(state, clientIP); err != nil {
+		return err
+	}
+	_, err = r.Run(command(jailChange, a.Action, a.Value))
+	return moduleError(err)
+}
+
+func (a JailChange) check(state SecurityReport, clientIP string) error {
 	j := state.Fail2Ban
 	if !j.Active {
 		return ErrUnsupported
@@ -207,6 +222,5 @@ func ChangeJail(r Runner, a JailChange, clientIP string) error {
 			return ErrChanged
 		}
 	}
-	_, err = r.Run(command(jailChange, a.Action, a.Value))
-	return moduleError(err)
+	return nil
 }

@@ -226,6 +226,7 @@ func (p *Pool) Tools(ctx context.Context, id string, revision uint64, change lin
 			state.mu.Lock()
 			defer state.mu.Unlock()
 			l.cache.finish(state.pending, success)
+			state.pending, state.reply = nil, nil
 		}()
 		err = work(ctx, t)
 		if err != nil && context.Cause(ctx) == ErrConnect {

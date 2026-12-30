@@ -20,11 +20,11 @@ import (
 type operation struct {
 	action   string
 	resource string
-	mutation bool
+	grant    linux.Change
 }
 
 func mutation(c linux.Change) operation {
-	return operation{action: c.Action, resource: c.Resource, mutation: true}
+	return operation{action: c.Action, resource: c.Resource, grant: c}
 }
 
 type work func(context.Context, *remote.Tools, inventory.Host) (any, error)
@@ -33,12 +33,13 @@ type work func(context.Context, *remote.Tools, inventory.Host) (any, error)
 // A stale tab must never apply a change to an edited destination.
 func (s *Server) execute(q *request, op operation, run work) (any, error) {
 	id := q.hostID()
+	writing := op.grant != (linux.Change{})
 	// A mistakenly registered handler cannot upgrade a read-only route,
 	// an unverified POST, or a request for a different node to a write.
-	if id == "" || q.toolHost != id || op.mutation && (!q.toolWrite || op.action == "" || op.resource == "") {
+	if id == "" || q.toolHost != id || writing && (!q.toolWrite || op.action == "" || op.resource == "") {
 		return nil, identity.ErrDenied
 	}
-	if op.mutation && !q.session.Fresh(time.Now()) {
+	if writing && !q.session.Fresh(time.Now()) {
 		return nil, identity.ErrProof
 	}
 	h, err := s.nodes.Host(id)
@@ -48,7 +49,7 @@ func (s *Server) execute(q *request, op operation, run work) (any, error) {
 	if h.Disabled {
 		return nil, inventory.ErrDisabled
 	}
-	if rev := q.r.Header.Get("X-Portal-Revision"); (op.mutation || rev != "") && rev != strconv.FormatUint(h.Revision, 10) {
+	if rev := q.r.Header.Get("X-Portal-Revision"); (writing || rev != "") && rev != strconv.FormatUint(h.Revision, 10) {
 		return nil, store.ErrConflict
 	}
 	var value any
@@ -63,11 +64,7 @@ func (s *Server) execute(q *request, op operation, run work) (any, error) {
 				return err
 			}
 		}
-		var grant linux.Change
-		if op.mutation {
-			grant = linux.Change{Action: op.action, Resource: op.resource}
-		}
-		err := s.nodes.Tools(q.ctx(), id, h.Revision, grant, func(ctx context.Context, c *remote.Tools) error {
+		err := s.nodes.Tools(q.ctx(), id, h.Revision, op.grant, func(ctx context.Context, c *remote.Tools) error {
 			var err error
 			value, err = run(ctx, c, h)
 			return err
@@ -78,7 +75,7 @@ func (s *Server) execute(q *request, op operation, run work) (any, error) {
 				result = "failed"
 			}
 			if auditErr := s.cfg.DB.Audit(q.actor(), op.action, target, result); auditErr != nil {
-				if op.mutation && err == nil {
+				if writing && err == nil {
 					return linux.ErrPartial
 				}
 				return auditErr
@@ -87,7 +84,7 @@ func (s *Server) execute(q *request, op operation, run work) (any, error) {
 		return err
 	}
 	switch {
-	case op.mutation:
+	case writing:
 		err = s.exclusive("mutation:"+id, call)
 	case strings.HasPrefix(op.action, "disk."):
 		err = s.exclusive("scan:"+id, call)
@@ -167,7 +164,7 @@ func (s *Server) modules() {
 		if err := a.Validate(); err != nil {
 			return nil, err
 		}
-		return s.execute(q, mutation(a.Change()), func(_ context.Context, c *remote.Tools, _ inventory.Host) (any, error) {
+		return s.execute(q, mutation(a.Change(q.ip)), func(_ context.Context, c *remote.Tools, _ inventory.Host) (any, error) {
 			return nil, linux.ChangeJail(c, a, q.ip)
 		})
 	})
@@ -287,7 +284,7 @@ func (s *Server) upload(q *request) (any, error) {
 		return nil, errInput
 	}
 	var sum string
-	_, err := s.files(q, p, operation{action: "file.upload", mutation: true}, func(c *remote.Tools) (any, error) {
+	_, err := s.files(q, p, mutation(linux.Change{Action: "file.upload", Resource: p}), func(c *remote.Tools) (any, error) {
 		var err error
 		sum, err = c.Upload(p, q.r.Body, q.r.ContentLength, expected)
 		return nil, err

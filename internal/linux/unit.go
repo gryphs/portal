@@ -77,6 +77,10 @@ func InspectService(r Runner, name string) (UnitDetails, error) {
 	if err != nil {
 		return UnitDetails{}, moduleError(err)
 	}
+	return parseService(data, name)
+}
+
+func parseService(data []byte, name string) (UnitDetails, error) {
 	fields := make(map[string]string)
 	for line := range strings.SplitSeq(string(data), "\n") {
 		if line == "" {

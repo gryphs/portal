@@ -85,7 +85,8 @@ func (s *Server) relay(q *request) (any, error) {
 		}
 		return p
 	}
-	op := operation{action: "file.relay", mutation: true, resource: shortPath(in.Source) + " → " + dest.Name + " [" + dest.ID + "] " + shortPath(in.Destination)}
+	op := mutation(linux.Change{Action: "file.relay", Resource: in.Source})
+	op.resource = shortPath(in.Source) + " → " + dest.Name + " [" + dest.ID + "] " + shortPath(in.Destination)
 	err = s.exclusive("mutation:"+in.Target, func() error {
 		_, err := s.execute(q, op, func(ctx context.Context, src *remote.Tools, _ inventory.Host) (any, error) {
 			grant := linux.Change{Action: "file.relay", Resource: in.Destination}

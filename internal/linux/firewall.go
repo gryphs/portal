@@ -131,6 +131,10 @@ func Firewall(r Runner) (FirewallState, error) {
 	if err != nil {
 		return FirewallState{}, moduleError(err)
 	}
+	return parseFirewall(data)
+}
+
+func parseFirewall(data []byte) (FirewallState, error) {
 	fields := strings.SplitN(string(data), "\x00", 7)
 	if len(fields) < 3 || (fields[1] != "firewalld" && len(fields) != 3) {
 		return FirewallState{}, ErrFormat
@@ -226,7 +230,7 @@ func (a *FirewallChange) validateRule(sshPort int) error {
 }
 
 func (a FirewallChange) Change() Change {
-	return Change{Action: "firewall." + a.Action, Resource: a.Backend + " " + a.Policy + " " + strconv.Itoa(a.Port) + "/" + a.Protocol + " " + a.Source}
+	return Change{Action: "firewall." + a.Action, Resource: a.Backend + " " + a.Policy + " " + strconv.Itoa(a.Port) + "/" + a.Protocol + " " + a.Source, binding: a.Version}
 }
 
 // Reverse the positional encoding at the boundary. Reject any unexpected
@@ -303,17 +307,30 @@ func ChangeFirewall(r Runner, a FirewallChange, sshPort int) error {
 	if err != nil {
 		return err
 	}
-	if state.SSHPort < 1 || state.SSHPort > 65535 {
-		return ErrProtected
-	}
-	if err := a.Validate(state.SSHPort); err != nil {
+	cmd, err := a.resolve(state)
+	if err != nil {
 		return err
 	}
+	_, err = r.Run(cmd)
+	var exit *ExecError
+	if errors.As(err, &exit) && exit.Status == 74 {
+		return ErrPartial
+	}
+	return moduleError(err)
+}
+
+func (a FirewallChange) resolve(state FirewallState) (Command, error) {
+	if state.SSHPort < 1 || state.SSHPort > 65535 {
+		return Command{}, ErrProtected
+	}
+	if err := a.Validate(state.SSHPort); err != nil {
+		return Command{}, err
+	}
 	if state.Backend != a.Backend || state.Version != a.Version {
-		return ErrChanged
+		return Command{}, ErrChanged
 	}
 	if !state.Active {
-		return ErrUnsupported
+		return Command{}, ErrUnsupported
 	}
 	var current FirewallRule
 	for _, rule := range state.Rules {
@@ -324,10 +341,10 @@ func ChangeFirewall(r Runner, a FirewallChange, sshPort int) error {
 	}
 	add := a.Action == "add"
 	if add && current.Runtime && current.Permanent {
-		return ErrExists
+		return Command{}, ErrExists
 	}
 	if !add && current.Port == 0 {
-		return ErrChanged
+		return Command{}, ErrChanged
 	}
 	port := strconv.Itoa(a.Port)
 	var cmd Command
@@ -342,10 +359,5 @@ func ChangeFirewall(r Runner, a FirewallChange, sshPort int) error {
 		}
 		cmd = command(changeFirewalld, state.Zone, port+"/"+a.Protocol, a.Action, flag(current.Runtime != add), flag(current.Permanent != add))
 	}
-	_, err = r.Run(cmd)
-	var exit *ExecError
-	if errors.As(err, &exit) && exit.Status == 74 {
-		return ErrPartial
-	}
-	return moduleError(err)
+	return cmd, nil
 }

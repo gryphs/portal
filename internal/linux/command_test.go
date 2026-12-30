@@ -72,10 +72,10 @@ func TestWritePlans(t *testing.T) {
 		write, read Command
 		change      Change
 	}{
-		{command(serviceChange, "start", "app.service"), command(serviceInfo, "app.service"), Change{"service.start", "app.service"}},
-		{command(jailChange, "maxretry", "5"), command(security), Change{"jail.maxretry", "5"}},
-		{command(changeUFW, "add", "allow", "443", "tcp", "any"), command(firewall), Change{"firewall.add", "ufw allow 443/tcp any"}},
-		{command(changeFirewalld, "public", "53/udp", "remove", "yes", "no"), command(firewall), Change{"firewall.remove", "firewalld allow 53/udp any"}},
+		{command(serviceChange, "start", "app.service"), command(serviceInfo, "app.service"), Change{Action: "service.start", Resource: "app.service"}},
+		{command(jailChange, "maxretry", "5"), command(security), Change{Action: "jail.maxretry", Resource: "5"}},
+		{command(changeUFW, "add", "allow", "443", "tcp", "any"), command(firewall), Change{Action: "firewall.add", Resource: "ufw allow 443/tcp any"}},
+		{command(changeFirewalld, "public", "53/udp", "remove", "yes", "no"), command(firewall), Change{Action: "firewall.remove", Resource: "firewalld allow 53/udp any"}},
 	} {
 		p, err := tc.write.Prepare(10022)
 		if err != nil || p.Change != tc.change || p.Prerequisite != tc.read || p.CacheTTL != 0 ||
@@ -97,5 +97,28 @@ func TestUnknownManagementPathPreventsChange(t *testing.T) {
 	r.data = "192.0.2.1\x00\x00Status for the jail: sshd\x00\x00\x00"
 	if err := ChangeJail(r, JailChange{"banip", "192.0.2.2"}, "unknown"); !errors.Is(err, ErrProtected) || strings.Contains(r.script, "fail2ban-change") {
 		t.Fatal(err)
+	}
+}
+
+func TestConfirmFirewallZoneFlagsAndVersion(t *testing.T) {
+	reply := []byte("22\x00firewalld\x00public\x0080/tcp\x00\x00public zone data")
+	change := FirewallChange{Backend: "firewalld", Action: "add", Version: digest(reply), FirewallRule: FirewallRule{Port: 80, Protocol: "tcp", Source: "any", Policy: "allow"}}
+	grant := change.Change()
+	good := command(changeFirewalld, "public", "80/tcp", "add", "no", "yes")
+	if got, err := good.Confirm(grant, reply, 22); err != nil || got != grant {
+		t.Fatal("did not confirm permanent rule", err)
+	}
+	for _, cmd := range []Command{
+		command(changeFirewalld, "other", "80/tcp", "add", "no", "yes"),
+		command(changeFirewalld, "public", "80/tcp", "add", "yes", "yes"),
+		command(changeFirewalld, "public", "80/tcp", "add", "yes", "no"),
+	} {
+		if _, err := cmd.Confirm(grant, reply, 22); !errors.Is(err, ErrChanged) {
+			t.Fatal("approved different scope", err)
+		}
+	}
+	change.Version = strings.Repeat("0", 64)
+	if _, err := good.Confirm(change.Change(), reply, 22); !errors.Is(err, ErrChanged) {
+		t.Fatal("ignored approved version", err)
 	}
 }

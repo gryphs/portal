@@ -64,6 +64,9 @@ type Runner interface {
 type Change struct {
 	Action   string
 	Resource string
+	// Extra approval data (the firewall version or management address)
+	// must survive dispatch, but never be copied into an audit target.
+	binding string
 }
 
 // Workload is assigned by the catalogue, never by HTTP callers.
@@ -215,7 +218,7 @@ func (c Command) Prepare(sshPort int) (Plan, error) {
 			return Plan{}, err
 		}
 		script, p.Limit, p.Timeout = jailWrite, 4096, 30*time.Second
-		p.Change, p.Prerequisite = change.Change(), command(security)
+		p.Change, p.Prerequisite = change.Change(""), command(security)
 	case firewall:
 		p.Workload = Inspection
 		if n != 0 {
@@ -244,6 +247,53 @@ func (c Command) Prepare(sshPort int) (Plan, error) {
 		p.Input = strings.Join(a[:n], "\n") + "\n"
 	}
 	return p, nil
+}
+
+func (c Command) IsPreflight() bool {
+	return c.op == serviceInfo || c.op == security || c.op == firewall
+}
+
+// Confirm reconstructs the exact change allowed by a successful live read.
+// The transport owns its copy of reply. A tool cannot substitute parsed
+// values, use a stale version, or switch the zone or persistence flags.
+// This only runs for validated write commands, never for ordinary reads.
+func (c Command) Confirm(grant Change, reply []byte, port int) (Change, error) {
+	switch c.op {
+	case serviceChange:
+		a := UnitAction{Action: c.args[0], Name: c.args[1]}
+		unit, err := parseService(reply, a.Name)
+		if err != nil {
+			return Change{}, err
+		}
+		return a.Change(), a.check(unit)
+	case jailChange:
+		a := JailChange{Action: c.args[0], Value: c.args[1]}
+		state, err := parseSecurity(reply)
+		if err != nil {
+			return Change{}, err
+		}
+		return a.Change(grant.binding), a.check(state, grant.binding)
+	case changeUFW, changeFirewalld:
+		a, err := c.firewallWrite(port)
+		if err != nil {
+			return Change{}, err
+		}
+		a.Version = grant.binding
+		state, err := parseFirewall(reply)
+		if err != nil {
+			return Change{}, err
+		}
+		expected, err := a.resolve(state)
+		if err != nil {
+			return Change{}, err
+		}
+		if expected != c {
+			return Change{}, ErrChanged
+		}
+		return a.Change(), nil
+	default:
+		return Change{}, ErrProtected
+	}
 }
 
 func number(s string) uint64 {

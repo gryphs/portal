@@ -21,7 +21,7 @@ func (t *Tools) sftp(ctx context.Context, transfer bool, change linux.Change, fn
 		return ErrBusy
 	}
 	defer t.mu.Unlock()
-	t.previous = linux.Command{}
+	t.previous, t.reply = linux.Command{}, nil
 	if err := t.ctx.Err(); err != nil {
 		return err
 	}
