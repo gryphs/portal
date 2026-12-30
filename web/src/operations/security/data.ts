@@ -15,13 +15,14 @@ export const levelLabel: Record<SecurityLevel,string> = {
 }
 export const checkNames = {
   logins: 'SSH 认证记录', policy: 'SSH 全局策略', units: '已加载服务', enabled: '自启服务与定时器',
-  threads: '线程 CPU', startup: '计划任务与启动脚本', accounts: '本地账号', permissions: '关键路径权限', listeners: '监听地址',
+  threads: '线程 CPU', startup: '计划任务与启动脚本', accounts: '本地账号', groups: '关键用户组', permissions: '关键路径权限', listeners: '监听地址',
 }
 export const coverage = {
   complete: '已检查', partial: '部分可见', missing: '缺少来源', denied: '受限',
   invalid: '读取失败', unverified: '可见性未知', warming: '积累样本',
 }
 export type Check = {id: keyof typeof checkNames; status: keyof typeof coverage; count: number}
+type LoginEvent = { at:string; success:boolean; ip:string; method:string; user?:string }
 export interface Finding {
   rule: string
   level: 'high'|'review'
@@ -30,6 +31,8 @@ export interface Finding {
   count?: number
   pid?: number
   unit?: string
+  login?: LoginEvent
+  cpu?: { tid:number; seconds:number; percent:number }
 }
 export interface Plane extends SecurityRisk { id: PlaneID; checks: Check[]; findings: Finding[] }
 type Attempts = { accepted: number; failed: number }
@@ -37,7 +40,7 @@ export interface Activity extends Attempts {
   source: string
   until: string
   minutes: Attempts[]
-  events: { at:string; success:boolean; ip:string; method:string; user?:string }[]
+  events: LoginEvent[]
   sources: (Attempts & { ip:string })[]
 }
 export interface Assessment extends SecurityRisk { at: string; planes: Plane[]; ssh?: Activity }
@@ -63,11 +66,12 @@ export const failure: Record<string,string> = {
 export const checkNotes: Record<Check['id'],string> = {
   logins: '按节点时间回看 15 分钟。优先读取 journal，必要时改读 auth.log 或 secure，最多取末尾 1,001 行。单个来源失败 5 次提示关注，20 次或连续失败 5 次后成功列为高风险。分散失败满 20 次提示关注，50 次升为高风险。',
   policy: '检查 sshd -T 的 Root 登录、密码认证和空密码选项。特定用户或来源的 Match 规则可能改变实际策略。',
-  units: '核对 systemd 中已加载的服务、主程序位置、单元文件位置及部分安全服务的失败状态。最多 2,048 个服务。',
+  units: '核对 systemd 中已加载的服务、主程序位置、单元文件位置及部分安全服务的失败状态。可疑服务名与主进程持续高 CPU 同时出现时升为高风险。最多 2,048 个服务。',
   enabled: '检查已启用的 systemd 服务和定时器。首次完整采集建立基线，新增项持续提示 30 分钟。',
   threads: '比较同一启动周期、PID、TID 和启动时刻的 CPU 计数。至少两个连续区间都达到单核 80%，累计满 4 分钟才提示。最多 4,096 个线程。',
   startup: '检查 /etc/crontab、/etc/cron.d 和 /etc/rc.local 中的临时路径及下载后直接执行的特征，限 64 个文件、共 1 MiB。不会回传命令内容。',
-  accounts: '检查 /etc/passwd 中的 UID 0、空口令字段与部分系统账号的 shell。新增可交互账号提示 30 分钟。只读本地账号，不读取口令库内容。',
+  accounts: '检查 /etc/passwd 中的 UID 0、空口令字段与部分系统账号的 shell。新增可交互账号提示 30 分钟。系统服务账号异常启用 shell 且近 15 分钟成功登录时升为高风险。只检查本地账号。',
+  groups: '核对 /etc/group 和 /etc/passwd 中 root、sudo、wheel、docker、lxd 的主组和附加组成员。新增成员提示 30 分钟，同一账号近 15 分钟成功登录 SSH 时升为高风险。实际权限取决于节点授权配置。',
   permissions: '检查 /etc 下账号、授权、SSH、系统服务和启动路径的所有者与模式位。只读元数据，未分析 ACL、继承权限或其他路径。',
   listeners: '从 ss 读取 TCP 和 UDP 监听项，最多 2,048 项。核对非回环的敏感端口，新增的非回环监听提示 30 分钟。实际可达性还取决于路由、防火墙和上游策略。',
 }
@@ -106,6 +110,7 @@ export function explain({rule,count,value}:Finding):Rule {
     case 'identity.empty': return ['账号口令字段为空',value||'','核实账号是否锁定、允许的登录方式及 PAM 策略。空字段本身不能证明可免密登录。']
     case 'identity.shell': return ['系统账号配置了登录 shell',value||'','核对系统账号用途、shell 与登录授权。']
     case 'identity.added': return ['新增可交互账号','近 30 分钟首次观察到登录 shell','核查账号创建、shell 变更与近期授权。']
+    case 'identity.group': return ['关键用户组新增成员','近 30 分钟首次观察到属于 '+value+' 组','核查成员变更审批、当前登录和实际授权。组名本身无法确定账号的有效权限。']
     case 'permissions.owner': return ['关键路径属主异常',value||'','确认路径是否应由 root 持有，并对照可信配置清单。']
     case 'permissions.world': return ['关键路径对其他用户可写',value||'','核对所有者和模式位，检查最近的配置变更。']
     case 'permissions.group': return ['关键路径允许组写入',value||'','核实组成员和写权限是否符合预期。']

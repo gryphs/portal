@@ -26,6 +26,7 @@ func sample() linux.ProbeSample {
 		Boot:    "boot", Uptime: 3600, TickRate: 100,
 		Startup: evidence[linux.StartupEvidence](), StartupFiles: 1,
 		Accounts:    evidence(linux.LocalUser{Name: "root", Shell: true}, linux.LocalUser{Name: "private-account", UID: 99}),
+		Groups:      evidence(linux.GroupMember{Group: "sudo", User: "private-account"}),
 		Permissions: evidence(linux.Permission{Path: "/etc/shadow", Mode: 0640}),
 		Listeners:   evidence(linux.Listener{Protocol: "tcp", Address: "127.0.0.1:6379"}, linux.Listener{Protocol: "tcp", Address: "[::1]:2375"}),
 	}
@@ -46,13 +47,13 @@ func TestCoverageAndPrivacy(t *testing.T) {
 	e := new(Evaluator)
 	s := sample()
 	first := e.Evaluate(s, now)
-	if first.Level != Unknown || first.Total != 9 || first.Complete != 8 || first.SSH == nil || first.Planes[2].Checks[0].Status != warming {
+	if first.Level != Unknown || first.Total != 10 || first.Complete != 9 || first.SSH == nil || first.Planes[2].Checks[0].Status != warming {
 		t.Fatal(first)
 	}
 	for i := 1; i < 3; i++ {
 		s.Uptime += Interval.Seconds()
 		a := e.Evaluate(s, now.Add(time.Duration(i)*Interval))
-		if i == 2 && (a.Level != Clear || a.Complete != 9) {
+		if i == 2 && (a.Level != Clear || a.Complete != 10) {
 			t.Fatal(a)
 		}
 	}
@@ -131,7 +132,7 @@ func TestMultiplePlanesAndBoundedFindings(t *testing.T) {
 			t.Error("missing", rule)
 		}
 	}
-	if a.Level != High || a.Complete != 7 || a.High != 10 || a.Review != 10 || find(a, "service.temporary").PID != 15 || a.Planes[1].Review != 3 || a.Planes[4].Review != 2 {
+	if a.Level != High || a.Complete != 8 || a.High != 10 || a.Review != 10 || find(a, "service.temporary").PID != 15 || a.Planes[1].Review != 3 || a.Planes[4].Review != 2 {
 		t.Fatalf("incorrect totals: %+v", a)
 	}
 	for i := range 200 {
@@ -218,5 +219,59 @@ func TestCPURequiresSameThreadAndSustainedIntervals(t *testing.T) {
 				t.Fatal("false positive", a)
 			}
 		})
+	}
+}
+
+func TestGroupChangesAndLoginCorrelation(t *testing.T) {
+	e := new(Evaluator)
+	s := sample()
+	pat := linux.GroupMember{Group: "docker", User: "pat"}
+	s.Logins = evidence(linux.Login{At: now, IP: "192.0.2.4", User: "pat", Success: true})
+	if a := e.Evaluate(s, now); a.High+a.Review != 0 {
+		t.Fatal("first observation flagged")
+	}
+	s.Groups.Items = append(s.Groups.Items, pat)
+	s.Groups.Status = linux.Partial
+	if a := e.Evaluate(s, now.Add(Interval)); a.High+a.Review != 0 {
+		t.Fatal("partial membership changed baseline")
+	}
+	s.Groups.Status = linux.Complete
+	a := e.Evaluate(s, now.Add(2*Interval))
+	f := find(a, "identity.group")
+	if a.High != 1 || f.Level != High || f.Value != "docker" || f.Subject != "pat" || f.Login == nil || f.Login.IP != "192.0.2.4" {
+		t.Fatal("missing correlation", f)
+	}
+	s.Logins.Items[0].User = "Pat"
+	s.Logins.Items = append(s.Logins.Items, linux.Login{At: now, IP: "192.0.2.5", User: "pat", Success: false})
+	next := find(e.Evaluate(s, now.Add(3*Interval)), "identity.group")
+	if next.Login != nil || next.Level != Review || f.Login.User != "pat" {
+		t.Fatal("wrong account, failed event or snapshot mutation", next)
+	}
+	if expired := find(e.Evaluate(s, now.Add(2*Interval+ChangeWindow)), "identity.group"); expired.Rule != "" {
+		t.Fatal("change did not expire", expired)
+	}
+}
+
+func TestHotThreadServiceCorrelation(t *testing.T) {
+	e := new(Evaluator)
+	s := sample()
+	s.Units = evidence(linux.ServiceEvidence{Name: "xmrig.service", State: "active", PID: 4})
+	for i := range 3 {
+		a := e.Evaluate(s, now.Add(time.Duration(i)*Interval))
+		service := find(a, "service.name")
+		system := find(a, "system.cpu")
+		if i < 2 && (service.Level != Review || service.CPU != nil || system.Rule != "") {
+			t.Fatal("premature correlation", service)
+		}
+		if i == 2 && (service.Level != High || service.CPU == nil || *service.CPU != (ThreadLoad{TID: 16, Seconds: 240, Percent: 85}) || system.Unit != "xmrig.service") {
+			t.Fatal("missing matching service", service, system)
+		}
+		s.Threads.Items[0].Ticks += 10200
+		s.Uptime += 120
+	}
+	s.Units.Items[0].PID = 17
+	a := e.Evaluate(s, now.Add(3*Interval))
+	if f := find(a, "service.name"); f.CPU != nil || f.Level != Review || find(a, "system.cpu").Unit != "" {
+		t.Fatal("crossed process identities", f)
 	}
 }

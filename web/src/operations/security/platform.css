@@ -132,6 +132,7 @@
 .finding-title { display: grid; gap: 4px; min-width: 0 }
 .finding-title b { color: var(--fg); font-weight: 550; font-size: 13px }
 .finding-title span { font-size: 12px; color: var(--muted); line-height: 1.65 }
+.finding-title .finding-match { color: var(--aqua) }
 .finding-level { display: inline-flex; gap: 6px; color: var(--signal); align-items: center; font-size: 12px; white-space: nowrap; font-weight: 550 }
 .finding-level .dot { width: 6px; height: 6px }
 .probe-finding bdi { color: var(--body); font-size: 12px; min-width: 0 }
@@ -140,6 +141,7 @@
 .probe-finding[open] summary > .lucide, .probe-check[open] summary > .lucide:last-child { transform: rotate(180deg) }
 .finding-guide { padding: 0 25px 16px 95px; line-height: 1.75; font-size: 12px }
 .finding-guide strong { color: var(--fg); margin-right: 10px }
+.finding-guide p + p { margin-top: 6px }
 .finding-guide .actions:not(:empty) { margin-top: 11px }
 .probe-footnote { color: var(--muted); padding: 14px 20px; border-top: 1px solid var(--hairline); font-size: 12px; line-height: 1.7; display: flex; gap: 8px; align-items: flex-start }
 .probe-footnote .lucide { width: 14px; height: 14px; margin-top: 3px }

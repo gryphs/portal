@@ -16,7 +16,7 @@ import (
 // token, never a substring such as "miner" in an unrelated service.
 var suspiciousName = regexp.MustCompile(`(?i)(^|[-_.@])(xmrig|cpuminer|minerd|kdevtmpfsi|kinsing)([_.@-]|$)`)
 
-func (e *Evaluator) services(p *Plane, s linux.ProbeSample, now time.Time) {
+func (e *Evaluator) services(p *Plane, s linux.ProbeSample, now time.Time, hot map[uint32]*ThreadLoad) {
 	p.check("units", s.Units.Status, len(s.Units.Items))
 	p.check("enabled", s.Enabled.Status, len(s.Enabled.Items))
 	flagged := map[string]bool{}
@@ -35,6 +35,10 @@ func (e *Evaluator) services(p *Plane, s linux.ProbeSample, now time.Time) {
 			f.Rule = "service.failed"
 		default:
 			continue
+		}
+		if u.State == "active" && hot[u.PID] != nil {
+			f.CPU = hot[u.PID]
+			f.Level = High
 		}
 		p.add(f)
 		flagged[u.Name] = true
@@ -60,8 +64,20 @@ func enabledFinding(rule, name string) Finding {
 	return f
 }
 
-func (e *Evaluator) system(p *Plane, s linux.ProbeSample, now time.Time) {
-	e.cpu.observe(p, s, now)
+func (e *Evaluator) system(p *Plane, s linux.ProbeSample, now time.Time) map[uint32]*ThreadLoad {
+	hot := e.cpu.observe(p, s, now)
+	if len(hot) > 0 {
+		for _, u := range s.Units.Items {
+			if u.State != "active" || hot[u.PID] == nil {
+				continue
+			}
+			for i := range p.Findings {
+				if p.Findings[i].PID == u.PID {
+					p.Findings[i].Unit = u.Name
+				}
+			}
+		}
+	}
 	p.check("startup", s.Startup.Status, s.StartupFiles)
 	for _, item := range s.Startup.Items {
 		level := Review
@@ -70,11 +86,32 @@ func (e *Evaluator) system(p *Plane, s linux.ProbeSample, now time.Time) {
 		}
 		p.add(Finding{Rule: "startup." + item.Kind, Level: level, Subject: item.Path, Count: item.Line})
 	}
+	return hot
 }
 
 func (e *Evaluator) identity(p *Plane, s linux.ProbeSample, now time.Time) {
 	p.check("accounts", s.Accounts.Status, len(s.Accounts.Items))
+	p.check("groups", s.Groups.Status, len(s.Groups.Items))
 	p.check("permissions", s.Permissions.Status, len(s.Permissions.Items))
+	// Match only a successful login for the exact account in this window.
+	// This establishes co-occurrence, not the order of login and change.
+	logins := map[string]linux.Login{}
+	if s.Logins.Available() {
+		for _, event := range s.Logins.Items {
+			if event.Success && event.User != "" {
+				logins[event.User] = event
+			}
+		}
+	}
+	addAccount := func(f Finding) {
+		if event, found := logins[f.Subject]; found {
+			f.Login = &event
+			if f.Rule == "identity.group" || f.Rule == "identity.shell" {
+				f.Level = High
+			}
+		}
+		p.add(f)
+	}
 	var shells []string
 	for _, account := range s.Accounts.Items {
 		f := Finding{Level: High, Subject: account.Name, Value: fmt.Sprintf("UID %d", account.UID)}
@@ -93,10 +130,18 @@ func (e *Evaluator) identity(p *Plane, s linux.ProbeSample, now time.Time) {
 		default:
 			continue
 		}
-		p.add(f)
+		addAccount(f)
 	}
 	for _, name := range e.users.changes(now, shells, s.Accounts.Status) {
-		p.add(Finding{Rule: "identity.added", Level: Review, Subject: name})
+		addAccount(Finding{Rule: "identity.added", Level: Review, Subject: name})
+	}
+	var members []string
+	for _, member := range s.Groups.Items {
+		members = append(members, member.Group+" "+member.User)
+	}
+	for _, membership := range e.groups.changes(now, members, s.Groups.Status) {
+		group, user, _ := strings.Cut(membership, " ")
+		addAccount(Finding{Rule: "identity.group", Level: Review, Subject: user, Value: group})
 	}
 	for _, file := range s.Permissions.Items {
 		f := Finding{Subject: file.Path, Value: fmt.Sprintf("%04o · UID %d", file.Mode, file.UID), Level: High}

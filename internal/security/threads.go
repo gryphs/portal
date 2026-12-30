@@ -20,6 +20,14 @@ type thread struct {
 	windows int
 }
 
+// Keep a single representative per process for linking a service clue to
+// the system plane, even if its thread was outside the displayed rows.
+type ThreadLoad struct {
+	TID     uint32  `json:"tid"`
+	Seconds int     `json:"seconds"`
+	Percent float64 `json:"percent"`
+}
+
 type threads struct {
 	boot    string
 	hz      uint64
@@ -34,12 +42,13 @@ type threads struct {
 // last published assessment or the other independently collected baselines.
 func (e *Evaluator) Interrupted() { e.cpu = threads{} }
 
-func (t *threads) observe(p *Plane, s linux.ProbeSample, now time.Time) {
+func (t *threads) observe(p *Plane, s linux.ProbeSample, now time.Time) map[uint32]*ThreadLoad {
+	var hot map[uint32]*ThreadLoad
 	status := s.Threads.Status
 	if !s.Threads.Available() {
 		*t = threads{}
 		p.check("threads", status, 0)
-		return
+		return nil
 	}
 	dt := s.Uptime - t.uptime
 	elapsed := now.Sub(t.at)
@@ -62,8 +71,15 @@ func (t *threads) observe(p *Plane, s linux.ProbeSample, now time.Time) {
 				current.windows = prev.windows + 1
 				seconds := s.Uptime - current.since
 				if current.windows >= 2 && seconds >= hotDuration.Seconds() {
+					if hot == nil {
+						hot = make(map[uint32]*ThreadLoad)
+					}
+					percent := math.Round(min(cpu, 100)*10) / 10
+					if prev := hot[item.PID]; prev == nil || prev.Percent < percent || prev.Percent == percent && prev.TID > item.TID {
+						hot[item.PID] = &ThreadLoad{TID: item.TID, Seconds: int(seconds), Percent: percent}
+					}
 					p.add(Finding{Rule: "system.cpu", Level: Review, Subject: fmt.Sprintf("PID %d · TID %d", item.PID, item.TID),
-						PID: item.PID, Count: int(seconds), Value: fmt.Sprintf("%.1f%%", min(cpu, 100))})
+						PID: item.PID, Count: int(seconds), Value: fmt.Sprintf("%.1f%%", percent)})
 				}
 			}
 		}
@@ -74,4 +90,5 @@ func (t *threads) observe(p *Plane, s linux.ProbeSample, now time.Time) {
 		status = warming
 	}
 	p.check("threads", status, len(next))
+	return hot
 }

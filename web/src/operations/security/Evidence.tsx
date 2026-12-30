@@ -16,15 +16,20 @@ function FindingRow({item:f,plane,node,openLogins}: Target & {item:Finding;plane
   return <details className="probe-finding" data-level={f.level}>
     <summary>
       <span className="finding-level"><i className="dot"/>{levelLabel[f.level]}</span>
-      <span className="finding-title"><b>{title}</b><span>{evidence}</span></span>
+      <span className="finding-title"><b>{title}</b><span>{evidence}</span>
+        {(f.login||f.cpu)&&<span className="finding-match">{f.login?'关联 SSH 成功登录':'关联持续高 CPU'}</span>}
+      </span>
       <bdi dir="ltr" className="mono">{f.subject}</bdi>
       <span className="finding-plane">{label}</span>
       <ChevronDown/>
     </summary>
     <div className="finding-guide">
+      {f.login&&<p><strong>同一账号</strong>{dateTime(f.login.at,true)} 从 <bdi dir="ltr">{f.login.ip}</bdi> 通过 {f.login.method} 登录成功。登录与配置变更的先后顺序仍需核实。</p>}
+      {f.cpu&&<p><strong>同一进程</strong>主进程 PID {f.pid} 的线程 TID {f.cpu.tid} 已持续高负载 {f.cpu.seconds} 秒，最近区间占单核 {f.cpu.percent.toFixed(1)}%。</p>}
       <p><strong>复核建议</strong>{guide}</p>
       <div className="actions">
         {plane==='ssh'&&<Button size="sm" icon={FileClock} onClick={()=>openLogins(['ssh.sequence','ssh.failures','ssh.rootPassword'].includes(f.rule)?f.subject:'')}>查看认证记录</Button>}
+        {f.login&&<Button size="sm" icon={FileClock} onClick={()=>openLogins(f.login?.ip)}>查看同来源认证</Button>}
         {f.unit&&<Button size="sm" icon={ArrowUpRight} onClick={()=>go('services',node,f.unit)}>查看服务</Button>}
         {!!f.pid&&<Button size="sm" icon={ArrowUpRight} onClick={()=>go('processes',node,String(f.pid))}>查看进程</Button>}
         {plane==='network'&&<Button size="sm" icon={ArrowUpRight} onClick={()=>go('firewall',node)}>查看防火墙</Button>}
@@ -53,7 +58,7 @@ function Findings({node,items,selected,clear,openLogins,stale}: Target & {
       <Select label="风险级别" value={level} onChange={v=>{reset();setLevel(v)}} choices={[['','全部级别'],['high','高风险'],['review','需关注']]}/>
     </div>
     {visible.length?<div className="probe-findings">
-      {visible.map(({item,plane})=><FindingRow node={node} item={item} plane={plane} key={item.rule+'-'+item.subject+'-'+(item.count||0)} openLogins={openLogins}/>)}
+      {visible.map(({item,plane})=><FindingRow node={node} item={item} plane={plane} key={[item.rule,item.subject,item.value,item.count].join('/')} openLogins={openLogins}/>)}
     </div>:<Empty icon={incomplete||stale?CircleHelp:SearchCheck} title={title}
       note={stale?'请确认节点连接，等待新一轮探测。':incomplete?'仍有检查项待确认，请查看检查覆盖情况。':'结果只反映当前规则与可见数据。'}/>}
     {pagination}

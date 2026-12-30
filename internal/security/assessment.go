@@ -26,13 +26,15 @@ const (
 // subject may be displayed, but only a separate validated PID or unit can
 // identify a target for a read-only drill-down.
 type Finding struct {
-	Rule    string `json:"rule"`
-	Level   Level  `json:"level"`
-	Subject string `json:"subject"`
-	Value   string `json:"value,omitempty"`
-	Count   int    `json:"count,omitempty"`
-	PID     uint32 `json:"pid,omitempty"`
-	Unit    string `json:"unit,omitempty"`
+	Rule    string       `json:"rule"`
+	Level   Level        `json:"level"`
+	Subject string       `json:"subject"`
+	Value   string       `json:"value,omitempty"`
+	Count   int          `json:"count,omitempty"`
+	PID     uint32       `json:"pid,omitempty"`
+	Unit    string       `json:"unit,omitempty"`
+	Login   *linux.Login `json:"login,omitempty"`
+	CPU     *ThreadLoad  `json:"cpu,omitempty"`
 }
 
 type Check struct {
@@ -70,8 +72,8 @@ type Assessment struct {
 // One evaluator per inventory generation. Only a single probe may update
 // it at once. Returned snapshots never reference mutable baseline data.
 type Evaluator struct {
-	enabled, users, sockets baseline
-	cpu                     threads
+	enabled, users, groups, sockets baseline
+	cpu                             threads
 }
 
 // Retain only the current set and the first observation of each addition.
@@ -146,8 +148,8 @@ func (e *Evaluator) Evaluate(s linux.ProbeSample, now time.Time) *Assessment {
 		{ID: "ssh"}, {ID: "service"}, {ID: "system"}, {ID: "identity"}, {ID: "network"},
 	}}
 	a.SSH = assessSSH(&a.Planes[0], s)
-	e.services(&a.Planes[1], s, now)
-	e.system(&a.Planes[2], s, now)
+	hot := e.system(&a.Planes[2], s, now)
+	e.services(&a.Planes[1], s, now, hot)
 	e.identity(&a.Planes[3], s, now)
 	e.network(&a.Planes[4], s, now)
 	for i := range a.Planes {
