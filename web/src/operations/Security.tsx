@@ -20,7 +20,8 @@ const policies:[keyof Policy,string,string][]=[
 const labels:Record<string,string>={yes:'是',no:'否','prohibit-password':'限非密码方式','without-password':'限非密码方式','forced-commands-only':'仅强制命令'}
 const banTimes:[string,string][]=[['600','10 分钟'],['1800','30 分钟'],['3600','1 小时'],['21600','6 小时'],['86400','1 天']]
 const retries:[string,string][]=['3','5','8','10'].map(t=>[t,t+' 次'])
-type Mode='bantime'|'maxretry'|'banip'|'unbanip'
+type EditMode='bantime'|'maxretry'|'banip'
+type Mode=EditMode|'unbanip'
 const actions:Record<Mode,string>={bantime:'调整封禁时长',maxretry:'调整失败阈值',banip:'封禁 IP',unbanip:'解除封禁'}
 
 function SSHPolicy({value}:{value:Policy}){
@@ -47,7 +48,7 @@ function SSHPolicy({value}:{value:Policy}){
 function JailPanel({node,report,refresh}:Target&{report:Report;refresh:()=>void}){
   const jail=report.fail2ban
   const {me}=useWorkspace()
-  const [dialog,setDialog]=useState<Mode|null>(null)
+  const [dialog,setDialog]=useState<EditMode|null>(null)
   const [value,setValue]=useState('')
   const [expected,setExpected]=useState<string>()
   const [busy,setBusy]=useState(false)
@@ -55,21 +56,23 @@ function JailPanel({node,report,refresh}:Target&{report:Report;refresh:()=>void}
   const [error,setError]=useState('')
   const write=useWrite()
   const {items,reset,pagination}=usePages(jail.banned.filter(ip=>ip.includes(filter.trim())),8)
-  const change=(mode:Mode,ip?:string)=>{
+  const change=(mode:EditMode)=>{
+    if(busy)return
     setDialog(mode)
     setExpected(mode==='bantime'?String(jail.banTime):mode==='maxretry'?String(jail.maxRetry):undefined)
-    setValue(ip||'')
+    setValue('')
     setError('')
   }
-  async function submit(){
-    if(!dialog||busy||!value.trim()||value===expected) return
-    const v=value.trim()
+  async function submit(action:Mode,input:string){
+    const value=input.trim()
+    const before=action==='bantime'||action==='maxretry'?expected:undefined
+    if(busy||!value||value===before)return
     setBusy(true);setError('')
     try{
-      if(!await write(node,'security/jail',{action:dialog,value:v,expected}))return
-      setDialog(null);toast.success(actions[dialog]+' 成功');refresh()
+      if(!await write(node,'security/jail',{action,value,expected:before}))return
+      setDialog(null);toast.success(actions[action]+' 成功');refresh()
     }catch(err){
-      if(needsRefresh(err)){
+      if(action==='unbanip'||needsRefresh(err)){
         toast.error(message(err),{duration:10_000})
         setDialog(null);refresh()
       }else setError(message(err))
@@ -95,18 +98,18 @@ function JailPanel({node,report,refresh}:Target&{report:Report;refresh:()=>void}
           <Button size="sm" icon={Plus} variant="soft" disabled={!jail.hasBanList} onClick={()=>change('banip')}>封禁 IP</Button></div>
         {!jail.hasBanList?<Notice tone="warning">封禁列表不完整，已暂停封禁和解封。</Notice>:items.length?<div className="banned-list">
           {items.map(ip=><div key={ip} className="row"><span className="mono wrap-text">{ip}</span>
-            <Button icon={CircleCheck} size="sm" variant="ghost" onClick={()=>change('unbanip',ip)}>解封</Button></div>)}
+            <Button icon={CircleCheck} size="sm" variant="ghost" disabled={busy} onClick={()=>submit('unbanip',ip)}>解封</Button></div>)}
         </div>:<div className="jail-clean"><Ban/>{filter?'未找到此 IP':'目前没有被封禁的 IP'}</div>}
         {pagination}
         <p className="ops-caption">更改在 Fail2Ban 运行时生效。重启后将重新读取节点配置文件。</p>
       </div>
       {dialog&&<Modal title={actions[dialog]} description={node.name+' · Fail2Ban / sshd'} onClose={()=>setDialog(null)} locked={busy}>
-        <form onSubmit={e=>{e.preventDefault();void submit()}}>
+        <form onSubmit={e=>{e.preventDefault();void submit(dialog,value)}}>
           <div className="form-stack">
             {expected!==undefined&&<p>当前值 · <strong>{dialog==='bantime'?duration(expected):expected+' 次'}</strong></p>}
             <Field label={dialog==='bantime'?'新的封禁时长':dialog==='maxretry'?'新的连续失败次数':'IP 地址'}>
               {dialog==='bantime'||dialog==='maxretry'?<Select label={actions[dialog]} choices={[[ '', '请选择新值' ],...(dialog==='bantime'?banTimes:retries).filter(([id])=>id!==expected)]} value={value} onChange={setValue}/>:
-                <TextInput autoFocus required value={value} readOnly={dialog==='unbanip'} placeholder="输入单个 IPv4 或 IPv6 地址" onChange={e=>setValue(e.target.value)}/>}
+                <TextInput autoFocus required value={value} placeholder="输入单个 IPv4 或 IPv6 地址" onChange={e=>setValue(e.target.value)}/>}
             </Field>
             {dialog==='banip'&&<Notice tone="warning">不能封禁当前客户端或平台连接来源。请确认备用登录方式可用。</Notice>}
             {error&&<Notice tone="error">{error}</Notice>}

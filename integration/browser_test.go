@@ -213,7 +213,7 @@ func TestRedactReport(t *testing.T) {
 
 func commands(i int, name string) sshtest.ExecFunc {
 	var step, userTime atomic.Int64
-	var active, banChanged, ruleRemoved, runtimeOnly atomic.Bool
+	var active, banChanged, unbanned, ruleRemoved, runtimeOnly atomic.Bool
 	active.Store(true)
 	return func(cmd string, in io.Reader, out, _ io.Writer) uint32 {
 		raw, err := io.ReadAll(io.LimitReader(in, 8192))
@@ -313,8 +313,20 @@ PropagatesReloadTo=worker.service
 			if banChanged.Load() {
 				duration = "600"
 			}
-			io.WriteString(out, strings.Join([]string{"127.0.0.1", "permitrootlogin prohibit-password\npasswordauthentication no\npubkeyauthentication yes\npermitemptypasswords no\nmaxauthtries 6\nx11forwarding no\nkbdinteractiveauthentication no", "Status for the jail: sshd\nTotal failed: 42\nTotal banned: 6\nBanned IP list: 192.0.2.123\nbantime: " + duration + "\nmaxretry: 4", "tcp LISTEN 0 512 0.0.0.0:443 0.0.0.0:*\nss\n", "admin pts/0 2026-12-29 12:00", "AppArmor Y"}, "\x00"))
+			banned := "192.0.2.123"
+			if unbanned.Load() {
+				banned = ""
+			}
+			io.WriteString(out, strings.Join([]string{
+				"127.0.0.1",
+				"permitrootlogin prohibit-password\npasswordauthentication no\npubkeyauthentication yes\npermitemptypasswords no\nmaxauthtries 6\nx11forwarding no\nkbdinteractiveauthentication no",
+				"Status for the jail: sshd\nTotal failed: 42\nTotal banned: 6\nBanned IP list: " + banned + "\nbantime: " + duration + "\nmaxretry: 4",
+				"tcp LISTEN 0 512 0.0.0.0:443 0.0.0.0:*\nss\n", "admin pts/0 2026-12-29 12:00", "AppArmor Y",
+			}, "\x00"))
 		case strings.Contains(cmd, "portal:fail2ban-change"):
+			if input == "unbanip\n192.0.2.123\n\n" && unbanned.CompareAndSwap(false, true) {
+				return 0
+			}
 			if input != "bantime\n600\n-1\n" || !banChanged.CompareAndSwap(false, true) {
 				return 75
 			}

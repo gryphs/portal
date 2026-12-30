@@ -590,6 +590,13 @@ async function reviewErrors(page:Page){
   expect(submissions).toBe(2)
 }
 
+async function chooseUpload(page:Page,names:string[]){
+  // The hidden input mounts while the SFTP directory is still loading.
+  // Use the visible button, which waits for a writable target.
+  const [picker]=await Promise.all([page.waitForEvent('filechooser'),button(page,'上传').click()])
+  await picker.setFiles(names.map(name=>({name,mimeType:'text/plain',buffer:Buffer.from(name)})))
+}
+
 async function interruptedUpload(page:Page){
   await nav(page,'文件管理')
   const d=page.getByRole('dialog')
@@ -602,9 +609,7 @@ async function interruptedUpload(page:Page){
     await route.abort('aborted').catch(()=>{})
   })
   try{
-    await page.locator('input[type="file"]').setInputFiles(['active.txt','queued.txt'].map(name=>({
-      name,mimeType:'text/plain',buffer:Buffer.from(name),
-    })))
+    await chooseUpload(page,['active.txt','queued.txt'])
     await button(d,'上传 2 个文件').click()
     await confirmWrite(page,'queued.txt')
     await expect.poll(()=>requests).toEqual(['/active.txt'])
@@ -631,7 +636,7 @@ async function background(page:Page){
     await route.continue()
   })
   const enqueue=async (name:string)=>{
-    await page.locator('input[type="file"]').setInputFiles({name,mimeType:'text/plain',buffer:Buffer.from(name)})
+    await chooseUpload(page,[name])
     await button(d,'上传 1 个文件').click()
     await confirmWrite(page,name)
   }
@@ -674,11 +679,12 @@ async function background(page:Page){
 
 async function modules(page:Page) {
   const d=page.getByRole('dialog')
-  let reauth=0,serviceWrites=0
+  let reauth=0,serviceWrites=0,jailWrites=0
   page.on('request',req=>{
     if(req.method()!=='POST')return
     if(req.url().endsWith('/session/verify'))reauth++
     if(req.url().endsWith('/services'))serviceWrites++
+    if(req.url().endsWith('/security/jail'))jailWrites++
   })
   await nav(page,'系统服务')
   await compact(page,'.unit-table')
@@ -831,6 +837,20 @@ async function modules(page:Page) {
   await button(firewalld,'确认执行').click()
   await expect(page.getByText(/运行时存在，永久配置不存在/)).toBeVisible()
   await expect(firewallRows.filter({hasText:'9001/TCP'})).toContainText('仅运行时')
+  // Selecting a known address opens the single confirmation directly.
+  await page.locator('.switch-node').click()
+  await d.getByText(state.nodes[3].name,{exact:true}).click()
+  await expect(page.locator('.switch-node')).toHaveText(state.nodes[3].name)
+  await nav(page,'安全中心')
+  const unban=button(page,'解封')
+  await unban.click()
+  const revoke=await reviewWrite(page,'fail2ban-client set sshd unbanip 192.0.2.123')
+  await expect(page.locator('.modal')).toHaveCount(1)
+  await expect(revoke.locator('.write-fields')).toContainText('192.0.2.123')
+  expect(jailWrites).toBe(1)
+  await button(revoke,'确认执行').click()
+  await expect(page.getByText('目前没有被封禁的 IP')).toBeVisible()
+  expect(jailWrites).toBe(2)
   expect(reauth).toBe(0)
   await nav(page,'审计日志')
   await button(page,'校验完整性').click()
