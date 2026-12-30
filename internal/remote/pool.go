@@ -239,6 +239,9 @@ func (p *Pool) Tools(ctx context.Context, id string, revision uint64, change lin
 }
 
 func (p *Pool) tools(ctx context.Context, id string, revision uint64, change linux.Change, sampling bool, work Work) error {
+	if change.Access() == "" || sampling && change != (linux.Change{}) {
+		return linux.ErrProtected
+	}
 	return p.lease(ctx, id, revision, change != (linux.Change{}), func(live context.Context, g *group, target Target) error {
 		// Reserve the complete system mutation before any preflight or
 		// reconnect. A write is never queued for automatic execution.

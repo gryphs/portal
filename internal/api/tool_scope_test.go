@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -27,9 +28,13 @@ func TestMisconfiguredToolHandlerCannotGrantWrite(t *testing.T) {
 		{"POST", "/no-proof", hostTool, false},
 		{"POST", "/view", hostView, true},
 		{"POST", "/wrong-host", hostTool, true},
+		{"POST", "/read-with-proof", hostTool, true},
+		{"POST", "/write-no-proof", hostWrite, false},
+		{"GET", "/write-on-get", hostWrite, true},
+		{"POST", "/write-wrong-host", hostWrite, true},
 	} {
 		c.server.route(tc.method+" /api/hosts/{host}"+tc.suffix, tc.permission, tc.proof, time.Second, func(q *request) (any, error) {
-			if tc.suffix == "/wrong-host" {
+			if tc.suffix == "/wrong-host" || tc.suffix == "/write-wrong-host" {
 				q.r.SetPathValue("host", "another")
 			}
 			a := linux.UnitAction{Name: "app.service", Action: "restart"}
@@ -45,5 +50,16 @@ func TestMisconfiguredToolHandlerCannotGrantWrite(t *testing.T) {
 	}
 	if node.Execs.Load() != issued {
 		t.Fatal("rejected operation sent SSH command")
+	}
+}
+
+func TestUncertainWriteOutcome(t *testing.T) {
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, remote.ErrTimeout, remote.ErrLimit, remote.ErrConnect} {
+		if !errors.Is(writeResult(cause, false), cause) || auditOutcome(writeResult(cause, true)) != "uncertain" || describe(writeResult(cause, true)).Code != "uncertain" {
+			t.Fatal("incorrect write status", cause)
+		}
+	}
+	if auditOutcome(writeResult(linux.ErrChanged, true)) != "failed" || auditOutcome(&linux.FirewallMismatch{Runtime: true}) != "partial" {
+		t.Fatal("unexpected precondition or partial status")
 	}
 }

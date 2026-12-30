@@ -29,7 +29,7 @@ func (f auditFilter) match() (func(store.Event) bool, error) {
 		return nil, errInput
 	}
 	switch f.Result {
-	case "", "started", "ok", "denied", "failed":
+	case "", "started", "ok", "denied", "failed", "uncertain", "partial":
 	default:
 		return nil, errInput
 	}

@@ -71,6 +71,41 @@ type Change struct {
 	binding string
 }
 
+// Access describes the effect on the managed node, independent of HTTP
+// method, workload, audit logging, or the presence of a request body.
+type Access string
+
+const (
+	Read  Access = "read"
+	Write Access = "write"
+)
+
+// Access is also checked for SFTP, where no shell Command is involved.
+// A relay is a single approved change with a scoped read on its source.
+func (c Change) Access() Access {
+	if c == (Change{}) {
+		return Read
+	}
+	if c.Resource == "" {
+		return ""
+	}
+	switch c.Action {
+	case "service.start", "service.stop", "service.restart", "service.reload", "service.enable", "service.disable",
+		"jail.banip", "jail.unbanip", "jail.bantime", "jail.maxretry",
+		"firewall.add", "firewall.remove",
+		"file.mkdir", "file.create", "file.edit", "file.chmod", "file.rename", "file.delete", "file.upload":
+		return Write
+	case "file.relay":
+		if strings.HasPrefix(c.binding, "from:") {
+			return Read
+		}
+		if strings.HasPrefix(c.binding, "to:") {
+			return Write
+		}
+	}
+	return ""
+}
+
 // Workload is assigned by the catalogue, never by HTTP callers.
 type Workload uint8
 
@@ -85,6 +120,7 @@ const (
 // Plan contains wire data and hard limits derived solely from the catalogue.
 // A write must follow its live prerequisite on the same connection.
 type Plan struct {
+	Access       Access
 	Workload     Workload
 	Script       string
 	Input        string
@@ -125,7 +161,8 @@ type definition struct {
 	plan Plan
 }
 
-func fixed(argc int, script string, plan Plan) definition {
+func fixed(access Access, argc int, script string, plan Plan) definition {
+	plan.Access = access
 	if plan.Timeout == 0 {
 		plan.Timeout = 25 * time.Second
 	}
@@ -137,21 +174,21 @@ func fixed(argc int, script string, plan Plan) definition {
 }
 
 var catalogue = [opcodeCount]definition{
-	metrics:         fixed(2, sampleScript, Plan{Workload: Sample, Timeout: 15 * time.Second}),
-	services:        fixed(0, systemdCheck+serviceList, Plan{Workload: Query, Limit: 4 << 20, CacheTTL: 2 * time.Second}),
-	serviceInfo:     fixed(1, systemdCheck+serviceDetails, Plan{Workload: Query, Limit: 256 << 10, CacheTTL: time.Second}),
-	serviceChange:   fixed(2, systemdCheck+serviceWrite, Plan{Workload: Mutation, Limit: 64 << 10, Timeout: 90 * time.Second}),
-	processes:       fixed(0, processList, Plan{Workload: Query, Limit: 4 << 20, CacheTTL: time.Second}),
-	processInfo:     fixed(1, processDetail, Plan{Workload: Query, Limit: 16 << 10, Timeout: 15 * time.Second}),
-	systemLog:       fixed(2, fileLogScript, Plan{Workload: Inspection, Limit: 4 << 20, Timeout: 30 * time.Second}),
-	journal:         fixed(5, journalScript, Plan{Workload: Inspection, Limit: 4 << 20, Timeout: 30 * time.Second}),
-	diskUsage:       fixed(1, duScript, Plan{Workload: Scan, Limit: 8 << 20, Timeout: 65 * time.Second}),
-	largeFiles:      fixed(2, largeScript, Plan{Workload: Scan, Limit: 8 << 20, Timeout: 65 * time.Second}),
-	security:        fixed(0, securityScript, Plan{Workload: Inspection}),
-	jailChange:      fixed(3, jailWrite, Plan{Workload: Mutation, Limit: 4096, Timeout: 30 * time.Second}),
-	firewall:        fixed(0, firewallRead, Plan{Workload: Inspection}),
-	changeUFW:       fixed(6, ufwChange, Plan{Workload: Mutation, Limit: 64 << 10, Timeout: 40 * time.Second}),
-	changeFirewalld: fixed(5, firewalldChange, Plan{Workload: Mutation, Limit: 64 << 10, Timeout: 40 * time.Second}),
+	metrics:         fixed(Read, 2, sampleScript, Plan{Workload: Sample, Timeout: 15 * time.Second}),
+	services:        fixed(Read, 0, systemdCheck+serviceList, Plan{Workload: Query, Limit: 4 << 20, CacheTTL: 2 * time.Second}),
+	serviceInfo:     fixed(Read, 1, systemdCheck+serviceDetails, Plan{Workload: Query, Limit: 256 << 10, CacheTTL: time.Second}),
+	serviceChange:   fixed(Write, 2, systemdCheck+serviceWrite, Plan{Workload: Mutation, Limit: 64 << 10, Timeout: 90 * time.Second}),
+	processes:       fixed(Read, 0, processList, Plan{Workload: Query, Limit: 4 << 20, CacheTTL: time.Second}),
+	processInfo:     fixed(Read, 1, processDetail, Plan{Workload: Query, Limit: 16 << 10, Timeout: 15 * time.Second}),
+	systemLog:       fixed(Read, 2, fileLogScript, Plan{Workload: Inspection, Limit: 4 << 20, Timeout: 30 * time.Second}),
+	journal:         fixed(Read, 5, journalScript, Plan{Workload: Inspection, Limit: 4 << 20, Timeout: 30 * time.Second}),
+	diskUsage:       fixed(Read, 1, duScript, Plan{Workload: Scan, Limit: 8 << 20, Timeout: 65 * time.Second}),
+	largeFiles:      fixed(Read, 2, largeScript, Plan{Workload: Scan, Limit: 8 << 20, Timeout: 65 * time.Second}),
+	security:        fixed(Read, 0, securityScript, Plan{Workload: Inspection}),
+	jailChange:      fixed(Write, 3, jailWrite, Plan{Workload: Mutation, Limit: 4096, Timeout: 30 * time.Second}),
+	firewall:        fixed(Read, 0, firewallRead, Plan{Workload: Inspection}),
+	changeUFW:       fixed(Write, 6, ufwChange, Plan{Workload: Mutation, Limit: 64 << 10, Timeout: 40 * time.Second}),
+	changeFirewalld: fixed(Write, 5, firewalldChange, Plan{Workload: Mutation, Limit: 64 << 10, Timeout: 40 * time.Second}),
 }
 
 func decimal(s string, low, high int64) bool {
@@ -236,8 +273,19 @@ func (c Command) Prepare(sshPort int) (Plan, error) {
 	default:
 		return Plan{}, ErrInput
 	}
-	write := p.Workload == Mutation
-	if write != (p.Change != Change{}) || write != p.Prerequisite.IsPreflight() || write && p.CacheTTL != 0 {
+	if p.Change.Access() != p.Access || p.Script == "" {
+		return Plan{}, ErrProtected
+	}
+	switch p.Access {
+	case Read:
+		if p.Workload < Query || p.Workload > Scan || p.Change != (Change{}) || p.Prerequisite != (Command{}) {
+			return Plan{}, ErrProtected
+		}
+	case Write:
+		if p.Workload != Mutation || !p.Prerequisite.IsPreflight() || p.CacheTTL != 0 {
+			return Plan{}, ErrProtected
+		}
+	default:
 		return Plan{}, ErrProtected
 	}
 	if n != 0 {

@@ -87,6 +87,7 @@ func (s *Server) relay(q *request) (any, error) {
 	}
 	source, destination := linux.RelayChanges(in.Source, in.Destination, in.Version)
 	op := mutation(source)
+	op.destination, op.destinationRevision = dest.ID, dest.Revision
 	op.resource = shortPath(in.Source) + " → " + dest.Name + " [" + dest.ID + "] " + shortPath(in.Destination)
 	err = s.exclusive("mutation:"+in.Target, func() error {
 		_, err := s.execute(q, op, func(ctx context.Context, src *remote.Tools, _ inventory.Host) (any, error) {

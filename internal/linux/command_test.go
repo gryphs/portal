@@ -155,8 +155,12 @@ func TestCatalogueIntegrity(t *testing.T) {
 	for _, tc := range cases {
 		c := tc.cmd
 		seen[c.op] = true
+		access := Read
+		if tc.class == Mutation {
+			access = Write
+		}
 		p, err := c.Prepare(22)
-		if err != nil || p.Script != program(tc.source, c.argc) || p.Workload != tc.class || p.CacheTTL != tc.ttl ||
+		if err != nil || p.Access != access || p.Change.Access() != access || p.Script != program(tc.source, c.argc) || p.Workload != tc.class || p.CacheTTL != tc.ttl ||
 			p.Limit < 1 || p.Limit > 8<<20 || p.Timeout <= 0 || p.Timeout > 90*time.Second ||
 			strings.Count(p.Input, "\n") != c.argc || (tc.class == Mutation) != (p.Change != Change{}) {
 			t.Errorf("unsafe command definition %d: %v", c.op, err)
@@ -178,5 +182,22 @@ func TestCatalogueIntegrity(t *testing.T) {
 	}
 	if len(seen) != int(opcodeCount)-1 {
 		t.Fatal("incomplete command coverage")
+	}
+}
+
+func TestChangeAccess(t *testing.T) {
+	for _, action := range []string{"mkdir", "create", "edit", "delete", "rename", "chmod"} {
+		if (FileChange{Action: action, Path: "/example"}).Change().Access() != Write {
+			t.Fatal("unclassified file operation", action)
+		}
+	}
+	source, dest := RelayChanges("/src", "/dest", strings.Repeat("a", 64))
+	if source.Access() != Read || dest.Access() != Write || UploadChange("/path", 1, "").Access() != Write {
+		t.Fatal("transfer directions")
+	}
+	for _, unknown := range []Change{{Action: "file.relay", Resource: "/path"}, {Action: "file.other", Resource: "/path"}, {Action: "service.kill", Resource: "svc.service"}, {Resource: "unknown"}} {
+		if unknown.Access() != "" {
+			t.Fatal("unclassified grant accepted")
+		}
 	}
 }

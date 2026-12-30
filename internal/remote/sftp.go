@@ -13,8 +13,8 @@ import (
 
 // Each operation gets a separate protocol budget, handle namespace and
 // cancellation boundary, even for two transfers on the same SSH transport.
-func (t *Tools) sftp(ctx context.Context, transfer bool, change linux.Change, fn func(*sftp.Client) error) error {
-	if t.leaseState == nil {
+func (t *Tools) sftp(ctx context.Context, access linux.Access, transfer bool, change linux.Change, fn func(*sftp.Client) error) error {
+	if t == nil || t.leaseState == nil || (access != linux.Read && access != linux.Write) || access != change.Access() {
 		return linux.ErrProtected
 	}
 	if !t.mu.TryLock() {
@@ -35,7 +35,7 @@ func (t *Tools) sftp(ctx context.Context, transfer bool, change linux.Change, fn
 		limit += linux.MaxTransfer
 		timeout = 15 * time.Minute
 		kind = fileTransfer
-	} else if change != (linux.Change{}) {
+	} else if access == linux.Write {
 		kind = fileWrite
 	}
 	slot, err := t.link.pool.limits.admit(t.link.target.Network(), kind)
@@ -77,12 +77,15 @@ func (t *Tools) sftp(ctx context.Context, transfer bool, change linux.Change, fn
 		if !setup.Stop() || live.Err() != nil {
 			return ErrTimeout
 		}
+		if access == linux.Write {
+			t.started.Store(true)
+		}
 		return fn(client)
 	})
 }
 
 func (t *Tools) Directory(path string) (d linux.Directory, err error) {
-	err = t.sftp(t.ctx, false, linux.Change{}, func(c *sftp.Client) error {
+	err = t.sftp(t.ctx, linux.Read, false, linux.Change{}, func(c *sftp.Client) error {
 		var e error
 		d, e = linux.DirectoryList(t.ctx, c, path)
 		return e
@@ -91,9 +94,21 @@ func (t *Tools) Directory(path string) (d linux.Directory, err error) {
 }
 
 func (t *Tools) ReadText(path string) (file linux.TextFile, err error) {
-	err = t.sftp(t.ctx, false, linux.Change{}, func(c *sftp.Client) error {
+	err = t.sftp(t.ctx, linux.Read, false, linux.Change{}, func(c *sftp.Client) error {
 		var e error
 		file, e = linux.ReadText(c, path)
+		return e
+	})
+	return
+}
+
+func (t *Tools) InspectFileChange(a linux.FileChange) (info linux.FileInfo, err error) {
+	if err := a.Validate(); err != nil {
+		return info, err
+	}
+	err = t.sftp(t.ctx, linux.Read, false, linux.Change{}, func(c *sftp.Client) error {
+		var e error
+		info, e = linux.InspectFileChange(c, a)
 		return e
 	})
 	return
@@ -103,11 +118,11 @@ func (t *Tools) ChangeFile(a linux.FileChange) error {
 	if err := a.Validate(); err != nil {
 		return err
 	}
-	return t.sftp(t.ctx, false, a.Change(), func(c *sftp.Client) error { return linux.ChangeFile(c, a) })
+	return t.sftp(t.ctx, linux.Write, false, a.Change(), func(c *sftp.Client) error { return linux.ChangeFile(c, a) })
 }
 
 func (t *Tools) Upload(path string, r io.Reader, size int64, expected string) (sum string, err error) {
-	err = t.sftp(t.ctx, true, linux.UploadChange(path, size, expected), func(c *sftp.Client) error {
+	err = t.sftp(t.ctx, linux.Write, true, linux.UploadChange(path, size, expected), func(c *sftp.Client) error {
 		var e error
 		sum, e = linux.UploadVerified(t.ctx, c, path, r, size, expected)
 		return e
@@ -116,7 +131,7 @@ func (t *Tools) Upload(path string, r io.Reader, size int64, expected string) (s
 }
 
 func (t *Tools) Checksum(path, version string) (sum linux.Checksum, err error) {
-	err = t.sftp(t.ctx, true, linux.Change{}, func(c *sftp.Client) error {
+	err = t.sftp(t.ctx, linux.Read, true, linux.Change{}, func(c *sftp.Client) error {
 		var e error
 		sum, e = linux.FileChecksum(t.ctx, c, path, version)
 		return e
@@ -125,7 +140,7 @@ func (t *Tools) Checksum(path, version string) (sum linux.Checksum, err error) {
 }
 
 func (t *Tools) Download(path string, write func(linux.FileInfo, io.Reader) error) error {
-	return t.sftp(t.ctx, true, linux.Change{}, func(c *sftp.Client) error { return linux.Download(c, path, write) })
+	return t.sftp(t.ctx, linux.Read, true, linux.Change{}, func(c *sftp.Client) error { return linux.Download(c, path, write) })
 }
 
 // Relay binds both channels to both leases. Revoking either host must
@@ -142,8 +157,9 @@ func (t *Tools) Relay(dst *Tools, from, to, version string, report linux.RelayPr
 	if t.change != srcGrant || dst.change != dstGrant {
 		return "", linux.ErrProtected
 	}
-	err = t.sftp(ctx, true, srcGrant, func(source *sftp.Client) error {
-		return dst.sftp(ctx, true, dstGrant, func(dest *sftp.Client) error {
+	err = t.sftp(ctx, linux.Read, true, srcGrant, func(source *sftp.Client) error {
+		return dst.sftp(ctx, linux.Write, true, dstGrant, func(dest *sftp.Client) error {
+			t.started.Store(true) // The destination may now have received a write.
 			var e error
 			sum, e = linux.Relay(ctx, source, dest, from, to, version, report)
 			return e

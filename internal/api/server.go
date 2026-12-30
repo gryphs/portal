@@ -16,6 +16,7 @@ import (
 
 	"portal/internal/identity"
 	"portal/internal/inventory"
+	"portal/internal/linux"
 	"portal/internal/monitor"
 	"portal/internal/remote"
 	"portal/internal/store"
@@ -188,16 +189,17 @@ const (
 	hostView
 	hostOperate
 	hostTool
+	hostWrite
 )
 
 type request struct {
-	w         http.ResponseWriter
-	r         *http.Request
-	session   identity.Session
-	ip        string
-	sent      bool
-	toolHost  string
-	toolWrite bool
+	w          http.ResponseWriter
+	r          *http.Request
+	session    identity.Session
+	ip         string
+	sent       bool
+	toolHost   string
+	toolAccess linux.Access
 }
 
 func (q *request) actor() store.Actor   { return store.Actor{Name: q.session.User, IP: q.ip} }
@@ -263,7 +265,7 @@ func (s *Server) authorize(q *request, p permission, proof bool) error {
 		if !user.CanSee(q.hostID()) {
 			return identity.ErrDenied
 		}
-	case hostOperate, hostTool:
+	case hostOperate, hostTool, hostWrite:
 		if !user.CanOperate(q.hostID()) {
 			return identity.ErrDenied
 		}
@@ -271,9 +273,16 @@ func (s *Server) authorize(q *request, p permission, proof bool) error {
 	if proof && !session.Fresh(time.Now()) {
 		return identity.ErrProof
 	}
-	if p == hostTool {
+	switch p {
+	case hostTool:
 		q.toolHost = q.hostID()
-		q.toolWrite = proof && q.r.Method == http.MethodPost
+		q.toolAccess = linux.Read
+	case hostWrite:
+		if !proof || q.r.Method != http.MethodPost {
+			return identity.ErrDenied
+		}
+		q.toolHost = q.hostID()
+		q.toolAccess = linux.Write
 	}
 	return nil
 }
@@ -290,7 +299,7 @@ func (s *Server) route(pattern string, p permission, proof bool, timeout time.Du
 			reject(w, err)
 			return
 		}
-		if p == hostTool || pattern == "POST /api/hosts/probe" {
+		if p == hostTool || p == hostWrite || pattern == "POST /api/hosts/probe" {
 			release, err := s.nodes.BeginToolRequest(q.session.Profile.ID)
 			if err != nil {
 				reject(w, err)

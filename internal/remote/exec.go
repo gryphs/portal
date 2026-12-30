@@ -33,10 +33,15 @@ type leaseState struct {
 	previous       linux.Command
 	reply          []byte
 	written        bool
+	started        atomic.Bool
 	sampleReserved bool
 }
 
 type Work func(context.Context, *Tools) error
+
+// WriteStarted distinguishes loss of a preflight from loss of the result
+// after starting an approved command or an SFTP mutation.
+func (t *Tools) WriteStarted() bool { return t.started.Load() }
 
 func (t *Tools) authorize(change linux.Change) error {
 	if err := t.ctx.Err(); err != nil {
@@ -68,7 +73,7 @@ func (t *Tools) Run(command linux.Command) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if plan.Change != (linux.Change{}) {
+	if plan.Access == linux.Write {
 		if previous != plan.Prerequisite || plan.Change.Action != t.change.Action || plan.Change.Resource != t.change.Resource || t.written {
 			return nil, linux.ErrProtected
 		}
@@ -79,11 +84,14 @@ func (t *Tools) Run(command linux.Command) ([]byte, error) {
 		if err := t.authorize(confirmed); err != nil {
 			return nil, err
 		}
-		return t.link.dispatch(t.ctx, plan)
+		return t.link.dispatch(t.ctx, plan, t.leaseState)
+	}
+	if plan.Access != linux.Read {
+		return nil, linux.ErrProtected
 	}
 	if plan.Workload == linux.Sample && t.sampleReserved {
 		t.sampleReserved = false
-		return t.link.dispatch(t.ctx, plan)
+		return t.link.dispatch(t.ctx, plan, nil)
 	}
 	// Never share or reuse a write prerequisite. Commit a cached read only
 	// after the application has validated the result.
@@ -124,7 +132,7 @@ func (l *link) execute(parent context.Context, plan linux.Plan) ([]byte, error) 
 		return nil, err
 	}
 	// Each actual read (including a live preflight) needs a permit.
-	if plan.Change != (linux.Change{}) {
+	if plan.Access != linux.Read || plan.Change != (linux.Change{}) {
 		return nil, linux.ErrProtected
 	}
 	var kind activity
@@ -145,10 +153,13 @@ func (l *link) execute(parent context.Context, plan linux.Plan) ([]byte, error) 
 		return nil, err
 	}
 	defer slot.release()
-	return l.dispatch(parent, plan)
+	return l.dispatch(parent, plan, nil)
 }
 
-func (l *link) dispatch(parent context.Context, plan linux.Plan) ([]byte, error) {
+func (l *link) dispatch(parent context.Context, plan linux.Plan, write *leaseState) ([]byte, error) {
+	if write == nil && plan.Access != linux.Read || write != nil && (plan.Access != linux.Write || !write.written) {
+		return nil, linux.ErrProtected
+	}
 	ctx, stop := context.WithTimeout(parent, plan.Timeout)
 	defer stop()
 	var out bytes.Buffer
@@ -158,6 +169,9 @@ func (l *link) dispatch(parent context.Context, plan linux.Plan) ([]byte, error)
 		}
 		s.Stdout = &boundedOutput{&out, plan.Limit, cancel}
 		s.Stderr = &boundedOutput{io.Discard, stderrLimit, cancel}
+		if write != nil {
+			write.started.Store(true)
+		}
 		if err := s.Run(plan.Script); err != nil {
 			var exit *ssh.ExitError
 			if errors.As(err, &exit) {

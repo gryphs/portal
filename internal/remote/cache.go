@@ -61,6 +61,9 @@ func (c *responses) invalidate(writing bool) {
 }
 
 func (l *link) query(ctx context.Context, key linux.Command, plan linux.Plan) ([]byte, *read, error) {
+	if plan.Access != linux.Read || plan.Change != (linux.Change{}) || plan.CacheTTL <= 0 {
+		return nil, nil, linux.ErrProtected
+	}
 	c := &l.cache
 	c.mu.Lock()
 	if c.writing {

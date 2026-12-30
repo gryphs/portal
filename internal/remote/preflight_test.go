@@ -8,8 +8,32 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pkg/sftp"
+
 	"portal/internal/linux"
 )
+
+func TestDenyMismatchedSFTPAccessBeforeChannelOpen(t *testing.T) {
+	p, _, node := testPool(t, nil)
+	change := linux.FileChange{Action: "create", Path: "/example"}.Change()
+	err := p.Tools(t.Context(), "a", 1, change, func(ctx context.Context, c *Tools) error {
+		for _, tc := range []struct {
+			access linux.Access
+			grant  linux.Change
+		}{{linux.Read, change}, {linux.Write, linux.Change{}}, {"", linux.Change{}}, {"", change}} {
+			if err := c.sftp(ctx, tc.access, false, tc.grant, func(*sftp.Client) error {
+				t.Fatal("reached SFTP")
+				return nil
+			}); !errors.Is(err, linux.ErrProtected) || c.WriteStarted() {
+				t.Fatal(err)
+			}
+		}
+		return nil
+	})
+	if err != nil || node.Subsystems.Load() != 0 {
+		t.Fatal(err)
+	}
+}
 
 // Model a tool accidentally changing its copy of a live response, e.g.
 // while redacting before presentation. The lease must retain independent

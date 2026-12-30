@@ -24,11 +24,11 @@ const labels:Record<string,string>={
   'file.checksum':'校验文件','file.relay':'跨节点复制','file.download':'下载文件','file.upload':'上传文件','jail.banip':'封禁 IP','jail.unbanip':'解除封禁','jail.maxretry':'调整失败阈值','jail.bantime':'调整封禁时长',
   'firewall.add':'添加入站规则','firewall.remove':'移除入站规则',
 }
-const results:Record<string,string>={ok:'成功',started:'开始',denied:'拒绝',failed:'失败'}
+const results:Record<string,string>={ok:'成功',started:'开始',denied:'拒绝',failed:'失败',uncertain:'结果待核实',partial:'未完全生效'}
 const label=(e:AuditEvent)=>labels[e.action]||e.action
 type Page={events:AuditEvent[];more:boolean}
 function Outcome({value}:{value:string}){
-  return <Flag tone={value==='denied'?'warning':value==='failed'?'error':value==='ok'?'success':'info'} dot>{results[value]||value}</Flag>
+  return <Flag tone={['denied','uncertain','partial'].includes(value)?'warning':value==='failed'?'error':value==='ok'?'success':'info'} dot>{results[value]||value}</Flag>
 }
 function Detail({event:e,close}:{event:AuditEvent;close:()=>void}){
   return <Modal title={'事件 #'+e.seq} description={e.at} wide onClose={close}>
