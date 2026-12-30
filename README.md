@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/gryphs/portal/releases/tag/v1.1.0"><strong>下载 v1.1.0</strong></a> ·
+  <a href="https://github.com/gryphs/portal/releases/tag/v1.2.0"><strong>下载 v1.2.0</strong></a> ·
   <a href="#安装与运行">安装</a> ·
   <a href="docs/PREVIEW.md">截图导览</a> ·
   <a href="#文档索引">手册</a>
@@ -29,14 +29,14 @@
 - **子服务器**需要已有 SSH 服务和可登录账号。交互终端需要 PTY，文件管理需要 SFTP 子系统。其他功能见[节点适配范围](docs/OPERATIONS.md#节点适配范围)。
 - **安装系统服务**需要 root 权限及正在运行的 systemd 247 或更高版本。无 systemd 时使用[前台模式](#本机试用)。
 
-Go 程序内嵌 React 控制台、字体、文件校验模块和本地数据库引擎。运行平台无需另外安装 Node.js、数据库、Web 服务器、SSH 客户端或容器。**首次运行会创建持久数据和密钥，请保管好它们。**
+Go 程序内嵌 React 控制台、字体、终端解压和文件校验模块，以及本地数据库引擎。运行平台无需另外安装 Node.js、数据库、Web 服务器、SSH 客户端或容器。**首次运行会创建持久数据和密钥，请保管好它们。**
 
 ### 下载与校验
 
-在 [v1.1.0 发布页](https://github.com/gryphs/portal/releases/tag/v1.1.0) 下载 [portal](https://github.com/gryphs/portal/releases/download/v1.1.0/portal) 和 [portal.sha256](https://github.com/gryphs/portal/releases/download/v1.1.0/portal.sha256)，放在同一空目录。也可在已登录 GitHub CLI 的机器上执行以下命令。
+在 [v1.2.0 发布页](https://github.com/gryphs/portal/releases/tag/v1.2.0) 下载 [portal](https://github.com/gryphs/portal/releases/download/v1.2.0/portal) 和 [portal.sha256](https://github.com/gryphs/portal/releases/download/v1.2.0/portal.sha256)，放在同一空目录。也可在已登录 GitHub CLI 的机器上执行以下命令。
 
 ```sh
-gh release download v1.1.0 \
+gh release download v1.2.0 \
   --repo gryphs/portal \
   --pattern portal \
   --pattern portal.sha256
@@ -48,10 +48,10 @@ gh release download v1.1.0 \
 sha256sum -c portal.sha256
 ```
 
-确认显示 `portal: OK`，并通过可信渠道核对预期摘要。校验不符时停止安装。v1.1.0 的 Linux amd64 程序约 21.2 MiB，SHA-256 如下。
+确认显示 `portal: OK`，并通过可信渠道核对预期摘要。校验不符时停止安装。v1.2.0 的 Linux amd64 程序约 21.7 MiB，SHA-256 如下。
 
 ```text
-0ad0f81255a84f15782ce72967e7a7e9d5b3eb85f0ea735b6071475ad544c029
+c0d03bd140375a69e9246742924db88ea5be0499019a981bd0f74b6b3acc9806
 ```
 
 ```sh
@@ -61,13 +61,15 @@ chmod 0755 ./portal
 
 ### 已安装实例升级与域名访问
 
-先[备份并校验](docs/RECOVERY.md#备份)。在受管目录外用刚下载的新版程序升级，把 `portal.example.com` 替换成实际域名。升级会中断管理会话、终端和传输，保留原监听 IP、网段和服务启停状态。只升级程序可省略域名参数。
+先[备份并校验](docs/RECOVERY.md#备份)，安排维护窗口。升级会中断管理会话、终端和传输。在受管目录外运行刚下载的程序，以下命令保留原监听 IP、网段、代理域名和服务启停状态。
 
 ```sh
-sudo ./portal upgrade --proxy-domain=portal.example.com
+sudo ./portal upgrade
 ```
 
-Portal 始终监听 `127.0.0.1:11888`。同机代理用域名证书提供 HTTPS 443，保留外部 Host 和 Origin，转发 WebSocket 升级请求，回源到 **`https://127.0.0.1:11888`**。直连网段限制不会筛选代理背后的浏览器，请在代理处限制来源。[查看 Nginx 配置、证书与多域名示例](docs/DEPLOYMENT.md#本机反向代理)
+升级到 1.2.0 后重新登录，打开 SSH 终端即可使用[弱网优化](docs/TERMINAL.md#弱网操作)，无需修改代理或子服务器配置。
+
+如需在升级时设置域名，可加上 `--proxy-domain=portal.example.com`，请替换为实际域名。Portal 始终监听 `127.0.0.1:11888`。同机代理用域名证书提供 HTTPS 443，保留外部 Host 和 Origin，转发 WebSocket 升级请求，回源到 **`https://127.0.0.1:11888`**。直连网段限制不会筛选代理背后的浏览器，请在代理处限制来源。[查看 Nginx 配置、证书与多域名示例](docs/DEPLOYMENT.md#本机反向代理)
 
 首次安装只需域名入口时，可用 `sudo ./portal install --bind=127.0.0.1 --proxy-domain=portal.example.com`。如需保留直连，按下文指定管理网 IP 和网段，再加上域名参数。
 
@@ -149,7 +151,7 @@ sudo /usr/local/bin/portal health \
 
 **常用快捷键**　`Alt + T` 新建连接，`Alt + Shift + P` 切换终端，`Alt + Shift + G` 搜索全部终端输出，`Alt + Shift + E` 打开文件侧栏。默认断线保护允许原页面在网络中断后最多 45 秒内尝试续接原 PTY。输入不会重放。刷新页面或平台重启后需要新建连接。
 
-**弱网操作（源码版）**　点击窗格底部的波形图标查看往返延迟、抖动和压缩节省量。回显慢时按 `Alt + Shift + I` 本地编辑单行，核对目标后一次填入，不附带回车。详见[弱网操作说明](docs/TERMINAL.md#弱网操作)。
+**弱网操作**　点击窗格底部的波形图标查看往返延迟、抖动和压缩节省量。回显慢时按 `Alt + Shift + I` 本地编辑单行，核对目标后一次填入，不附带回车。编辑框会明文显示文字，请勿在此输入密码或令牌。详见[弱网操作说明](docs/TERMINAL.md#弱网操作)。
 
 ### 界面预览
 
@@ -218,11 +220,11 @@ Portal 面向一个受信管理域。平台主机能使用所有已登记的凭�
 
 ```sh
 gh repo clone gryphs/portal -- \
-  --branch v1.1.0 --depth 1
+  --branch v1.2.0 --depth 1
 cd portal
-make build VERSION=1.1.0 ARCH=amd64
+make build VERSION=1.2.0 ARCH=amd64
 ./bin/portal version
-make verify-binary VERSION=1.1.0 \
+make verify-binary VERSION=1.2.0 \
   ARCH=amd64
 ```
 
