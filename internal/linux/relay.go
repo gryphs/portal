@@ -19,15 +19,22 @@ type RelayProgress func(phase string, completed, total int64) error
 
 const transferBlock = 256 << 10
 
+func ValidateRelay(from, to, version string) error {
+	if !mutable(to) {
+		return ErrProtected
+	}
+	if !IsSHA256(version) || !scanAllowed(from) {
+		return ErrInput
+	}
+	return nil
+}
+
 // Relay copies one ordinary file between independently pinned SFTP clients.
 // The platform uses bounded memory and never opens a local staging file.
 // Both SFTP servers remain trust boundaries. Their metadata is not a lock.
 func Relay(ctx context.Context, source, destination *sftp.Client, from, to, version string, report RelayProgress) (string, error) {
-	if !mutable(to) {
-		return "", ErrProtected
-	}
-	if !IsSHA256(version) || !scanAllowed(from) {
-		return "", ErrInput
+	if err := ValidateRelay(from, to, version); err != nil {
+		return "", err
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err

@@ -17,12 +17,14 @@ import (
 func TestUploadIntegrityAndChecksum(t *testing.T) {
 	c := fixture(t)
 	c.login("admin", loginPassword)
-	n := c.addNamedHost("app", sshtest.New(t, fixtureCommand))
+	node := sshtest.New(t, fixtureCommand)
+	n := c.addNamedHost("app", node)
 	base := "hosts/" + n.ID + "/files"
 	data := bytes.Repeat([]byte("binary transfer sample"), 19000)
 	raw := sha256.Sum256(data)
 	expected := hex.EncodeToString(raw[:])
-	upload := func(hash string, status int) {
+	upload := func(hash, confirmation string, status int) {
+		t.Helper()
 		req, err := http.NewRequestWithContext(t.Context(), "POST", testURL+"/api/"+base+"/upload?path=/new", bytes.NewReader(data))
 		if err != nil {
 			t.Fatal(err)
@@ -32,7 +34,12 @@ func TestUploadIntegrityAndChecksum(t *testing.T) {
 		req.Header.Set("X-Portal-CSRF", c.csrf)
 		req.Header.Set("X-Portal-Session", c.identity)
 		req.Header.Set("X-Portal-Revision", c.rev)
-		req.Header.Set("X-Portal-SHA256", hash)
+		if hash != "" {
+			req.Header.Set("X-Portal-SHA256", hash)
+		}
+		if confirmation != "" {
+			req.Header.Set("X-Portal-Confirmation", confirmation)
+		}
 		req.AddCookie(c.cookie)
 		res, err := c.http.Do(req)
 		if err != nil {
@@ -45,10 +52,34 @@ func TestUploadIntegrityAndChecksum(t *testing.T) {
 			t.Fatal(res.StatusCode, status, string(b))
 		}
 	}
-	upload("bad", 400)
-	upload(strings.Repeat("1", 64), 409)
+	size := int64(len(data))
+	first := uploadIntent{"/new", size, expected}
+	second := uploadIntent{"/other", size, expected}
+	for _, items := range [][]uploadIntent{nil, {first, first}, {{"/new", size, ""}}, {{"/etc", size, expected}}, make([]uploadIntent, maxBatch+1)} {
+		status := 400
+		if len(items) == 1 && items[0].Path == "/etc" {
+			status = 403
+		}
+		c.call("POST", base+"/upload/preview", map[string]any{"items": items}, status)
+	}
+	tokens := c.uploadTokens(base, first, second)
+	if len(tokens) != 2 || tokens[0] == tokens[1] {
+		t.Fatal("expected a separate confirmation per upload")
+	}
+	bad := strings.Repeat("1", 64)
+	upload("", "", 400)
+	upload("bad", "", 400)
+	upload(expected, "", 403)
+	upload(expected, tokens[1], 403)
+	upload(expected, c.uploadTokens(base, uploadIntent{"/new", size - 1, expected})[0], 403)
+	upload(bad, c.uploadTokens(base, first)[0], 403)
+	if node.Subsystems.Load() != 0 {
+		t.Fatal("unconfirmed or altered upload opened SFTP")
+	}
+	upload(bad, c.uploadTokens(base, uploadIntent{"/new", size, bad})[0], 409)
 	c.call("GET", base+"/download?path=/new", nil, 404)
-	upload(expected, 204)
+	upload(expected, tokens[0], 204)
+	upload(expected, tokens[0], 403)
 	var listing linux.Directory
 	if err := json.Unmarshal(c.call("GET", base+"?path=/", nil, 200), &listing); err != nil || len(listing.Items) != 1 {
 		t.Fatal(err)
@@ -100,6 +131,9 @@ func TestStalledUploadReleased(t *testing.T) {
 			req.Header.Set("X-Portal-CSRF", c.csrf)
 			req.Header.Set("X-Portal-Session", c.identity)
 			req.Header.Set("X-Portal-Revision", c.rev)
+			hash := strings.Repeat("0", 64)
+			req.Header.Set("X-Portal-SHA256", hash)
+			req.Header.Set("X-Portal-Confirmation", c.uploadTokens(base+"/files", uploadIntent{"/pending", req.ContentLength, hash})[0])
 			req.AddCookie(c.cookie)
 			go func() {
 				defer close(done)

@@ -58,6 +58,8 @@ func describe(err error) problem {
 		return problem{401, "expired", "会话已结束，请重新登录"}
 	case is(identity.ErrDenied):
 		return problem{403, "denied", "没有执行此操作的权限"}
+	case is(errApproval):
+		return problem{403, "approval", "本次写入尚未确认或确认已失效，请重新核对目标和操作"}
 	case is(identity.ErrProof):
 		return problem{403, "verify", "请再次验证身份后继续"}
 	case is(errChange):

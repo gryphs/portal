@@ -42,8 +42,11 @@ func (s *Server) relay(q *request) (any, error) {
 		}
 		return nil, identity.ErrDenied
 	}
-	if in.Target == "" || in.Target == q.hostID() || !linux.ValidPath(in.Source) || !linux.ValidPath(in.Destination) || !linux.IsSHA256(in.Version) {
+	if in.Target == "" || in.Target == q.hostID() {
 		return nil, errInput
+	}
+	if err := linux.ValidateRelay(in.Source, in.Destination, in.Version); err != nil {
+		return nil, err
 	}
 	dest, err := s.nodes.Host(in.Target)
 	if err != nil {
@@ -54,6 +57,12 @@ func (s *Server) relay(q *request) (any, error) {
 	}
 	if dest.Revision != in.TargetRevision {
 		return nil, store.ErrConflict
+	}
+	source, destination := linux.RelayChanges(in.Source, in.Destination, in.Version)
+	op := mutation(source)
+	op.destination, op.destinationRevision = dest.ID, dest.Revision
+	if q.preview {
+		return s.previewRelay(q, op, dest, in)
 	}
 	var last time.Time
 	var phase, digest string
@@ -85,9 +94,6 @@ func (s *Server) relay(q *request) (any, error) {
 		}
 		return p
 	}
-	source, destination := linux.RelayChanges(in.Source, in.Destination, in.Version)
-	op := mutation(source)
-	op.destination, op.destinationRevision = dest.ID, dest.Revision
 	op.resource = shortPath(in.Source) + " → " + dest.Name + " [" + dest.ID + "] " + shortPath(in.Destination)
 	err = s.exclusive("mutation:"+in.Target, func() error {
 		_, err := s.execute(q, op, func(ctx context.Context, src *remote.Tools, _ inventory.Host) (any, error) {

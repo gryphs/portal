@@ -48,6 +48,7 @@ type Server struct {
 	wg        sync.WaitGroup
 	slots     chan struct{}
 	tickets   ticketStore
+	approvals approvalStore
 	terminals terminalRegistry
 	locks     map[string]bool
 }
@@ -87,6 +88,7 @@ func (s *Server) sweep() {
 			s.auth.Sweep()
 			s.nodes.Sweep()
 			s.tickets.clean()
+			s.approvals.clean()
 		}
 	}
 }
@@ -200,6 +202,7 @@ type request struct {
 	sent       bool
 	toolHost   string
 	toolAccess linux.Access
+	preview    bool
 }
 
 func (q *request) actor() store.Actor   { return store.Actor{Name: q.session.User, IP: q.ip} }
@@ -278,7 +281,7 @@ func (s *Server) authorize(q *request, p permission, proof bool) error {
 		q.toolHost = q.hostID()
 		q.toolAccess = linux.Read
 	case hostWrite:
-		if !proof || q.r.Method != http.MethodPost {
+		if q.r.Method != http.MethodPost {
 			return identity.ErrDenied
 		}
 		q.toolHost = q.hostID()
@@ -328,7 +331,7 @@ func (s *Server) route(pattern string, p permission, proof bool, timeout time.Du
 		switch pattern {
 		case "POST /api/workspaces":
 			limit = 16 << 10
-		case "POST /api/hosts/{host}/files":
+		case "POST /api/hosts/{host}/files", "POST /api/hosts/{host}/files/preview":
 			limit = 7 << 20
 		case "POST /api/hosts/{host}/files/upload":
 			limit = 512 << 20

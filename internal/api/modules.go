@@ -101,15 +101,22 @@ func (s *Server) execute(q *request, op operation, run work) (any, error) {
 		if !op.valid() || op.action != op.grant.Action || op.resource == "" {
 			return nil, identity.ErrDenied
 		}
-		if !q.session.Fresh(time.Now()) {
-			return nil, identity.ErrProof
-		}
 	default:
 		return nil, identity.ErrDenied
 	}
 	h, err := s.toolHost(q, writing)
 	if err != nil {
 		return nil, err
+	}
+	grant := op.grant
+	if writing {
+		grant, err = s.approvals.consume(q.r.Header.Values("X-Portal-Confirmation"), q.reviewer(h), op.writeScope)
+		if err != nil {
+			if auditErr := s.cfg.DB.Audit(q.actor(), "access.denied", h.ID+" · "+op.action, "denied"); auditErr != nil {
+				return nil, auditErr
+			}
+			return nil, err
+		}
 	}
 	var value any
 	call := func() error {
@@ -124,7 +131,7 @@ func (s *Server) execute(q *request, op operation, run work) (any, error) {
 			}
 		}
 		var started bool
-		err := s.nodes.Tools(q.ctx(), id, h.Revision, op.grant, func(ctx context.Context, c *remote.Tools) error {
+		err := s.nodes.Tools(q.ctx(), id, h.Revision, grant, func(ctx context.Context, c *remote.Tools) error {
 			var err error
 			value, err = run(ctx, c, h)
 			started = c.WriteStarted()
@@ -156,6 +163,7 @@ func (s *Server) execute(q *request, op operation, run work) (any, error) {
 
 func (s *Server) modules() {
 	const base = "/api/hosts/{host}/"
+	s.route("POST "+base+"files/upload/preview", hostTool, false, short, s.previewUpload)
 	s.route("GET "+base+"services", hostTool, false, 25*time.Second, func(q *request) (any, error) {
 		return s.execute(q, operation{access: linux.Read}, func(_ context.Context, c *remote.Tools, _ inventory.Host) (any, error) {
 			return linux.Services(c)
@@ -170,13 +178,16 @@ func (s *Server) modules() {
 			return linux.InspectService(c, v.Get("name"))
 		})
 	})
-	s.route("POST "+base+"services", hostWrite, true, 90*time.Second, func(q *request) (any, error) {
+	s.changeRoute("POST "+base+"services", 90*time.Second, func(q *request) (any, error) {
 		a, err := decode[linux.UnitAction](q)
 		if err != nil {
 			return nil, err
 		}
 		if err := a.Validate(); err != nil {
 			return nil, err
+		}
+		if q.preview {
+			return s.previewChange(q, a.Change(), servicePreview(a))
 		}
 		return s.execute(q, mutation(a.Change()), func(_ context.Context, c *remote.Tools, _ inventory.Host) (any, error) {
 			return nil, linux.ChangeService(c, a)
@@ -216,13 +227,16 @@ func (s *Server) modules() {
 			return linux.Security(c)
 		})
 	})
-	s.route("POST "+base+"security/jail", hostWrite, true, 30*time.Second, func(q *request) (any, error) {
+	s.changeRoute("POST "+base+"security/jail", 30*time.Second, func(q *request) (any, error) {
 		a, err := decode[linux.JailChange](q)
 		if err != nil {
 			return nil, err
 		}
 		if err := a.Validate(); err != nil {
 			return nil, err
+		}
+		if q.preview {
+			return s.previewChange(q, a.Change(q.ip), jailPreview(a, q.ip))
 		}
 		return s.execute(q, mutation(a.Change(q.ip)), func(_ context.Context, c *remote.Tools, _ inventory.Host) (any, error) {
 			return nil, linux.ChangeJail(c, a, q.ip)
@@ -233,13 +247,16 @@ func (s *Server) modules() {
 			return linux.Firewall(c)
 		})
 	})
-	s.route("POST "+base+"firewall", hostWrite, true, 40*time.Second, func(q *request) (any, error) {
+	s.changeRoute("POST "+base+"firewall", 40*time.Second, func(q *request) (any, error) {
 		a, err := decode[linux.FirewallChange](q)
 		if err != nil {
 			return nil, err
 		}
 		if err := a.Validate(0); err != nil {
 			return nil, err
+		}
+		if q.preview {
+			return s.previewChange(q, a.Change(), firewallPreview(a))
 		}
 		return s.execute(q, mutation(a.Change()), func(_ context.Context, c *remote.Tools, h inventory.Host) (any, error) {
 			return nil, linux.ChangeFirewall(c, a, h.Port)
@@ -280,7 +297,7 @@ func (s *Server) modules() {
 			return file, err
 		})
 	})
-	s.route("POST "+base+"files", hostWrite, true, 40*time.Second, func(q *request) (any, error) {
+	s.changeRoute("POST "+base+"files", 40*time.Second, func(q *request) (any, error) {
 		a, err := decode[linux.FileChange](q)
 		if err != nil {
 			return nil, err
@@ -288,12 +305,15 @@ func (s *Server) modules() {
 		if err := a.Validate(); err != nil {
 			return nil, err
 		}
+		if q.preview {
+			return s.previewChange(q, a.Change(), filePreview(a))
+		}
 		return s.execute(q, mutation(a.Change()), func(_ context.Context, c *remote.Tools, _ inventory.Host) (any, error) {
 			return nil, c.ChangeFile(a)
 		})
 	})
-	s.route("POST "+base+"files/relay", hostWrite, true, 15*time.Minute, s.relay)
-	s.route("POST "+base+"files/upload", hostWrite, true, 10*time.Minute, s.upload)
+	s.changeRoute("POST "+base+"files/relay", 15*time.Minute, s.relay)
+	s.route("POST "+base+"files/upload", hostWrite, false, 10*time.Minute, s.upload)
 	s.route("GET "+base+"files/checksum", hostTool, false, 10*time.Minute, s.checksum)
 	s.route("GET "+base+"files/download", hostTool, false, 10*time.Minute, s.download)
 }
@@ -331,7 +351,14 @@ func interruptStream(ctx context.Context, deadline func(time.Time) error) func()
 }
 
 func (s *Server) upload(q *request) (any, error) {
-	p := q.r.URL.Query().Get("path")
+	params := q.r.URL.Query()
+	if len(params) != 1 || len(params["path"]) != 1 {
+		return nil, errInput
+	}
+	p := params.Get("path")
+	if err := (linux.FileChange{Action: "create", Path: p}).Validate(); err != nil {
+		return nil, err
+	}
 	if q.r.ContentLength < 0 || q.r.ContentLength > linux.MaxTransfer {
 		return nil, linux.ErrTooLarge
 	}
@@ -340,7 +367,7 @@ func (s *Server) upload(q *request) (any, error) {
 	}
 	values := q.r.Header.Values("X-Portal-SHA256")
 	expected := q.r.Header.Get("X-Portal-SHA256")
-	if len(values) > 1 || len(values) == 1 && !linux.IsSHA256(expected) {
+	if len(values) != 1 || !linux.IsSHA256(expected) {
 		return nil, errInput
 	}
 	var sum string

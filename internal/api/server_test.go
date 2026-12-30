@@ -90,6 +90,11 @@ func fixture(t *testing.T) *testClient {
 
 func (c *testClient) call(method, path string, data any, status int) []byte {
 	c.t.Helper()
+	return c.callWithApproval(method, path, data, status, "")
+}
+
+func (c *testClient) callWithApproval(method, path string, data any, status int, approval string) []byte {
+	c.t.Helper()
 	var body io.Reader
 	if data != nil {
 		b, err := json.Marshal(data)
@@ -110,6 +115,9 @@ func (c *testClient) call(method, path string, data any, status int) []byte {
 	req.Header.Set("X-Portal-CSRF", c.csrf)
 	req.Header.Set("X-Portal-Session", c.identity)
 	req.Header.Set("X-Portal-Revision", c.rev)
+	if approval != "" {
+		req.Header.Set("X-Portal-Confirmation", approval)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Forwarded-For", "192.0.2.99")
 	if c.cookie != nil {
@@ -281,8 +289,8 @@ func TestHostRouting(t *testing.T) {
 	c.call("GET", base+"/processes", nil, 409)
 	c.call("POST", base+"/services", restart, 409)
 	c.rev = "1"
-	c.call("POST", base+"/services", restart, 204)
-	c.call("POST", base+"/files", map[string]any{"action": "create", "path": "/tmpfile", "content": "no audit file body"}, 204)
+	c.write(base+"/services", restart, 204)
+	c.write(base+"/files", map[string]any{"action": "create", "path": "/tmpfile", "content": "no audit file body"}, 204)
 	c.call("GET", base+"/files/download?path=/tmpfile&version=stale", nil, 409)
 	c.call("GET", base+"/files/text?path=/tmpfile&version=stale", nil, 409)
 	if b := c.call("GET", base+"/files/download?path=/tmpfile", nil, 200); string(b) != "no audit file body" {

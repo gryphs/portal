@@ -20,13 +20,26 @@ func TestMultiHostRelay(t *testing.T) {
 	src := "hosts/" + from.ID + "/files"
 	dest := "hosts/" + to.ID + "/files"
 	const data = "only on the two authorized nodes"
-	c.call("POST", src, map[string]string{"action": "create", "path": "/origin", "content": data}, 204)
+	c.write(src, map[string]string{"action": "create", "path": "/origin", "content": data}, 204)
 	var listing linux.Directory
 	if err := json.Unmarshal(c.call("GET", src+"?path=/", nil, 200), &listing); err != nil || len(listing.Items) != 1 {
 		t.Fatal(err)
 	}
 	in := relayRequest{Source: "/origin", Version: listing.Items[0].Version, Destination: "/new", Target: to.ID, TargetRevision: to.Revision}
+	c.call("POST", src+"/relay", in, 403)
+	p := c.preview(src+"/relay", in)
+	if !strings.Contains(strings.Join(p.Commands, "\n"), in.Destination) || !strings.Contains(p.Node, from.Name) {
+		t.Fatal("incomplete relay preview")
+	}
+	third := sshtest.New(t, fixtureCommand)
+	alternate := c.addNamedHost("alternate", third)
 	other := in
+	other.Target, other.TargetRevision = alternate.ID, alternate.Revision
+	c.callWithApproval("POST", src+"/relay", other, 403, p.Confirmations[0])
+	if third.Subsystems.Load() != 0 {
+		t.Fatal("different destination received SFTP connection")
+	}
+	other = in
 	other.Target = from.ID
 	c.call("POST", src+"/relay", other, 400)
 	other = in
@@ -36,7 +49,7 @@ func TestMultiHostRelay(t *testing.T) {
 	other.Version = strings.Repeat("x", 64)
 	c.call("POST", src+"/relay", other, 400)
 	other.Version = strings.Repeat("0", 64)
-	c.call("POST", src+"/relay", other, 409)
+	c.write(src+"/relay", other, 409)
 	c.rev = "2"
 	c.call("POST", src+"/relay", in, 409)
 	c.rev = "1"
@@ -46,10 +59,11 @@ func TestMultiHostRelay(t *testing.T) {
 	limited.login("limited", loginPassword)
 	limited.call("PUT", "password", map[string]string{"oldPassword": loginPassword, "newPassword": loginPassword + "!"}, 204)
 	limited.login("limited", loginPassword+"!")
+	limited.call("POST", src+"/relay/preview", in, 403)
 	limited.call("POST", src+"/relay", in, 403)
 	limited.call("POST", dest+"/relay", in, 403)
 	c.call("GET", dest+"/download?path=/new", nil, 404)
-	out := c.call("POST", src+"/relay", in, 200)
+	out := c.write(src+"/relay", in, 200)
 	records := bytes.Split(bytes.TrimSpace(out), []byte("\n"))
 	if len(records) != 5 || bytes.Contains(out, []byte(data)) {
 		t.Fatalf("progress response %q", out)
@@ -64,7 +78,7 @@ func TestMultiHostRelay(t *testing.T) {
 			t.Fatal("missing verified digest")
 		}
 	}
-	c.call("POST", src+"/relay", in, 409)
+	c.write(src+"/relay", in, 409)
 	if string(c.call("GET", dest+"/download?path=/new", nil, 200)) != data {
 		t.Fatal("incorrect target content")
 	}
