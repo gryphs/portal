@@ -28,11 +28,12 @@ type Tools struct {
 // Copies of a handle share all authorization state. A callback cannot
 // duplicate its one write or race two concurrent calls by copying Tools.
 type leaseState struct {
-	mu       sync.Mutex
-	pending  *read
-	previous linux.Command
-	reply    []byte
-	written  bool
+	mu             sync.Mutex
+	pending        *read
+	previous       linux.Command
+	reply          []byte
+	written        bool
+	sampleReserved bool
 }
 
 type Work func(context.Context, *Tools) error
@@ -78,6 +79,11 @@ func (t *Tools) Run(command linux.Command) ([]byte, error) {
 		if err := t.authorize(confirmed); err != nil {
 			return nil, err
 		}
+		return t.link.dispatch(t.ctx, plan)
+	}
+	if plan.Workload == linux.Sample && t.sampleReserved {
+		t.sampleReserved = false
+		return t.link.dispatch(t.ctx, plan)
 	}
 	// Never share or reuse a write prerequisite. Commit a cached read only
 	// after the application has validated the result.
@@ -117,28 +123,32 @@ func (l *link) execute(parent context.Context, plan linux.Plan) ([]byte, error) 
 	if err := parent.Err(); err != nil {
 		return nil, err
 	}
-	// The single write on a mutation lease is already admitted. All read
-	// channels (including live preflight) have their own remote work budget.
-	if plan.Change == (linux.Change{}) {
-		var kind activity
-		switch plan.Workload {
-		case linux.Sample:
-			kind = sample
-		case linux.Query:
-			kind = query
-		case linux.Inspection:
-			kind = inspect
-		case linux.Scan:
-			kind = scan
-		default:
-			return nil, linux.ErrInput
-		}
-		slot, err := l.pool.limits.admit(l.target.Network(), kind)
-		if err != nil {
-			return nil, err
-		}
-		defer slot.release()
+	// Each actual read (including a live preflight) needs a permit.
+	if plan.Change != (linux.Change{}) {
+		return nil, linux.ErrProtected
 	}
+	var kind activity
+	switch plan.Workload {
+	case linux.Sample:
+		kind = sample
+	case linux.Query:
+		kind = query
+	case linux.Inspection:
+		kind = inspect
+	case linux.Scan:
+		kind = scan
+	default:
+		return nil, linux.ErrInput
+	}
+	slot, err := l.pool.limits.admit(l.target.Network(), kind)
+	if err != nil {
+		return nil, err
+	}
+	defer slot.release()
+	return l.dispatch(parent, plan)
+}
+
+func (l *link) dispatch(parent context.Context, plan linux.Plan) ([]byte, error) {
 	ctx, stop := context.WithTimeout(parent, plan.Timeout)
 	defer stop()
 	var out bytes.Buffer

@@ -325,6 +325,10 @@ func (s *Service) BeginToolRequest(account string) (func(), error) {
 	return s.pool.BeginToolRequest(account)
 }
 
+func (s *Service) Collect(ctx context.Context, id string, revision uint64, prev *linux.Snapshot) (linux.Snapshot, error) {
+	return s.pool.Collect(ctx, id, revision, prev)
+}
+
 func (s *Service) Tools(ctx context.Context, id string, revision uint64, change linux.Change, work remote.Work) error {
 	return s.pool.Tools(ctx, id, revision, change, work)
 }

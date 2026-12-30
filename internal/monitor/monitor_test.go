@@ -22,9 +22,9 @@ type failingSource struct {
 func (s *failingSource) List(identity.Access) ([]inventory.Host, error) {
 	return []inventory.Host{{ID: "a", Revision: 1}}, nil
 }
-func (s *failingSource) Tools(context.Context, string, uint64, linux.Change, remote.Work) error {
+func (s *failingSource) Collect(context.Context, string, uint64, *linux.Snapshot) (linux.Snapshot, error) {
 	s.calls.Add(1)
-	return remote.ErrAuth
+	return linux.Snapshot{}, remote.ErrAuth
 }
 
 func TestCoalesceAndBlock(t *testing.T) {

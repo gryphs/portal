@@ -49,7 +49,7 @@ type entry struct {
 
 type gateway interface {
 	List(identity.Access) ([]inventory.Host, error)
-	Tools(context.Context, string, uint64, linux.Change, remote.Work) error
+	Collect(context.Context, string, uint64, *linux.Snapshot) (linux.Snapshot, error)
 }
 
 type Monitor struct {
@@ -155,12 +155,7 @@ func (m *Monitor) start(e *entry) {
 		started := time.Now()
 		ctx, cancel := context.WithTimeout(m.ctx, 15*time.Second)
 		defer cancel()
-		var snap linux.Snapshot
-		err := m.nodes.Tools(ctx, e.id, e.revision, linux.Change{}, func(_ context.Context, c *remote.Tools) error {
-			var err error
-			snap, err = linux.Collect(c, prev)
-			return err
-		})
+		snap, err := m.nodes.Collect(ctx, e.id, e.revision, prev)
 		observation := m.finish(e, snap, err, time.Since(started))
 		if m.alerts != nil && !observation.At.IsZero() {
 			if err := m.alerts.Observe(observation); err != nil {

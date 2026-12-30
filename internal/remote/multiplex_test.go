@@ -243,3 +243,51 @@ func TestToolLifetimeAndBudgets(t *testing.T) {
 		t.Fatal("admitted after close", err)
 	}
 }
+
+// Exercise a sequential polling cycle larger than the idle pool. All
+// inventory entries use the same test endpoint, so only advance its
+// admission clock. The real connections remain within the idle TTL.
+func TestFleetSamplingReuse(t *testing.T) {
+	const hosts = MaxIdle + 16
+	p, _, node := testPool(t, func(_ string, in io.Reader, out, _ io.Writer) uint32 {
+		io.Copy(io.Discard, in)
+		io.WriteString(out, "cpu 100 0 50 850\x00123.45 0\x00MemTotal: 1024 kB\nMemAvailable: 256 kB\x000.10 0.30 1.5 2/128 1742\x00node\n6.8\nx86_64\x00Test\x002\nmodel name  : CPU example\x00/dev/vda 100 30 60 34% /\x00boot\x00cpu 120 0 55 925")
+		return 0
+	})
+	advance := budgetClock(p.limits)
+	for round := range 2 {
+		before := node.Connections.Load()
+		for i := range hosts {
+			advance(SamplePeriod)
+			_, err := p.Collect(t.Context(), strconv.Itoa(i), 1, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		dials, idle := node.Connections.Load()-before, p.Stats().Idle
+		t.Logf("sweep %d: %d new SSH connections, %d idle", round+1, dials, idle)
+		if dials != int64(hosts-round*MaxIdle) || idle != MaxIdle {
+			t.Fatal("sampling displaced the established set")
+		}
+	}
+	before := node.Connections.Load()
+	if _, err := p.Collect(t.Context(), "another", 1, nil); !errors.Is(err, ErrRateLimited) || node.Connections.Load() != before {
+		t.Fatal("a throttled sample tried to connect", err)
+	}
+	// Promote a node outside the set, then poll a different node. The
+	// foreground connection should still be available.
+	directory := func(_ context.Context, c *Tools) error {
+		_, err := c.Directory("/")
+		return err
+	}
+	if err := p.Tools(t.Context(), "console", 1, linux.Change{}, directory); err != nil {
+		t.Fatal(err)
+	}
+	advance(SamplePeriod)
+	if _, err := p.Collect(t.Context(), "another", 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Tools(t.Context(), "console", 1, linux.Change{}, directory); err != nil || node.Connections.Load() != before+2 {
+		t.Fatal("lost the foreground connection", err)
+	}
+}

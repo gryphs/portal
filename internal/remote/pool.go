@@ -67,6 +67,7 @@ type link struct {
 	users    int
 	created  time.Time
 	lastUsed time.Time
+	lastTool time.Time // last non-monitor use
 	cache    responses
 	pool     *Pool
 }
@@ -221,12 +222,32 @@ func (p *Pool) dial(ctx context.Context, g *group, target Target) (*connection, 
 	return conn, err
 }
 
+// Collect gives the monitor only a sampling capability. Reserve the sample
+// before connecting so duplicate inventory entries cannot force extra dials.
+func (p *Pool) Collect(ctx context.Context, id string, revision uint64, prev *linux.Snapshot) (linux.Snapshot, error) {
+	var snap linux.Snapshot
+	err := p.tools(ctx, id, revision, linux.Change{}, true, func(_ context.Context, t *Tools) error {
+		var err error
+		snap, err = linux.Collect(t, prev)
+		return err
+	})
+	return snap, err
+}
+
 func (p *Pool) Tools(ctx context.Context, id string, revision uint64, change linux.Change, work Work) error {
+	return p.tools(ctx, id, revision, change, false, work)
+}
+
+func (p *Pool) tools(ctx context.Context, id string, revision uint64, change linux.Change, sampling bool, work Work) error {
 	return p.lease(ctx, id, revision, change != (linux.Change{}), func(live context.Context, g *group, target Target) error {
 		// Reserve the complete system mutation before any preflight or
 		// reconnect. A write is never queued for automatic execution.
-		if change != (linux.Change{}) && !strings.HasPrefix(change.Action, "file.") {
-			slot, err := p.limits.admit(target.Network(), control)
+		if sampling || change != (linux.Change{}) && !strings.HasPrefix(change.Action, "file.") {
+			kind := control
+			if sampling {
+				kind = sample
+			}
+			slot, err := p.limits.admit(target.Network(), kind)
 			if err != nil {
 				return err
 			}
@@ -236,7 +257,7 @@ func (p *Pool) Tools(ctx context.Context, id string, revision uint64, change lin
 		if err != nil {
 			return err
 		}
-		defer p.detach(g, l)
+		defer p.detach(g, l, sampling)
 		select {
 		case <-live.Done():
 			return live.Err()
@@ -255,7 +276,7 @@ func (p *Pool) Tools(ctx context.Context, id string, revision uint64, change lin
 		// A browser may be blocked on its own upload or download even
 		// after SSH has disconnected. Wake both ends of the operation.
 		stopLink := context.AfterFunc(l.ctx, func() { cancel(ErrConnect) })
-		state := new(leaseState)
+		state := &leaseState{sampleReserved: sampling}
 		t := &Tools{ctx: ctx, link: l, port: target.Port, change: change, leaseState: state}
 		if change != (linux.Change{}) {
 			l.cache.invalidate(true)
@@ -345,10 +366,14 @@ func (p *Pool) connect(g *group, l *link) {
 	}
 }
 
-func (p *Pool) detach(g *group, l *link) {
+func (p *Pool) detach(g *group, l *link, sampling bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	l.users--
+	now := time.Now()
+	if !sampling {
+		l.lastTool = now
+	}
 	if g.link != l || l.users != 0 {
 		return
 	}
@@ -357,20 +382,43 @@ func (p *Pool) detach(g *group, l *link) {
 		p.disconnect(g)
 		return
 	}
-	l.lastUsed = time.Now()
+	l.lastUsed = now
 	p.idle++
 	if l.expired(l.lastUsed) {
 		p.disconnect(g)
 	} else if p.idle > MaxIdle {
-		oldest := g
+		victim := g
 		for _, other := range p.groups {
-			if candidate := other.link; candidate != nil && candidate.users == 0 && candidate.lastUsed.Before(oldest.link.lastUsed) {
-				oldest = other
+			candidate := other.link
+			if candidate == nil || candidate.users != 0 {
+				continue
+			}
+			if candidate.expired(now) {
+				victim = other
+				break
+			}
+			if candidate.evictBefore(victim.link, now) {
+				victim = other
 			}
 		}
-		p.disconnect(oldest)
-		p.prune(oldest)
+		p.disconnect(victim)
+		p.prune(victim)
 	}
+}
+
+// Keep recent interactive tool use in LRU order. Background polling is
+// cyclic: evicting the oldest connection on every first visit would turn a
+// sweep of MaxIdle+1 hosts into zero reuse. Among background-only links keep
+// the established set until expiry, disconnection or foreground demand.
+func (l *link) evictBefore(other *link, now time.Time) bool {
+	recent, otherRecent := now.Sub(l.lastTool) < IdleTTL, now.Sub(other.lastTool) < IdleTTL
+	if recent != otherRecent {
+		return !recent
+	}
+	if recent {
+		return l.lastTool.Before(other.lastTool)
+	}
+	return l.created.After(other.created)
 }
 
 // disconnect, prune and discard are called with mu held. Closing the raw
