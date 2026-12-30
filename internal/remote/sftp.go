@@ -107,7 +107,7 @@ func (t *Tools) ChangeFile(a linux.FileChange) error {
 }
 
 func (t *Tools) Upload(path string, r io.Reader, size int64, expected string) (sum string, err error) {
-	err = t.sftp(t.ctx, true, linux.Change{Action: "file.upload", Resource: path}, func(c *sftp.Client) error {
+	err = t.sftp(t.ctx, true, linux.UploadChange(path, size, expected), func(c *sftp.Client) error {
 		var e error
 		sum, e = linux.UploadVerified(t.ctx, c, path, r, size, expected)
 		return e
@@ -138,8 +138,12 @@ func (t *Tools) Relay(dst *Tools, from, to, version string, report linux.RelayPr
 	defer cancel()
 	stop := context.AfterFunc(dst.ctx, cancel)
 	defer stop()
-	err = t.sftp(ctx, true, linux.Change{}, func(source *sftp.Client) error {
-		return dst.sftp(ctx, true, linux.Change{Action: "file.relay", Resource: to}, func(dest *sftp.Client) error {
+	srcGrant, dstGrant := linux.RelayChanges(from, to, version)
+	if t.change != srcGrant || dst.change != dstGrant {
+		return "", linux.ErrProtected
+	}
+	err = t.sftp(ctx, true, srcGrant, func(source *sftp.Client) error {
+		return dst.sftp(ctx, true, dstGrant, func(dest *sftp.Client) error {
 			var e error
 			sum, e = linux.Relay(ctx, source, dest, from, to, version, report)
 			return e

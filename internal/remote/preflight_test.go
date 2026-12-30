@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 
 	"portal/internal/linux"
@@ -46,5 +47,38 @@ func TestLastCheckCannotBeReplacedByTool(t *testing.T) {
 				t.Fatal("sent a write despite failed independent check", err)
 			}
 		})
+	}
+}
+
+func TestFileAuthorizationBindsPayloadAndBothEnds(t *testing.T) {
+	p, _, node := testPool(t, nil)
+	original := linux.FileChange{Action: "create", Path: "/example", Content: "approved"}
+	version := strings.Repeat("a", 64)
+	change := linux.FileChange{Action: "edit", Path: original.Path, Content: "next", Version: version, Digest: version}
+	altered := original
+	altered.Content = "different"
+	stale := change
+	stale.Version = strings.Repeat("0", 64)
+	src, dst := linux.RelayChanges("/from", "/to", version)
+	for _, tc := range []struct {
+		grant linux.Change
+		work  Work
+	}{
+		{original.Change(), func(_ context.Context, c *Tools) error { return c.ChangeFile(altered) }},
+		{change.Change(), func(_ context.Context, c *Tools) error { return c.ChangeFile(stale) }},
+		{linux.UploadChange("/new", 5, version), func(_ context.Context, c *Tools) error {
+			_, err := c.Upload("/new", strings.NewReader("hello"), 5, "")
+			return err
+		}},
+		{src, func(ctx context.Context, c *Tools) error {
+			return p.Tools(ctx, "other", 1, dst, func(_ context.Context, d *Tools) error {
+				_, err := c.Relay(d, "/other", "/to", version, nil)
+				return err
+			})
+		}},
+	} {
+		if err := p.Tools(t.Context(), "n", 1, tc.grant, tc.work); !errors.Is(err, linux.ErrProtected) || node.Subsystems.Load() != 0 {
+			t.Fatal("mismatched grant reached SFTP", err)
+		}
 	}
 }

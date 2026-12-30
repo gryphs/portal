@@ -471,15 +471,30 @@ func publishVerified(c *sftp.Client, p string, previous *FileInfo, expect string
 	return nil
 }
 
-// Change includes the destination or mode in the approved operation and
-// audit target. File contents never become part of the grant or audit log.
+// Change includes the destination or mode in the audit target. Only the
+// private binding covers the version, original digest and new text digest.
 func (a FileChange) Change() Change {
 	resource := a.Path
+	binding := a.Version
 	switch a.Action {
 	case "rename":
 		resource = strconv.Quote(a.Path) + " → " + strconv.Quote(a.Target)
 	case "chmod":
 		resource += " · " + a.Mode
+	case "create", "edit":
+		binding += ":" + a.Digest + ":" + digest([]byte(a.Content))
 	}
-	return Change{Action: "file." + a.Action, Resource: resource}
+	return Change{Action: "file." + a.Action, Resource: resource, binding: binding}
+}
+
+func UploadChange(p string, size int64, expected string) Change {
+	return Change{Action: "file.upload", Resource: p, binding: strconv.FormatInt(size, 10) + ":" + expected}
+}
+
+// RelayChanges ties each side of the transfer to both approved paths and
+// the same source version. Valid paths never contain NUL.
+func RelayChanges(from, to, version string) (source, destination Change) {
+	source = Change{Action: "file.relay", Resource: from, binding: "from:" + version + "\x00" + to}
+	destination = Change{Action: "file.relay", Resource: to, binding: "to:" + version + "\x00" + from}
+	return
 }

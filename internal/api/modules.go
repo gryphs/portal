@@ -36,7 +36,7 @@ func (s *Server) execute(q *request, op operation, run work) (any, error) {
 	writing := op.grant != (linux.Change{})
 	// A mistakenly registered handler cannot upgrade a read-only route,
 	// an unverified POST, or a request for a different node to a write.
-	if id == "" || q.toolHost != id || writing && (!q.toolWrite || op.action == "" || op.resource == "") {
+	if id == "" || q.toolHost != id || writing && (!q.toolWrite || op.action == "" || op.action != op.grant.Action || op.resource == "") {
 		return nil, identity.ErrDenied
 	}
 	if writing && !q.session.Fresh(time.Now()) {
@@ -284,7 +284,8 @@ func (s *Server) upload(q *request) (any, error) {
 		return nil, errInput
 	}
 	var sum string
-	_, err := s.files(q, p, mutation(linux.Change{Action: "file.upload", Resource: p}), func(c *remote.Tools) (any, error) {
+	grant := linux.UploadChange(p, q.r.ContentLength, expected)
+	_, err := s.files(q, p, mutation(grant), func(c *remote.Tools) (any, error) {
 		var err error
 		sum, err = c.Upload(p, q.r.Body, q.r.ContentLength, expected)
 		return nil, err

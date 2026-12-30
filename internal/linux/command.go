@@ -64,7 +64,7 @@ type Runner interface {
 type Change struct {
 	Action   string
 	Resource string
-	// Extra approval data (the firewall version or management address)
+	// Extra approval data (e.g. version, digest, or management address)
 	// must survive dispatch, but never be copied into an audit target.
 	binding string
 }
