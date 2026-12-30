@@ -41,11 +41,16 @@ func (f *flight) parsed(end uint64) {
 		return
 	}
 	budget := 500 * time.Millisecond
-	if sample := f.wire.quality.Load(); sample != nil {
+	sample := f.wire.quality.Load()
+	if sample != nil {
 		budget = max(budget, sample.rtt+max(250*time.Millisecond, 4*sample.jitter))
 	}
 	if time.Since(f.started) > budget {
 		f.limit = max(64<<10, f.limit/2)
+	} else if sample != nil && sample.congested {
+		// Avoid building a long queue behind TCP retransmissions, even
+		// when the elevated RTT has already entered the smoothed baseline.
+		f.limit = min(f.limit, 128<<10)
 	} else if f.limited {
 		f.limit = min(terminalWindow, f.limit+f.limit/2)
 	}
@@ -63,7 +68,7 @@ type outputWindow struct {
 }
 
 func (w *outputWindow) reserve(ctx context.Context, n int) error {
-	if n <= 0 || n > terminalWindow {
+	if n <= 0 || n > terminalWindow || w.flight.wire != nil && n > terminalFrame {
 		return errInput
 	}
 	for {

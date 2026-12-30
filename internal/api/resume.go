@@ -32,6 +32,7 @@ type resumeInput struct {
 	Secret   string `json:"secret"`
 	Revision uint64 `json:"revision"`
 	Received uint64 `json:"received"`
+	Codec    string `json:"codec,omitempty"`
 }
 
 type protectedPTY struct {
@@ -70,6 +71,9 @@ func (s *Server) recoverTerminal(q *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if input.Codec != "" && input.Codec != outputCodec {
+		return nil, errInput
+	}
 	p := s.protected(q, input.ID, input.Revision)
 	digest := sha256.Sum256([]byte(input.Secret))
 	if p == nil || subtle.ConstantTimeCompare(digest[:], p.digest[:]) != 1 {
@@ -91,7 +95,7 @@ func (s *Server) recoverTerminal(q *request) (any, error) {
 		return nil, errResumeGone
 	}
 	value, err := s.tickets.issue(ticket{session: q.session.ID, host: q.hostID(), revision: p.revision,
-		resumeID: input.ID, epoch: p.epoch, offset: input.Received})
+		resumeID: input.ID, epoch: p.epoch, offset: input.Received, packed: input.Codec == outputCodec})
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +129,7 @@ func (s *Server) resumeTerminal(q *request, v ticket, h inventory.Host) (any, er
 		p.release(wire, false)
 		return nil, nil
 	}
-	p.serve(ws, wire, v.offset, "")
+	p.serve(s.terminalWire(q, ws), wire, v.offset, "", v.packed)
 	return nil, nil
 }
 
@@ -177,25 +181,33 @@ func (p *protectedPTY) release(wire chan struct{}, ready bool) {
 	})
 }
 
-func (p *protectedPTY) serve(ws *websocket.Conn, wire chan struct{}, offset uint64, secret string) {
+func (p *protectedPTY) serve(transport *terminalWire, wire chan struct{}, offset uint64, secret string, packed bool) {
+	ws := transport.ws
 	ready := false
 	defer func() { p.release(wire, ready) }()
 	defer ws.CloseNow()
 	ctx, detach := context.WithCancel(p.ctx)
 	defer detach()
 	ws.SetReadLimit(32 << 10)
-	msg := map[string]any{"type": "ready", "id": p.record.info.ID, "resumed": secret == "", "grace": int(resumeGrace.Seconds()), "codec": outputCodec}
+	msg := map[string]any{
+		"type": "ready", "id": p.record.info.ID, "resumed": secret == "",
+		"grace": int(resumeGrace.Seconds()), "codec": outputCodec, "heartbeat": true,
+	}
 	if secret != "" {
 		msg["secret"] = secret
 	}
-	if err := sendControl(ctx, ws, msg); err != nil {
+	if err := transport.control(ctx, msg); err != nil {
 		return
 	}
 	clear(msg)
 	secret = ""
+	// A browser with a warm decoder can opt in on its single-use resume
+	// ticket. Compress the backlog from byte one without waiting another RTT.
+	if packed && transport.enable(ctx) != nil {
+		return
+	}
 	ready = true
 	p.record.detachedUntil.Store(0)
-	transport := &terminalWire{ws: ws}
 	p.stream.attach(transport)
 	defer p.stream.attach(nil)
 	var wg sync.WaitGroup
@@ -222,7 +234,7 @@ func (p *protectedPTY) pump(ctx context.Context, wire *terminalWire, offset uint
 	for {
 		n, code, err := p.stream.read(ctx, offset, buf)
 		if errors.Is(err, io.EOF) {
-			sendControl(ctx, wire.ws, map[string]any{"type": "exit", "code": code})
+			wire.control(ctx, map[string]any{"type": "exit", "code": code})
 			return
 		}
 		if err != nil {
@@ -238,14 +250,14 @@ func (p *protectedPTY) pump(ctx context.Context, wire *terminalWire, offset uint
 // run owns the one SSH session, even when the first HTTP connection is
 // gone. Its parent is the authenticated login and the inventory lease.
 // Neither a resumed browser nor another administrator can change the target.
-func (s *Server) runProtected(ctx context.Context, cancel context.CancelFunc, ws *websocket.Conn,
+func (s *Server) runProtected(ctx context.Context, cancel context.CancelFunc, transport *terminalWire,
 	record *activeTerminal, shell *remote.Terminal, stdin io.Writer, stream *streamOutput, revision uint64) error {
 	secret := rand.Text() + rand.Text()
 	first := make(chan struct{})
 	p := &protectedPTY{server: s, record: record, ctx: ctx, cancel: cancel, shell: shell, stdin: stdin, stream: stream,
 		revision: revision, digest: sha256.Sum256([]byte(secret)), wire: first, epoch: 1}
 	record.protected.Store(p)
-	go p.serve(ws, first, 0, secret)
+	go p.serve(transport, first, 0, secret, false)
 	secret = ""
 	exit := shell.Wait()
 	p.mu.Lock()
@@ -257,7 +269,9 @@ func (s *Server) runProtected(ctx context.Context, cancel context.CancelFunc, ws
 	p.mu.Unlock()
 	stream.finish(exit)
 	if active != nil {
-		watchdog := time.AfterFunc(10*time.Second, cancel)
+		// Allow a slow attachment to drain the bounded tail through its
+		// ACK window, up to the longest terminal write deadline.
+		watchdog := time.AfterFunc(24*time.Second, cancel)
 		<-active
 		watchdog.Stop()
 	}

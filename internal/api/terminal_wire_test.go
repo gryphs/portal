@@ -38,16 +38,18 @@ func TestTerminalCodecAndResume(t *testing.T) {
 			t.Fatal(err)
 		}
 		kind, frame, err := ws.Read(f.ctx)
-		if err != nil || kind != websocket.MessageBinary || len(frame) < 3 || int(binary.BigEndian.Uint16(frame)) != len(b) {
-			t.Fatal("bad frame or size", err)
+		if err != nil || kind != websocket.MessageBinary {
+			t.Fatal("missing binary frame", err)
 		}
-		raw := frame[2:]
+		raw := frame
 		if compressed {
-			if len(raw) >= len(b) {
+			if len(frame) < 4 || frame[0] != packedPrefix || int(binary.BigEndian.Uint16(frame[1:])) != len(b) || len(frame) >= len(b) {
 				t.Fatal("expected compressed log output")
 			}
 			t.Logf("%d PTY bytes -> %d WSS payload bytes", len(b), len(frame))
-			raw, err = d.DecodeAll(raw, nil)
+			raw, err = d.DecodeAll(frame[3:], nil)
+		} else if bytes.HasPrefix(frame, []byte{packedPrefix, packedPrefix}) {
+			raw = frame[1:]
 		}
 		if err != nil || !bytes.Equal(raw, b) {
 			t.Fatal("PTY bytes changed", err)
@@ -55,6 +57,7 @@ func TestTerminalCodecAndResume(t *testing.T) {
 		f.msg.Received += uint64(len(raw))
 	}
 	echo([]byte("界"), false)
+	echo([]byte{0xff, 0x80, 0x00, 0x07}, false)
 	noise := make([]byte, 4096)
 	rand.Read(noise)
 	echo(noise, false)
@@ -79,6 +82,30 @@ func TestTerminalCodecAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.receive(next, "resumed")
+	f.detach(next)
+	f.msg.Codec = outputCodec
+	ws = f.ws(f.ctx, f.base, f.ticket("resume", f.msg), testURL, 101)
+	defer ws.CloseNow()
+	f.ready(ws, true)
+	// No extra request is needed to compress the first resumed block.
+	kind, data, err = ws.Read(f.ctx)
+	boundary.Type, boundary.Name = "", ""
+	if err != nil || kind != websocket.MessageText || json.Unmarshal(data, &boundary) != nil ||
+		boundary.Type != "codec" || boundary.Name != outputCodec {
+		t.Fatal("resume did not restore framing", err)
+	}
+	echo(logs, true)
+	if err := ws.Write(f.ctx, websocket.MessageText, []byte(`{"type":"probe","seq":7}`)); err != nil {
+		t.Fatal(err)
+	}
+	kind, data, err = ws.Read(f.ctx)
+	var probe struct {
+		Type string
+		Seq  uint32
+	}
+	if err != nil || kind != websocket.MessageText || json.Unmarshal(data, &probe) != nil || probe.Type != "pong" || probe.Seq != 7 {
+		t.Fatal("network probe did not stay on the control channel", err)
+	}
 }
 
 func TestAdaptiveFlight(t *testing.T) {
@@ -107,6 +134,11 @@ func TestAdaptiveFlight(t *testing.T) {
 		sample := wire.quality.Load().next(3 * time.Second)
 		if sample.jitter <= 0 || sample.timeout() <= wire.quality.Load().timeout() || sample.timeout() > 24*time.Second {
 			t.Fatal("unstable heartbeat deadline")
+		}
+		wire.quality.Store(&linkSample{congested: true})
+		w.flight.limit = terminalWindow
+		if err := w.reserve(t.Context(), terminalFrame); err != nil || !w.acknowledge(terminalFrame) || w.flight.limit != 128<<10 {
+			t.Fatal("TCP retries ignored")
 		}
 	})
 }

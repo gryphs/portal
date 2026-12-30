@@ -85,6 +85,7 @@ func Serve(parent context.Context, cfg ServeConfig) error {
 		ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 90 * time.Second,
 		IdleTimeout: 90 * time.Second, MaxHeaderBytes: 32 << 10,
 		BaseContext: func(net.Listener) context.Context { return ctx },
+		ConnContext: transport.SocketContext,
 	}
 	if err := db.Audit(store.Actor{Name: "local"}, "platform.start", cfg.Version, "ok"); err != nil {
 		return err

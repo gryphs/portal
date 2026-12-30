@@ -36,6 +36,7 @@ type ticket struct {
 	size          dimensions
 	flow          bool
 	protected     bool
+	packed        bool
 	resumeID      string
 	epoch, offset uint64
 	expires       time.Time
@@ -199,17 +200,16 @@ func (s *Server) terminal(q *request) (any, error) {
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(32 << 10)
+	wire := s.terminalWire(q, ws)
 	opened := false
 	err = s.nodes.Terminal(ctx, h.ID, v.revision, func(live context.Context, shell *remote.Terminal) error {
 		var output io.Writer
-		var wire *terminalWire
 		var stream *streamOutput
 		var ack func(int) bool
 		if v.protected {
 			stream = &streamOutput{ctx: live}
 			output = stream
 		} else {
-			wire = &terminalWire{ws: ws}
 			direct := &terminalOutput{ctx: live, wire: wire, cancel: cancel}
 			if v.flow {
 				direct.window = &outputWindow{flight: flight{wire: wire}}
@@ -227,13 +227,14 @@ func (s *Server) terminal(q *request) (any, error) {
 		opened = true
 		record.online.Store(true)
 		if stream != nil {
-			return s.runProtected(live, cancel, ws, record, shell, stdin, stream, v.revision)
+			return s.runProtected(live, cancel, wire, record, shell, stdin, stream, v.revision)
 		}
-		msg := map[string]string{"type": "ready", "id": record.info.ID}
+		msg := map[string]any{"type": "ready", "id": record.info.ID}
 		if v.flow {
 			msg["codec"] = outputCodec
+			msg["heartbeat"] = true
 		}
-		if err := sendControl(live, ws, msg); err != nil {
+		if err := wire.control(live, msg); err != nil {
 			return err
 		}
 		go func() {
@@ -245,29 +246,19 @@ func (s *Server) terminal(q *request) (any, error) {
 		if live.Err() != nil {
 			return live.Err()
 		}
-		sendControl(live, ws, map[string]any{"type": "exit", "code": exit})
+		wire.control(live, map[string]any{"type": "exit", "code": exit})
 		return nil
 	})
 	if !opened {
 		s.cfg.DB.Audit(q.actor(), "terminal.open", target, "failed")
 		if err != nil && ctx.Err() == nil {
 			p := describe(err)
-			sendControl(ctx, ws, map[string]string{"type": "error", "code": p.Code, "message": p.Message})
+			wire.control(ctx, map[string]string{"type": "error", "code": p.Code, "message": p.Message})
 		}
 	} else {
 		s.cfg.DB.Audit(q.actor(), "terminal.close", target, "ok")
 	}
 	return nil, nil
-}
-
-func sendControl(ctx context.Context, ws *websocket.Conn, value any) error {
-	deadline, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	b, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	return ws.Write(deadline, websocket.MessageText, b)
 }
 
 type terminalOutput struct {
@@ -340,12 +331,21 @@ func (s *Server) readTerminal(ctx context.Context, wire *terminalWire, shell *re
 				Type  string `json:"type"`
 				Name  string `json:"name"`
 				Bytes int    `json:"bytes"`
+				Seq   uint32 `json:"seq"`
 			}
 			if len(b) > 256 || json.Unmarshal(b, &v) != nil {
 				return true
 			}
 			if v.Type == "close" {
 				return true
+			}
+			// A browser cannot send a WebSocket Ping. After a missed
+			// heartbeat it can check both directions without writing stdin.
+			if v.Type == "probe" && ack != nil && v.Seq != 0 {
+				if wire.control(ctx, map[string]any{"type": "pong", "seq": v.Seq}) != nil {
+					return false
+				}
+				continue
 			}
 			if v.Type == "codec" && ack != nil && v.Name == outputCodec {
 				if err := wire.enable(ctx); err != nil {
