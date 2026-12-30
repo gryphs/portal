@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/gryphs/portal/releases/tag/v1.0.0"><strong>下载 v1.0.0</strong></a> ·
+  <a href="https://github.com/gryphs/portal/releases/tag/v1.1.0"><strong>下载 v1.1.0</strong></a> ·
   <a href="#安装与运行">安装</a> ·
   <a href="docs/PREVIEW.md">截图导览</a> ·
   <a href="#文档索引">手册</a>
@@ -18,7 +18,7 @@
 
 [![Portal 分屏 SSH 工作台，左侧运行 top，右侧查看 Ubuntu 系统、磁盘和服务状态](docs/screenshots/ssh.png)](docs/PREVIEW.md#ssh-工作台)
 
-只需在一台 Linux 平台主机上运行 Portal。浏览器通过 **HTTPS 和同源 WSS 访问固定端口 `11888`**，平台通过 SSH 和 SFTP 连接子服务器。支持直接使用 IP 地址和自签名证书。子服务器无需安装 Portal。
+只需在一台 Linux 平台主机上运行 Portal。浏览器通过 HTTPS 和同源 WSS 访问 Portal，可以用 **IP 直连 `11888`**，也可以通过[本机反向代理](docs/DEPLOYMENT.md#本机反向代理)使用 **HTTPS 域名**。平台通过 SSH 和 SFTP 连接子服务器。子服务器无需安装 Portal。
 
 在工作台中可以同时打开多台主机，拖动标签分屏。排查问题时，切到存储分析查目录占用，打开配置文件对比修改，再回到原来的终端，先前的会话仍在运行。
 
@@ -33,10 +33,10 @@ Go 程序内嵌 React 控制台、字体、文件校验模块和本地数据库�
 
 ### 下载与校验
 
-用有仓库读取权限的 GitHub 账号登录，在 [v1.0.0 发布页](https://github.com/gryphs/portal/releases/tag/v1.0.0) 下载 [portal](https://github.com/gryphs/portal/releases/download/v1.0.0/portal) 和 [portal.sha256](https://github.com/gryphs/portal/releases/download/v1.0.0/portal.sha256)，放在同一空目录。也可在已登录 GitHub CLI 的机器上执行以下命令。
+在 [v1.1.0 发布页](https://github.com/gryphs/portal/releases/tag/v1.1.0) 下载 [portal](https://github.com/gryphs/portal/releases/download/v1.1.0/portal) 和 [portal.sha256](https://github.com/gryphs/portal/releases/download/v1.1.0/portal.sha256)，放在同一空目录。也可在已登录 GitHub CLI 的机器上执行以下命令。
 
 ```sh
-gh release download v1.0.0 \
+gh release download v1.1.0 \
   --repo gryphs/portal \
   --pattern portal \
   --pattern portal.sha256
@@ -48,10 +48,10 @@ gh release download v1.0.0 \
 sha256sum -c portal.sha256
 ```
 
-确认显示 `portal: OK`，并通过可信渠道核对预期摘要。校验不符时停止安装。v1.0.0 的 Linux amd64 程序约 20.7 MiB，SHA-256 如下。
+确认显示 `portal: OK`，并通过可信渠道核对预期摘要。校验不符时停止安装。v1.1.0 的 Linux amd64 程序约 21.2 MiB，SHA-256 如下。
 
 ```text
-8e1741725631ca9fe744490afa45b59c8d15485de3e3e43de17aa4f7c905a2c3
+0ad0f81255a84f15782ce72967e7a7e9d5b3eb85f0ea735b6071475ad544c029
 ```
 
 ```sh
@@ -59,7 +59,17 @@ chmod 0755 ./portal
 ./portal version
 ```
 
-接下来选择一种运行方式。两种方式都使用 `11888`，请勿在同一监听地址同时运行。实例数据相互独立。
+### 已安装实例升级与域名访问
+
+先[备份并校验](docs/RECOVERY.md#备份)。在受管目录外用刚下载的新版程序升级，把 `portal.example.com` 替换成实际域名。升级会中断管理会话、终端和传输，保留原监听 IP、网段和服务启停状态。只升级程序可省略域名参数。
+
+```sh
+sudo ./portal upgrade --proxy-domain=portal.example.com
+```
+
+Portal 始终监听 `127.0.0.1:11888`。同机代理用域名证书提供 HTTPS 443，保留外部 Host 和 Origin，转发 WebSocket 升级请求，回源到 **`https://127.0.0.1:11888`**。直连网段限制不会筛选代理背后的浏览器，请在代理处限制来源。[查看 Nginx 配置、证书与多域名示例](docs/DEPLOYMENT.md#本机反向代理)
+
+首次安装只需域名入口时，可用 `sudo ./portal install --bind=127.0.0.1 --proxy-domain=portal.example.com`。如需保留直连，按下文指定管理网 IP 和网段，再加上域名参数。
 
 ### 安装为系统服务
 
@@ -110,7 +120,7 @@ sudo /usr/local/bin/portal health \
 
 ## 接入第一台服务器
 
-1. **核实平台身份。** 在可信的平台主机控制台执行上面的 `cert` 命令。对照浏览器证书详情中的 SHA-256 指纹和访问地址。匹配后按组织策略配置信任，再输入平台密码。换证后重新核验。
+1. **核实平台身份。** 通过代理访问时，确认域名及其 HTTPS 证书受信。直连时，在可信的平台主机控制台执行 `portal cert`，对照浏览器证书的 SHA-256 指纹和访问地址。匹配后按组织策略配置信任，再输入平台密码。换证后重新核验。
 2. **保护账号并测试 WSS。** 在「平台设置」绑定 TOTP 验证器，离线保管恢复码。点击「检测连接」，确认双向数据为 `3 / 3`。这一步无需任何 SSH 凭据。[查看诊断截图](docs/PREVIEW.md#终端连接诊断)
 3. **登记节点。** 在「节点管理 → 添加节点」填写名称、地址、SSH 端口和远程用户，点击「获取指纹」。通过子服务器的可信控制台运行界面给出的核验命令。若显示 `ssh-ed25519`，可使用下方命令。
 
@@ -141,7 +151,7 @@ sudo /usr/local/bin/portal health \
 
 ### 界面预览
 
-点击图片查看原图。首屏的分屏终端来自隔离的 Ubuntu 24.04 虚拟机。下图使用隔离测试端与示例数据。安全平台来自[当前源码构建](#从源码构建)，v1.0.0 下载包仍使用原安全中心。[查看全部 20 张截图与操作说明](docs/PREVIEW.md)
+点击图片查看原图。首屏的分屏终端来自隔离的 Ubuntu 24.04 虚拟机。下图使用隔离测试端与示例数据。[查看全部 20 张截图与操作说明](docs/PREVIEW.md)
 
 | 集群资源趋势 | 目录占用分析 |
 | :---: | :---: |
@@ -182,6 +192,7 @@ Portal 面向一个受信管理域。平台主机能使用所有已登记的凭�
 | 状态 | `sudo /usr/local/bin/portal status` 或 `sudo journalctl -u portal.service --since today --no-pager` |
 | 启停 | `sudo /usr/local/bin/portal start`、`sudo /usr/local/bin/portal stop` 或 `sudo /usr/local/bin/portal restart` |
 | 来源 | `sudo /usr/local/bin/portal configure --web-cidr=10.60.0.0/16`，替换为实际网段 |
+| 代理域名 | `sudo /usr/local/bin/portal configure --proxy-domain=portal.example.com`，使用 `--proxy-domain=` 关闭 |
 | 升级 | 校验新文件并赋予执行权限，用受管目录外的新版本执行 `sudo ./portal-new upgrade` |
 | 回退 | `sudo /usr/local/bin/portal rollback`，恢复最近一次受管变更前的程序及网络配置 |
 | 卸载 | `sudo /usr/local/bin/portal uninstall`，停用服务并移除受管程序和单元，**保留数据库、证书与主密钥** |
@@ -192,12 +203,12 @@ Portal 面向一个受信管理域。平台主机能使用所有已登记的凭�
 
 | 现象 | 建议先检查 |
 | --- | --- |
-| GitHub 下载提示 404 | 确认当前账号可以查看此私有仓库。使用 `gh auth status` 确认 CLI 的登录账号，核对标签和文件名。 |
-| 无法打开管理页 | 使用 `https://` 和端口 `11888`。核对 `status`、监听 IP、客户端实际来源和防火墙。来源不符合策略时连接会在 TLS 握手前被拒绝。 |
+| GitHub 下载提示 404 | 打开[发布页](https://github.com/gryphs/portal/releases/latest)，核对标签和文件名。 |
+| 无法打开管理页 | 直连使用 HTTPS 11888，域名代理使用 HTTPS 443。核对服务状态、监听 IP、来源限制和防火墙。 |
 | 首页正常，终端连不上 | `health` 检查 HTTPS 首页和匿名会话限制。再用「平台设置 → 检测连接」检查 WSS。若失败，先复核证书信任、同源地址和代理支持。 |
 | WSS 正常，只有个别节点失败 | 核对目标网段、SSH 端口、主机指纹、登录账号与 PTY 权限。指纹变化需独立核查。 |
 | 终端可用，部分工具不可用 | 文件管理依赖 SFTP，系统服务依赖 systemd，日志和安全模块还受节点工具及账号权限限制。[逐项核对](docs/OPERATIONS.md#节点适配范围) |
-| 当前源码版提示操作过于频繁或 HTTP 429 | 先按提示等待。管理员可在「平台设置 → SSH 运行状态」查看工具连接、缓存和限流统计。参见[工具限流与排查](docs/OPERATIONS.md#工具限流与排查)。 |
+| 提示操作过于频繁或 HTTP 429 | 先按提示等待。管理员可在「平台设置 → SSH 运行状态」查看工具连接、缓存和限流统计。参见[工具限流与排查](docs/OPERATIONS.md#工具限流与排查)。 |
 
 ## 从源码构建
 
@@ -205,11 +216,11 @@ Portal 面向一个受信管理域。平台主机能使用所有已登记的凭�
 
 ```sh
 gh repo clone gryphs/portal -- \
-  --branch v1.0.0 --depth 1
+  --branch v1.1.0 --depth 1
 cd portal
-make build VERSION=1.0.0 ARCH=amd64
+make build VERSION=1.1.0 ARCH=amd64
 ./bin/portal version
-make verify-binary VERSION=1.0.0 \
+make verify-binary VERSION=1.1.0 \
   ARCH=amd64
 ```
 
