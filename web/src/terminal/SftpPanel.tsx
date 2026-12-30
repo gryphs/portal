@@ -5,7 +5,7 @@ import { bytes, connection, cx, dirname } from '../format'
 import { LiteralPath, Button, IconButton, Item, Loading, Menu, MenuDivider, SearchBox, useConfirm } from '../ui'
 import { useWorkspace } from '../workspace'
 import { useRemote, Result, usePages, type Target } from '../operations/shared'
-import { maxEdit, maxTransfer, protectedPath, type Entry, type Directory } from '../operations/files/model'
+import { listOnly, maxEdit, maxTransfer, protectedPath, type Entry, type Directory } from '../operations/files/model'
 import { Breadcrumbs, Details, FileIcon, useFilePick } from '../operations/files/Widgets'
 import { ActionDialog } from '../operations/files/Actions'
 import { Transfer } from '../operations/files/Transfer'
@@ -36,7 +36,8 @@ export default function SftpPanel({node,directory,hints,editable,remember,close,
   const [hidden,setHidden]=useState(false)
   const [text,setText]=useState('')
   const query=useRemote<Directory>(node,'files?path='+encodeURIComponent(path))
-  const {input,dragging,dragProps,pick}=useFilePick(query.isSuccess&&!sheet,files=>setSheet({type:'transfer',files}))
+  const canCreate=query.isSuccess&&!listOnly(path)
+  const {input,dragging,dragProps,pick}=useFilePick(canCreate&&!sheet,files=>setSheet({type:'transfer',files}))
   const word=text.trim().toLowerCase()
   const visible=(query.data?.items||[]).filter(f=>(hidden||!f.name.startsWith('.'))&&(!word||f.name.toLowerCase().includes(word)))
   const {items,reset,pagination}=usePages(visible,60)
@@ -79,11 +80,11 @@ export default function SftpPanel({node,directory,hints,editable,remember,close,
     <div className="sftp-actions">
       <IconButton icon={ArrowUp} size="sm" label="上级目录" disabled={path==='/'} onClick={()=>navigate(dirname(path))}/>
       <IconButton icon={RefreshCw} size="sm" label="刷新目录" busy={query.isFetching} onClick={()=>query.refetch()}/>
-      <IconButton icon={FolderPlus} size="sm" label="新建目录" disabled={disabled} onClick={()=>setSheet({type:'mkdir'})}/>
-      <IconButton icon={FilePlus2} size="sm" label="新建文件" disabled={disabled} onClick={()=>setSheet({type:'editor'})}/>
+      <IconButton icon={FolderPlus} size="sm" label="新建目录" disabled={!canCreate} onClick={()=>setSheet({type:'mkdir'})}/>
+      <IconButton icon={FilePlus2} size="sm" label="新建文件" disabled={!canCreate} onClick={()=>setSheet({type:'editor'})}/>
       <IconButton icon={hidden?EyeOff:Eye} size="sm" label={hidden?'隐藏点文件':'显示点文件'} className={cx(hidden&&'active')} onClick={()=>{setHidden(!hidden);reset()}}/>
       <div className="grow"/>
-      <Button icon={Upload} size="sm" variant="soft" disabled={disabled} onClick={()=>input.current?.click()}>上传</Button>
+      <Button icon={Upload} size="sm" variant="soft" disabled={!canCreate} onClick={()=>input.current?.click()}>上传</Button>
       <input ref={input} hidden type="file" multiple onChange={e=>{pick(Array.from(e.target.files||[]));e.target.value=''}}/>
     </div>
     <SearchBox placeholder="筛选当前目录" value={text} onChange={v=>{setText(v);reset()}}/>
@@ -95,7 +96,7 @@ export default function SftpPanel({node,directory,hints,editable,remember,close,
             {entry.kind==='file'?<small>{bytes(entry.size)}</small>:entry.kind==='dir'?<ChevronRight/>:null}
           </button>
           <Menu trigger={<Button size="sm" className="icon-btn" variant="ghost" aria-label={entry.name+' 操作'} icon={Ellipsis}/>}>
-            {entry.kind==='file'&&<Item icon={ArrowDownToLine} disabled={entry.size>maxTransfer} onClick={()=>setSheet({type:'transfer',entry})}>下载文件</Item>}
+            {entry.kind==='file'&&<Item icon={ArrowDownToLine} disabled={listOnly(entry.path)||entry.size>maxTransfer} onClick={()=>setSheet({type:'transfer',entry})}>下载文件</Item>}
             <Item icon={Copy} onClick={()=>void navigator.clipboard.writeText(entry.path).then(()=>toast.success('已复制路径'),()=>toast.error('无法写入剪贴板'))}>复制完整路径</Item>
             <Item icon={ArrowRightToLine} disabled={!editable} onClick={()=>void fill(entry.path)}>将路径填入终端</Item>
             {entry.kind==='dir'&&<Item icon={FolderInput} disabled={!editable} onClick={()=>void fill(entry.path,true)}>填入 cd 命令</Item>}

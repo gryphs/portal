@@ -19,8 +19,8 @@ const scanStart = `# portal:disk
 command -v timeout >/dev/null 2>&1 && command -v nice >/dev/null 2>&1 || exit 127
 [ -d "$1" ] && [ ! -L "$1" ] || exit 66
 [ -r "$1" ] && [ -x "$1" ] || exit 77
-physical=$(cd -P "$1" && pwd -P) || exit 77
-[ "$physical" = "$1" ] || exit 78
+cd -P "$1" || exit 77
+[ "$PWD" = "$1" ] || exit 78
 if command -v ionice >/dev/null 2>&1; then ionice -c 3 -p "$$" >/dev/null 2>&1 || :; fi
 `
 
@@ -32,10 +32,10 @@ case $rc in
 esac`
 
 const duScript = scanStart + `command -v du >/dev/null 2>&1 || exit 127
-timeout -k 3 55 nice -n 15 du -x -B1 --max-depth=1 --null -- "$1"` + scanEnd
+timeout -k 3 55 nice -n 15 du -x -B1 --max-depth=1 --null -- .` + scanEnd
 
 const largeScript = scanStart + `command -v find >/dev/null 2>&1 || exit 127
-timeout -k 3 55 nice -n 15 find "$1" -xdev -type f -size "+${2}c" -printf '%s\t%p\0'` + scanEnd
+timeout -k 3 55 nice -n 15 find . -xdev -type f -size "+${2}c" -printf '%s\t%p\0'` + scanEnd
 
 type DiskItem struct {
 	Path  string `json:"path"`
@@ -120,7 +120,7 @@ func LargeFiles(r Runner, root string, minMiB int) (DiskReport, error) {
 func parseDisk(root string, data []byte, large bool) (DiskReport, error) {
 	out := DiskReport{Path: root}
 	top := make(largest, 0, diskItems)
-	prefix := strings.TrimSuffix(root, "/") + "/"
+	base := strings.TrimSuffix(root, "/")
 	switch {
 	case bytes.HasSuffix(data, []byte("\x00portal-status=0\x00")):
 	case bytes.HasSuffix(data, []byte("\x00portal-status=1\x00")):
@@ -142,12 +142,9 @@ func parseDisk(root string, data []byte, large bool) (DiskReport, error) {
 		if !ok || err != nil {
 			return DiskReport{}, ErrFormat
 		}
-		if len(raw) > 4096 {
-			out.Partial = true
-			continue
-		}
-		p := string(raw)
-		if !large && p == root {
+		// The script enters the checked directory once. Do not normalize
+		// dot segments or accept an absolute path supplied by a tool.
+		if !large && string(raw) == "." {
 			if rootSeen {
 				return DiskReport{}, ErrFormat
 			}
@@ -155,7 +152,13 @@ func parseDisk(root string, data []byte, large bool) (DiskReport, error) {
 			out.Total = size
 			continue
 		}
-		if !strings.HasPrefix(p, prefix) || !ValidPath(p) || (!large && path.Dir(p) != root) {
+		relative, ok := bytes.CutPrefix(raw, []byte("./"))
+		if !ok || len(relative) == 0 || len(base)+1+len(relative) > 4096 {
+			out.Partial = true
+			continue
+		}
+		p := string(raw[1:]) // /relative, before adding the common root
+		if !ValidPath(p) || (!large && path.Dir(p) != "/") {
 			out.Partial = true
 			continue
 		}
@@ -182,8 +185,9 @@ func parseDisk(root string, data []byte, large bool) (DiskReport, error) {
 	}
 	slices.SortFunc(top, compareItem)
 	out.Items, out.Other = top, sum
-	for _, i := range top {
-		out.Other -= i.Bytes
+	for i := range top {
+		out.Other -= top[i].Bytes
+		top[i].Path = base + top[i].Path
 	}
 	return out, nil
 }
@@ -193,7 +197,11 @@ func validTextPath(s string) bool {
 		return false
 	}
 	for _, r := range s {
-		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+		// U+FFFD could be the JSON decoder's replacement for invalid UTF-8
+		// or an unpaired surrogate. Never map either onto a real filename.
+		// Preserve the joiners used by scripts and emoji.
+		if unicode.IsControl(r) || r == utf8.RuneError || r == '\u2028' || r == '\u2029' ||
+			unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d' {
 			return false
 		}
 	}

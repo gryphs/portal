@@ -343,11 +343,11 @@ Conflicts=legacy.service
 		case strings.Contains(cmd, "portal:disk"):
 			switch {
 			case strings.Contains(cmd, "-type f"):
-				io.WriteString(out, "3489660928\t/var/log/archive.tar\x00123456789\t/data/test.dat\x00\x00portal-status=0\x00")
+				io.WriteString(out, "3489660928\t./var/log/archive.tar\x00123456789\t./data/test.dat\x00\x00portal-status=0\x00")
 			case input == "/var\n":
-				io.WriteString(out, "4294967296\t/var/log\x005368709120\t/var\x00\x00portal-status=0\x00")
+				io.WriteString(out, "4294967296\t./log\x005368709120\t.\x00\x00portal-status=0\x00")
 			default:
-				io.WriteString(out, "25769803776\t/var\x0012884901888\t/usr\x008589934592\t/home\x006442450944\t/opt\x003221225472\t/root\x001073741824\t/etc\x0066571993088\t/\x00\x00portal-status=0\x00")
+				io.WriteString(out, "25769803776\t./var\x0012884901888\t./usr\x008589934592\t./home\x006442450944\t./opt\x003221225472\t./root\x001073741824\t./etc\x0066571993088\t.\x00\x00portal-status=0\x00")
 			}
 		default:
 			return 127

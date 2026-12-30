@@ -15,7 +15,7 @@ import { Result, ToolHeader, usePages, useRemote, type Target } from '../shared'
 import { ActionDialog } from './Actions'
 import { Transfer } from './Transfer'
 import { Relay } from './Relay'
-import { maxEdit, maxTransfer, protectedPath, type Action, type Directory, type Entry } from './model'
+import { canScan, listOnly, maxEdit, maxTransfer, protectedPath, type Action, type Directory, type Entry } from './model'
 import { FileIcon, Breadcrumbs, Details, useFilePick } from './Widgets'
 import './files.css'
 
@@ -79,12 +79,12 @@ export default function Files({node}:Target){
     const mutable=!protectedPath(entry.path)&&entry.kind!=='special'
     const list:Choice[]=[]
     if(entry.kind==='dir'){
-      list.push({text:'打开目录',icon:FolderOpen,run:()=>open(entry)},{text:'分析磁盘占用',icon:HardDrive,run:()=>go('disk',node,entry.path)})
+      list.push({text:'打开目录',icon:FolderOpen,run:()=>open(entry)},{text:'分析磁盘占用',icon:HardDrive,disabled:!canScan(entry.path),run:()=>go('disk',node,entry.path)})
     }
     if(entry.kind==='file'){
       list.push({text:'在线编辑',icon:PencilLine,run:()=>open(entry),disabled:!mutable||entry.size>maxEdit||entry.specialMode},
-        {text:'下载',icon:Download,run:()=>setSheet({type:'transfer',entry}),disabled:entry.size>maxTransfer},
-        {text:'复制到其他节点',icon:ArrowRightLeft,run:()=>setSheet({type:'relay',entry}),disabled:entry.size>maxTransfer})
+        {text:'下载',icon:Download,run:()=>setSheet({type:'transfer',entry}),disabled:listOnly(entry.path)||entry.size>maxTransfer},
+        {text:'复制到其他节点',icon:ArrowRightLeft,run:()=>setSheet({type:'relay',entry}),disabled:listOnly(entry.path)||entry.size>maxTransfer})
     }
     list.push({text:'复制完整路径',icon:Clipboard,run:async()=>{
       try{await navigator.clipboard.writeText(entry.path);toast.success('已复制路径')}catch{toast.error('无法写入剪贴板')}
@@ -98,15 +98,17 @@ export default function Files({node}:Target){
   }
   const close=()=>setSheet(null)
   const saved=()=>{close();void query.refetch()}
-  const {input,dragging,dragProps,pick}=useFilePick(query.isSuccess&&!sheet,files=>setSheet({type:'transfer',files}))
+  const canCreate=query.isSuccess&&!listOnly(path)
+  const {input,dragging,dragProps,pick}=useFilePick(canCreate&&!sheet,files=>setSheet({type:'transfer',files}))
   const total=query.data?.items.length||0
   return <>
     <ToolHeader node={node} noTerminal>
-      <Button icon={FolderPlus} disabled={!query.isSuccess} onClick={()=>setSheet({type:'action',action:'mkdir'})}>新建目录</Button>
-      <Button icon={FilePlus2} disabled={!query.isSuccess} onClick={()=>setSheet({type:'editor'})}>新建文件</Button>
-      <Button icon={Upload} variant="primary" disabled={!query.isSuccess} onClick={()=>input.current?.click()}>上传</Button>
+      <Button icon={FolderPlus} disabled={!canCreate} onClick={()=>setSheet({type:'action',action:'mkdir'})}>新建目录</Button>
+      <Button icon={FilePlus2} disabled={!canCreate} onClick={()=>setSheet({type:'editor'})}>新建文件</Button>
+      <Button icon={Upload} variant="primary" disabled={!canCreate} onClick={()=>input.current?.click()}>上传</Button>
       <input ref={input} hidden type="file" multiple onChange={e=>{pick(Array.from(e.target.files||[]));e.target.value=''}}/>
     </ToolHeader>
+    {listOnly(path)&&<Notice>此系统目录仅允许浏览文件列表。</Notice>}
     <section className="card files-panel" {...dragProps}>
       {dragging&&<div className="drop-zone"><Upload/>上传至 {node.name}<span className="mono wrap-text"><LiteralPath value={path}/></span></div>}
       <div className="file-toolbar">
@@ -147,7 +149,7 @@ export default function Files({node}:Target){
                     <td className="mono"><button className="file-mode" onClick={()=>info(entry)}>{entry.permissions}</button></td>
                     <td className="muted">{entry.uid} / {entry.gid}</td>
                     <td><div className="right-actions">
-                      {entry.kind==='file'&&<IconButton label={'下载 '+entry.name} icon={Download} disabled={entry.size>maxTransfer} size="sm" onClick={()=>setSheet({type:'transfer',entry})}/>}
+                      {entry.kind==='file'&&<IconButton label={'下载 '+entry.name} icon={Download} disabled={listOnly(entry.path)||entry.size>maxTransfer} size="sm" onClick={()=>setSheet({type:'transfer',entry})}/>}
                       <Menu trigger={<Button size="sm" icon={Ellipsis} className="icon-btn" variant="ghost" aria-label={entry.name+' 更多操作'}/>}>
                         {options.map(o=><div key={o.text}>{o.divide&&<MenuDivider/>}<Item icon={o.icon} onClick={o.run} disabled={o.disabled} danger={o.danger}>{o.text}</Item></div>)}
                       </Menu>

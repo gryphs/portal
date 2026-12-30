@@ -3,6 +3,7 @@ package linux
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -66,6 +67,42 @@ func TestJournal(t *testing.T) {
 	}
 }
 
+func TestLogScriptUsesPhysicalDirectoryAndRegularFiles(t *testing.T) {
+	base := t.TempDir()
+	logs := filepath.Join(base, "log")
+	if err := os.Mkdir(logs, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Replace every fixed log root before invoking the shell. No system
+	// logs or other directories outside the fixture are read.
+	script := program(strings.ReplaceAll(fileLogScript, "/var/log", quote(logs)), 2)
+	read := func(source, want string, status int) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", script)
+		cmd.Stdin = strings.NewReader(source + "\n1\n")
+		output, err := cmd.Output()
+		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != status || string(output) != want {
+			t.Fatalf("read %q: %q, %v", source, output, err)
+		}
+	}
+	read("auth", "", 66)
+	if err := os.WriteFile(filepath.Join(logs, "messages"), []byte("first\nlast\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	read("system", "last\n", 0)
+	if err := os.Symlink("messages", filepath.Join(logs, "auth.log")); err != nil {
+		t.Fatal(err)
+	}
+	read("auth", "", 78)
+	if err := os.Rename(logs, logs+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(logs+"\n", logs); err != nil {
+		t.Fatal(err)
+	}
+	read("system", "", 78)
+}
+
 func TestDiskScan(t *testing.T) {
 	r := localRunner{t.Context()}
 	root := filepath.Join(t.TempDir(), "数据 'a' $USER")
@@ -117,5 +154,28 @@ func TestProcesses(t *testing.T) {
 	}
 	if strings.Contains(r.script, "args=") {
 		t.Fatal("command-line arguments collected")
+	}
+}
+
+func TestPathsRejectInvisibleControlsAndKeepJoiners(t *testing.T) {
+	for _, name := range []string{"\u200b", "\u2060", "\u00ad", "\u2028", "\u2029", "\u202e", "\u2066", "\ufeff", "\ufffd", "\xff"} {
+		p := "/dir/a" + name + "b"
+		a := FileChange{Action: "mkdir", Path: p}
+		if ValidPath(p) || scanAllowed(p) || a.Validate() == nil {
+			t.Errorf("accepted ambiguous path %q", p)
+		}
+	}
+	for _, p := range []string{"/目录/  前 后  ", "/目录/👩\u200d💻", "/目录/ب\u200cت"} {
+		if !ValidPath(p) || !scanAllowed(p) {
+			t.Errorf("rejected %q", p)
+		}
+	}
+}
+
+func TestDiskOnlyUsesRelativePathsUnderCheckedRoot(t *testing.T) {
+	data := []byte("9\t/root/absolute\x008\t../peer\x007\t./../peer\x006\t.//ambiguous\x005\t./\x004\t./name  here \x00\x00portal-status=0\x00")
+	r, err := parseDisk("/root", data, true)
+	if err != nil || !r.Partial || r.Total != 4 || r.Count != 1 || r.Items[0].Path != "/root/name  here " {
+		t.Fatalf("unexpected report %+v: %v", r, err)
 	}
 }

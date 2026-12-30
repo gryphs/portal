@@ -223,7 +223,7 @@ func fixtureCommand(cmd string, in io.Reader, out, stderr io.Writer) uint32 {
 	case strings.Contains(cmd, "portal:firewall"):
 		io.WriteString(out, "22\x00ufw\x00Status: active\n443/tcp ALLOW IN Anywhere\n")
 	case strings.Contains(cmd, "portal:disk"):
-		io.WriteString(out, "2048\t/var\x004096\t/\x00\x00portal-status=0\x00")
+		io.WriteString(out, "2048\t./var\x004096\t.\x00\x00portal-status=0\x00")
 	default:
 		return 127
 	}

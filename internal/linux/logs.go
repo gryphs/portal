@@ -39,14 +39,14 @@ journalctl -q --no-pager --output=json --output-fields=MESSAGE,PRIORITY,SYSLOG_I
 
 const fileLogScript = `# portal:system-log
 case "$1" in
-  system) set -- "$2" /var/log/syslog /var/log/messages ;;
-  auth) set -- "$2" /var/log/auth.log /var/log/secure ;;
+  system) set -- "$2" syslog messages ;;
+  auth) set -- "$2" auth.log secure ;;
   *) exit 127 ;;
 esac
 limit=$1
 shift
-physical=$(cd -P /var/log && pwd -P) || exit 77
-[ "$physical" = /var/log ] || exit 78
+cd -P /var/log || exit 77
+[ "$PWD" = /var/log ] || exit 78
 for file do
   [ ! -L "$file" ] || exit 78
   [ -f "$file" ] || continue

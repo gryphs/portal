@@ -1,10 +1,8 @@
-import { validPath } from '../operations/files/model'
-import { unsafePaste } from './commandText'
+import { canScan } from '../operations/files/model'
 
 export type DirectoryHints={reported?:string;selection?:string}
 export function safeDirectory(path:string){
-  return path.length<=4096&&!unsafePaste(path)&&!/\p{Cf}/u.test(path)&&
-    !/^\/(proc|sys|dev)(\/|$)/.test(path)&&validPath(path)&&new TextEncoder().encode(path).length<=4096
+  return path.length<=4096&&!/\p{Cf}/u.test(path)&&canScan(path)
 }
 
 // Remote programs can emit OSC 7 without being a shell. Treat it solely

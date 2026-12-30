@@ -410,6 +410,10 @@ async function files(page:Page) {
   page.on('request',req=>{if(req.method()==='POST'&&req.url().endsWith('/files'))writes++})
   const d=page.getByRole('dialog'),f='portal-ui.json'
   await button(page,'新建目录').click()
+  await d.getByLabel('目录名称').fill('名称\u200b混淆')
+  await expect(button(d,'创建目录')).toBeDisabled()
+  await d.getByLabel('目录名称').fill('开发👩‍💻')
+  await expect(button(d,'创建目录')).toBeEnabled()
   const oddName='  保留  空白 '
   await d.getByLabel('目录名称').fill(oddName)
   await button(d,'创建目录').click()
@@ -677,6 +681,12 @@ async function modules(page:Page) {
   await nav(page,'系统日志')
   await expect(page.getByText(/配置已加载/).first()).toBeVisible()
   await nav(page,'存储分析')
+  const root=page.getByLabel('扫描目录')
+  for(const path of ['', '//', '/proc', '/var/../', '/var/\u200bdata']){
+    await root.fill(path)
+    await expect(button(page,'开始扫描')).toBeDisabled()
+  }
+  await root.fill('/')
   await button(page,'开始扫描').click()
   await expect(page.locator('.disk-table .entry-name[title="/var"]')).toBeVisible()
   await button(page,'查找大文件').click()

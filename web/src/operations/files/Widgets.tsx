@@ -6,7 +6,7 @@ import type { Target } from '../shared'
 import { checksum } from './checksum'
 import { dateTime } from '../../format'
 import { LiteralPath, Button, CopyButton, IconButton, Modal, TextInput } from '../../ui'
-import { maxEdit, maxTransfer, names, validPath, type Entry } from './model'
+import { directoryPath, listOnly, maxEdit, maxTransfer, names, validPath, type Entry } from './model'
 
 export function FileIcon({entry}:{entry:Entry}){
   if(entry.kind==='dir')return <Folder className="folder-icon"/>
@@ -28,7 +28,7 @@ export function Breadcrumbs({path,navigate}:{path:string;navigate:(p:string)=>vo
   const open=()=>{setDraft(path);setEdit(true)}
   if(edit)return <form className="path-edit" onSubmit={e=>{
     e.preventDefault()
-    const clean=draft.replace(/\/+$/,'')||'/'
+    const clean=directoryPath(draft)
     if(!validPath(clean)){toast.error('请使用规范的绝对路径，例如 /var/log');return}
     navigate(clean);setEdit(false)
   }}>
@@ -50,7 +50,7 @@ export function Breadcrumbs({path,navigate}:{path:string;navigate:(p:string)=>vo
 }
 
 export function Details({entry,close,node}:Target&{entry:Entry;close:()=>void}){
-  const canVerify=entry.kind==='file'&&entry.size<=maxTransfer
+  const canVerify=entry.kind==='file'&&!listOnly(entry.path)&&entry.size<=maxTransfer
   const hash=useQuery({queryKey:['file-checksum',node.id,node.revision,entry.path,entry.version],enabled:false,
     queryFn:({signal})=>checksum(node,entry,signal),gcTime:0})
   return <Modal title="文件属性" description={<LiteralPath value={entry.name}/>} onClose={close}>

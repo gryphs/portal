@@ -8,6 +8,7 @@ import { MountTable } from '../nodes/MountTable'
 import { LiteralPath, Button, CardHeading, CopyButton, Empty, ErrorState, Field, Loading, Notice, SearchBox, Segments, TextInput } from '../ui'
 import { useWorkspace } from '../workspace'
 import { ToolHeader, usePages, type Target } from './shared'
+import { canScan, directoryPath } from './files/model'
 import './disk.css'
 
 type Kind='usage'|'large'
@@ -30,6 +31,7 @@ function Breakdown({scan,inspect}: {scan:Completed;inspect?: (path:string)=>void
   const usage=scan.kind==='usage'
   const {report}=scan
   const chart=useMemo(()=>makeChart(report,usage),[report,usage])
+  const enabled=(v:ChartItem)=>!!inspect&&!!v.path&&(!usage||canScan(v.path))
   const [selected,setSelected]=useState<ChartItem|null>(null)
   return <section className="card breakdown">
     <CardHeading title={usage?'目录占用分布':'大文件大小分布'}/>
@@ -38,17 +40,17 @@ function Breakdown({scan,inspect}: {scan:Completed;inspect?: (path:string)=>void
         <Pie data={chart} dataKey="bytes" nameKey="name" cx="50%" cy="50%" innerRadius={75} outerRadius={103} stroke="var(--surface)"
           startAngle={90} endAngle={-270} paddingAngle={chart.length===1?0:1.2} isAnimationActive={false}
           onMouseEnter={(_,i)=>setSelected(chart[i])} onMouseLeave={()=>setSelected(null)}
-          onClick={(_,i)=>{if(chart[i].path)inspect?.(chart[i].path)}}/>
+          onClick={(_,i)=>{if(enabled(chart[i]))inspect?.(chart[i].path)}}/>
         <Tooltip cursor={false} content={()=>null}/>
       </PieChart>
       <div className="pie-label">
-        <b>{bytes(selected?.bytes??report.total)}</b><span className="truncate">{selected?.name||(usage?'实际占用':'匹配文件总大小')}</span>
+        <b>{bytes(selected?.bytes??report.total)}</b><span className="truncate">{selected?<LiteralPath value={selected.name}/>:usage?'实际占用':'匹配文件总大小'}</span>
       </div>
     </div>
     <div className="breakdown-legend">
       {chart.map((v,i)=><button key={i} title={v.path||v.name} className={cx('row',selected===v&&'hover')}
         onMouseEnter={()=>setSelected(v)} onMouseLeave={()=>setSelected(null)} onFocus={()=>setSelected(v)} onBlur={()=>setSelected(null)}
-        aria-disabled={!v.path||!inspect} onClick={()=>v.path&&inspect?.(v.path)}>
+        aria-disabled={!enabled(v)} onClick={()=>enabled(v)&&inspect?.(v.path)}>
         <span className="dot" style={{color:v.fill}}/><span className="truncate"><LiteralPath value={v.name}/></span><b>{percent(v.bytes/report.total*100)}</b>
       </button>)}
     </div>
@@ -82,7 +84,7 @@ function ScanResult({node,scan,run}:Target&{scan:Completed;run?:(scan:Scan)=>voi
             <table className="data-table disk-table">
               <thead><tr><th>{usage?'目录':'文件路径'}</th><th className="align-right">{usage?'实际占用':'逻辑大小'}</th><th/></tr></thead>
               <tbody>{items.map(entry=><tr key={entry.path}>
-                <td><button className="entry-name" title={entry.path} disabled={!inspect} onClick={()=>inspect?.(entry.path)}>
+                <td><button className="entry-name" title={entry.path} disabled={!inspect||usage&&!canScan(entry.path)} onClick={()=>inspect?.(entry.path)}>
                   {usage?<Folder/>:<File/>}<span className="truncate"><LiteralPath value={usage?basename(entry.path):entry.path}/></span>
                 </button></td>
                 <td className="align-right"><span>{bytes(entry.bytes)}</span>
@@ -90,7 +92,7 @@ function ScanResult({node,scan,run}:Target&{scan:Completed;run?:(scan:Scan)=>voi
                 </td>
                 <td><div className="right-actions">
                   <CopyButton text={entry.path}/>
-                  <Button size="sm" variant="ghost" disabled={!inspect} onClick={()=>inspect?.(entry.path)}>{usage?'下钻':'所在目录'}<ChevronRight/></Button>
+                  <Button size="sm" variant="ghost" disabled={!inspect||usage&&!canScan(entry.path)} onClick={()=>inspect?.(entry.path)}>{usage?'下钻':'所在目录'}<ChevronRight/></Button>
                 </div></td>
               </tr>)}</tbody>
             </table>
@@ -122,7 +124,7 @@ export default function Disk({node}:Target){
     return ()=>clearTimeout(timer)
   },[retryAt])
   async function run(scan:Scan){
-    if(controller.current||retryAt)return
+    if(controller.current||retryAt||!canScan(scan.path))return
     const c=new AbortController()
     controller.current=c
     setPath(scan.path);setKind(scan.kind);setPending(scan);setError('');setResult(null)
@@ -141,7 +143,8 @@ export default function Disk({node}:Target){
     }
   }
   function changeKind(k:Kind) {if(!pending&&k!==kind){setKind(k);setError('');setResult(null)}}
-  const scanPath=path.replace(/\/+$/,'')||'/'
+  const scanPath=directoryPath(path)
+  const valid=canScan(scanPath)
   return <>
     <ToolHeader node={node} query={details}/>
     <div className="stack">
@@ -152,12 +155,13 @@ export default function Disk({node}:Target){
         <form className="card-body" onSubmit={e=>{e.preventDefault();void run({kind,path:scanPath,minMiB:kind==='usage'?0:Number(limit)})}}>
           <div className="scan-form">
             <Field label="扫描目录" className="grow">
-              <TextInput className="mono" icon={Folder} value={path} disabled={!!pending} spellCheck={false} onChange={e=>setPath(e.target.value)} required placeholder="/var"/>
+              <TextInput className="mono" icon={Folder} value={path} disabled={!!pending} aria-invalid={!valid} spellCheck={false} onChange={e=>setPath(e.target.value)} required placeholder="/var"/>
             </Field>
             {kind==='large'&&<Field label="最小大小 (MiB)"><TextInput type="number" disabled={!!pending} min={1} max={1048576} value={limit} required onChange={e=>setLimit(e.target.value)}/></Field>}
             {pending?<Button icon={CircleStop} variant="danger" onClick={()=>controller.current?.abort()}>取消扫描</Button>:
-              <Button icon={ScanSearch} type="submit" variant="primary" disabled={!!retryAt||!path.startsWith('/')}>开始扫描</Button>}
+              <Button icon={ScanSearch} type="submit" variant="primary" disabled={!!retryAt||!valid}>开始扫描</Button>}
           </div>
+          {!valid&&<Notice tone="warning">请填写规范的绝对路径，避开 /proc、/sys 和 /dev。</Notice>}
           <p className="ops-caption">只扫描当前文件系统，跳过其他挂载点。扫描以低优先级运行，最多约 1 分钟。大型目录可能增加节点磁盘负载。</p>
         </form>
       </section>

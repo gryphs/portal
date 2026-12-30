@@ -37,7 +37,7 @@ export function ActionDialog({node,path,entry,action,close,saved}:Props) {
   const [error,setError]=useState('')
   const target=join(targetDir,name)
   const valid=action==='chmod'?!entry?.specialMode&&/^[0-7]{3}$/.test(mode)&&mode!==entry?.mode:
-    validName(name)&&validPath(targetDir)&&target!==entry?.path&&!protectedPath(target)
+    validName(name)&&validPath(targetDir)&&validPath(target)&&target!==entry?.path&&!protectedPath(target)
   async function submit(){
     if(!valid||busy)return
     setBusy(true);setError('')

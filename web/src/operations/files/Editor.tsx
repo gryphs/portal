@@ -11,7 +11,7 @@ import { message } from '../../api'
 import { bytes, join, platformKey } from '../../format'
 import { LiteralPath, Actions, Button, IconButton, Modal, Notice, Select, TextInput, useConfirm } from '../../ui'
 import { Result, useRemote, type Target } from '../shared'
-import { maxEdit, protectedPath, validName, type Entry, type TextFile } from './model'
+import { maxEdit, protectedPath, validName, validPath, type Entry, type TextFile } from './model'
 
 const editorTheme=EditorView.theme({
   '&':{fontSize:'13px',backgroundColor:'var(--input)'},
@@ -47,7 +47,7 @@ function Document({node,path,close,saved,file}:Props&{file?:TextFile}){
   const output=useMemo(()=>crlf?value.replaceAll('\n','\r\n'):value,[crlf,value])
   const size=useMemo(()=>new TextEncoder().encode(output).byteLength,[output])
   const target=file?.path||join(path,name)
-  const invalid=!!file?.specialMode||size>maxEdit||mixed||!validName(name)||protectedPath(target)||!dirty||busy
+  const invalid=!!file?.specialMode||size>maxEdit||mixed||!validName(name)||!validPath(target)||protectedPath(target)||!dirty||busy
   const {mode,picked,choose,options}=useSyntax(target)
   const [position,setPosition]=useState('1:1')
   const saveButton=useRef<HTMLButtonElement>(null)

@@ -15,7 +15,7 @@ func TestBoundedDiskSelection(t *testing.T) {
 	var sum uint64
 	for i := 9999; i >= 0; i-- {
 		item := DiskItem{Path: fmt.Sprintf("/dir/f%05d", i), Bytes: uint64(i * 73 % 23)}
-		fmt.Fprintf(&raw, "%d\t%s\x00", item.Bytes, item.Path)
+		fmt.Fprintf(&raw, "%d\t.%s\x00", item.Bytes, strings.TrimPrefix(item.Path, "/dir"))
 		all = append(all, item)
 		sum += item.Bytes
 	}
@@ -29,7 +29,7 @@ func TestBoundedDiskSelection(t *testing.T) {
 		total := sum
 		if !large {
 			total += 200
-			data = fmt.Appendf(data, "%d\t/dir\x00", total)
+			data = fmt.Appendf(data, "%d\t.\x00", total)
 		}
 		data = append(data, "23\t/elsewhere\x00\x00portal-status=0\x00"...)
 		report, err := parseDisk("/dir", data, large)
@@ -38,7 +38,7 @@ func TestBoundedDiskSelection(t *testing.T) {
 			t.Fatalf("incorrect selection or totals: %+v %v", report, err)
 		}
 	}
-	for _, raw := range []string{"1\t/dir\x002\t/dir\x00", "18446744073709551615\t/dir/a\x001\t/dir/b\x00"} {
+	for _, raw := range []string{"1\t.\x002\t.\x00", "18446744073709551615\t./a\x001\t./b\x00"} {
 		if _, err := parseDisk("/dir", []byte(raw+"\x00portal-status=0\x00"), false); !errors.Is(err, ErrFormat) {
 			t.Fatal("duplicate root or overflowing count accepted", err)
 		}
