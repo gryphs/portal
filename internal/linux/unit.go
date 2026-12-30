@@ -14,7 +14,8 @@ systemctl --no-ask-password --no-pager --all show \
   -p Type -p User -p DynamicUser -p MainPID -p Restart -p NRestarts -p CanReload \
   -p Result -p ExecMainCode -p ExecMainStatus -p ActiveEnterTimestamp -p StateChangeTimestamp \
   -p TasksCurrent -p MemoryCurrent -p MemoryPeak -p CPUUsageNSec \
-  -p Requires -p Wants -p PartOf -p RequiredBy -p WantedBy -p TriggeredBy -- "$1" || {
+  -p Requires -p Wants -p PartOf -p RequiredBy -p WantedBy -p TriggeredBy \
+  -p Conflicts -p ConflictedBy -p BoundBy -p ConsistsOf -p PropagatesStopTo -- "$1" || {
     code=$?
     [ "$code" = 4 ] && exit 66
     exit "$code"
@@ -22,38 +23,45 @@ systemctl --no-ask-password --no-pager --all show \
 `
 
 type UnitDetails struct {
-	Name        string   `json:"name"`
-	Aliases     []string `json:"aliases"`
-	Protected   bool     `json:"protected"`
-	Locked      bool     `json:"locked"`
-	Load        string   `json:"load"`
-	Active      string   `json:"active"`
-	Sub         string   `json:"sub"`
-	Enabled     string   `json:"enabled"`
-	Fragment    string   `json:"fragment"`
-	Type        string   `json:"type"`
-	User        string   `json:"user"`
-	Dynamic     bool     `json:"dynamic"`
-	MainPID     uint64   `json:"mainPid"`
-	Restart     string   `json:"restart"`
-	Restarts    *uint64  `json:"restarts,omitempty"`
-	CanReload   bool     `json:"canReload"`
-	Result      string   `json:"result"`
-	ExitCode    string   `json:"exitCode"`
-	ExitStatus  string   `json:"exitStatus"`
-	Started     string   `json:"started"`
-	Changed     string   `json:"changed"`
-	Tasks       *uint64  `json:"tasks,omitempty"`
-	Memory      *uint64  `json:"memory,omitempty"`
-	MemoryPeak  *uint64  `json:"memoryPeak,omitempty"`
-	CPUSeconds  *float64 `json:"cpuSeconds,omitempty"`
-	Requires    []string `json:"requires"`
-	Wants       []string `json:"wants"`
-	PartOf      []string `json:"partOf"`
-	RequiredBy  []string `json:"requiredBy"`
-	WantedBy    []string `json:"wantedBy"`
-	TriggeredBy []string `json:"triggeredBy"`
-	Truncated   bool     `json:"truncated"`
+	Name                             string   `json:"name"`
+	Aliases                          []string `json:"aliases"`
+	Protected                        bool     `json:"protected"`
+	Locked                           bool     `json:"locked"`
+	Load                             string   `json:"load"`
+	Active                           string   `json:"active"`
+	Sub                              string   `json:"sub"`
+	Enabled                          string   `json:"enabled"`
+	Fragment                         string   `json:"fragment"`
+	Type                             string   `json:"type"`
+	User                             string   `json:"user"`
+	Dynamic                          bool     `json:"dynamic"`
+	MainPID                          uint64   `json:"mainPid"`
+	Restart                          string   `json:"restart"`
+	Restarts                         *uint64  `json:"restarts,omitempty"`
+	CanReload                        bool     `json:"canReload"`
+	Result                           string   `json:"result"`
+	ExitCode                         string   `json:"exitCode"`
+	ExitStatus                       string   `json:"exitStatus"`
+	Started                          string   `json:"started"`
+	Changed                          string   `json:"changed"`
+	Tasks                            *uint64  `json:"tasks,omitempty"`
+	Memory                           *uint64  `json:"memory,omitempty"`
+	MemoryPeak                       *uint64  `json:"memoryPeak,omitempty"`
+	CPUSeconds                       *float64 `json:"cpuSeconds,omitempty"`
+	Requires                         []string `json:"requires"`
+	Wants                            []string `json:"wants"`
+	PartOf                           []string `json:"partOf"`
+	RequiredBy                       []string `json:"requiredBy"`
+	WantedBy                         []string `json:"wantedBy"`
+	TriggeredBy                      []string `json:"triggeredBy"`
+	Conflicts                        []string `json:"conflicts"`
+	ConflictedBy                     []string `json:"conflictedBy"`
+	BoundBy                          []string `json:"boundBy"`
+	ConsistsOf                       []string `json:"consistsOf"`
+	PropagatesStopTo                 []string `json:"propagatesStopTo"`
+	Truncated                        bool     `json:"truncated"`
+	version                          string
+	protectedConflict, protectedStop bool
 }
 
 func serviceName(name string) bool {
@@ -87,7 +95,7 @@ func parseService(data []byte, name string) (UnitDetails, error) {
 			continue
 		}
 		key, value, ok := strings.Cut(line, "=")
-		if !ok || key == "" {
+		if !ok || key == "" || strings.ContainsRune(line, 0) {
 			return UnitDetails{}, ErrFormat
 		}
 		if _, duplicate := fields[key]; duplicate {
@@ -137,13 +145,33 @@ func parseService(data []byte, name string) (UnitDetails, error) {
 		}
 	}
 	slices.Sort(d.Aliases)
+	// Bind approval to the inspected identity, state and all relations.
+	// Ordering and volatile telemetry (CPU, memory, tasks) are irrelevant.
+	slices.Sort(names)
+	var scope strings.Builder
+	for _, value := range []string{id, strings.Join(names, " "), d.Load, d.Active, d.Sub, d.Enabled, d.Changed, d.Fragment, fields["CanReload"]} {
+		scope.WriteString(value)
+		scope.WriteByte(0)
+	}
 	group := func(key string) []string {
 		entries := strings.Fields(fields[key])
+		slices.Sort(entries)
+		scope.WriteString(strings.Join(entries, " "))
+		scope.WriteByte(0)
+		for _, other := range entries {
+			if strings.HasSuffix(other, ".service") && ProtectedUnit(other) {
+				switch key {
+				case "Conflicts", "ConflictedBy":
+					d.protectedConflict = true
+				case "BoundBy", "ConsistsOf", "PropagatesStopTo", "RequiredBy":
+					d.protectedStop = true
+				}
+			}
+		}
 		if len(entries) > 64 {
 			d.Truncated = true
 			entries = entries[:64]
 		}
-		slices.Sort(entries)
 		return entries
 	}
 	d.Requires = group("Requires")
@@ -152,5 +180,11 @@ func parseService(data []byte, name string) (UnitDetails, error) {
 	d.RequiredBy = group("RequiredBy")
 	d.WantedBy = group("WantedBy")
 	d.TriggeredBy = group("TriggeredBy")
+	d.Conflicts = group("Conflicts")
+	d.ConflictedBy = group("ConflictedBy")
+	d.BoundBy = group("BoundBy")
+	d.ConsistsOf = group("ConsistsOf")
+	d.PropagatesStopTo = group("PropagatesStopTo")
+	d.version = digest([]byte(scope.String()))
 	return d, nil
 }

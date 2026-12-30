@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Activity, ArrowLeft, ArrowUpRight, Boxes, Cpu, FileClock, FolderOpen, Layers, MemoryStick, RefreshCw, Repeat2 } from 'lucide-react'
 import { bytes, connection, dirname } from '../format'
-import { Actions, Button, CopyButton, IconButton, Modal, Notice, Segments } from '../ui'
+import { Actions, Button, CopyButton, IconButton, LiteralPath, Modal, Notice, Segments } from '../ui'
 import { useWorkspace } from '../workspace'
 import { Flag, Result, type Target, useRemote } from './shared'
 import './inspect.css'
@@ -15,10 +15,13 @@ type Details={
   result:string;exitCode:string;exitStatus:string;started:string;changed:string
   tasks?:number;memory?:number;memoryPeak?:number;cpuSeconds?:number
   requires:string[];wants:string[];partOf:string[];requiredBy:string[];wantedBy:string[];triggeredBy:string[];truncated:boolean
+  conflicts:string[];conflictedBy:string[];boundBy:string[];consistsOf:string[];propagatesStopTo:string[]
 }
 const groups=[
   ['requires','强依赖','Requires'],['wants','弱依赖','Wants'],['partOf','隶属于','PartOf'],
   ['requiredBy','被强依赖','RequiredBy'],['wantedBy','被弱依赖','WantedBy'],['triggeredBy','触发来源','TriggeredBy'],
+  ['conflicts','冲突单元','Conflicts'],['conflictedBy','反向冲突','ConflictedBy'],['boundBy','被绑定','BoundBy'],
+  ['consistsOf','联动单元','ConsistsOf'],['propagatesStopTo','停止传播目标','PropagatesStopTo'],
 ] as const
 const restart:Record<string,string>={no:'不自动重启',always:'总是重启','on-failure':'失败时重启','on-success':'成功时重启','on-abnormal':'异常时重启','on-abort':'中止时重启','on-watchdog':'看门狗超时'}
 const exits:Record<string,string>={'1':'退出码','2':'终止信号','3':'崩溃信号'}
@@ -73,7 +76,7 @@ export function ServiceDetail({node,initial,close}:Target&{initial:string;close:
           {!!d.started&&<div className="long"><dt>上次启动</dt><dd>{d.started}</dd></div>}
           {!!d.changed&&<div className="long"><dt>状态变更</dt><dd>{d.changed}</dd></div>}
           {d.fragment&&<div className="long"><dt>单元文件</dt><dd>
-            <button type="button" className="inspect-link mono" onClick={()=>go('files',node,dirname(d.fragment))} title="打开所在目录"><FolderOpen/>{d.fragment}</button>
+            <button type="button" className="inspect-link mono" onClick={()=>go('files',node,dirname(d.fragment))} title="打开所在目录"><FolderOpen/><LiteralPath value={d.fragment}/></button>
           </dd></div>}
           {!!d.aliases.length&&<div className="long"><dt>服务别名</dt><dd>{d.aliases.join(' · ')}</dd></div>}
         </dl>

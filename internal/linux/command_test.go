@@ -20,8 +20,9 @@ func TestCommandBoundary(t *testing.T) {
 		command(serviceInfo, "--bad.service"), command(serviceChange, "restart", "sshd.service"),
 		command(serviceChange, "stop", "dbus.service"), command(serviceChange, "kill", "app.service"),
 		command(serviceChange, "start", "a.service\x00"), command(serviceChange, "start", "a.service; echo x"),
-		command(jailChange, "banip", "192.0.2.9\n"), command(jailChange, "maxretry", "1"),
-		command(jailChange, "banip", "192.0.2.9 192.0.2.10"), command(jailChange, "restart", "sshd"),
+		command(jailChange, "banip", "192.0.2.9\n", ""), command(jailChange, "maxretry", "1", "4"),
+		command(jailChange, "banip", "192.0.2.9 192.0.2.10", ""), command(jailChange, "restart", "sshd", ""),
+		command(jailChange, "maxretry", "5", ""), command(jailChange, "bantime", "600", "-1\n"),
 		command(changeUFW, "add", "deny", "10022", "tcp", "any", "dual"),
 		command(changeUFW, "remove", "allow", "22", "tcp", "any", "dual"),
 		command(changeUFW, "remove", "allow", "443", "tcp", "any"),
@@ -84,9 +85,6 @@ func TestWritePlans(t *testing.T) {
 		if err != nil || p.Change != tc.change || p.Prerequisite != tc.read || p.CacheTTL != 0 ||
 			p.Limit < 1 || p.Limit > 64<<10 || p.Timeout <= 0 || p.Timeout > 90*time.Second {
 			t.Fatalf("bad plan for %v: %v", tc.change, err)
-		}
-		if err := exec.CommandContext(t.Context(), "/bin/sh", "-n", "-c", p.Script).Run(); err != nil {
-			t.Fatal(err)
 		}
 	}
 }
@@ -151,6 +149,10 @@ func TestCatalogueIntegrity(t *testing.T) {
 		{command(changeUFW, "add", "allow", "443", "tcp", "any", "dual"), ufwChange, Mutation, 0},
 		{command(changeFirewalld, "public", "443/tcp", "add", "yes", "yes"), firewalldChange, Mutation, 0},
 	}
+	shells := []string{"/bin/sh"}
+	if bash, err := exec.LookPath("bash"); err == nil {
+		shells = append(shells, bash)
+	}
 	seen := map[opcode]bool{}
 	for _, tc := range cases {
 		c := tc.cmd
@@ -164,6 +166,20 @@ func TestCatalogueIntegrity(t *testing.T) {
 			p.Limit < 1 || p.Limit > 8<<20 || p.Timeout <= 0 || p.Timeout > 90*time.Second ||
 			strings.Count(p.Input, "\n") != c.argc || (tc.class == Mutation) != (p.Change != Change{}) {
 			t.Errorf("unsafe command definition %d: %v", c.op, err)
+		}
+		// Syntax-check both the login shell invocation and the quoted
+		// program, including the stdin reader. No maintenance command runs.
+		inner := strings.TrimSuffix(strings.TrimPrefix(p.Script, "exec /bin/sh -c '"), "' portal")
+		inner = strings.ReplaceAll(inner, "'\\''", "'")
+		if !strings.HasPrefix(inner, preamble) || !strings.HasSuffix(inner, tc.source) {
+			t.Fatalf("unexpected wrapper for command %d", c.op)
+		}
+		for _, shell := range shells {
+			for _, source := range []string{p.Script, inner} {
+				if out, err := exec.CommandContext(t.Context(), shell, "-n", "-c", source).CombinedOutput(); err != nil {
+					t.Errorf("syntax for command %d in %s: %v %s", c.op, shell, err, out)
+				}
+			}
 		}
 		for _, n := range []int{c.argc - 1, c.argc + 1} {
 			bad := c

@@ -137,24 +137,36 @@ func (a UnitAction) Change() Change {
 const serviceWrite = `# portal:service-change
 systemctl --no-ask-password --no-pager "$1" -- "$2"`
 
-func ChangeService(r Runner, a UnitAction) error {
+func (a UnitAction) plan(r Runner) (Command, UnitDetails, error) {
 	if err := a.Validate(); err != nil {
-		return err
+		return Command{}, UnitDetails{}, err
 	}
 	// Do not redirect an approved operation via a systemd alias. Inspect
 	// the live primary ID and every known name, not just the list view.
 	unit, err := InspectService(r, a.Name)
 	if err != nil {
-		return err
+		return Command{}, UnitDetails{}, err
 	}
 	if err := a.check(unit); err != nil {
+		return Command{}, UnitDetails{}, err
+	}
+	return command(serviceChange, a.Action, a.Name), unit, nil
+}
+
+func ChangeService(r Runner, a UnitAction) error {
+	cmd, _, err := a.plan(r)
+	if err != nil {
 		return err
 	}
-	_, err = r.Run(command(serviceChange, a.Action, a.Name))
+	_, err = r.Run(cmd)
 	return moduleError(err)
 }
 
 func (a UnitAction) check(unit UnitDetails) error {
+	if unit.protectedConflict && (a.Action == "start" || a.Action == "restart") ||
+		unit.protectedStop && (a.Action == "stop" || a.Action == "restart") {
+		return ErrProtected
+	}
 	if unit.Locked || unit.Protected && a.Action != "start" && a.Action != "enable" {
 		return ErrProtected
 	}
