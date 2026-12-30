@@ -44,6 +44,7 @@ const (
 	diskUsage
 	largeFiles
 	security
+	securityProbe
 	jailChange
 	firewall
 	changeUFW
@@ -186,6 +187,7 @@ var catalogue = [opcodeCount]definition{
 	diskUsage:       fixed(Read, 1, duScript, Plan{Workload: Scan, Limit: 8 << 20, Timeout: 65 * time.Second}),
 	largeFiles:      fixed(Read, 2, largeScript, Plan{Workload: Scan, Limit: 8 << 20, Timeout: 65 * time.Second}),
 	security:        fixed(Read, 0, securityScript, Plan{Workload: Inspection}),
+	securityProbe:   fixed(Read, 0, probeScript, Plan{Workload: Inspection, Limit: 2 << 20, Timeout: 18 * time.Second}),
 	jailChange:      fixed(Write, 3, jailWrite, Plan{Workload: Mutation, Limit: 4096, Timeout: 30 * time.Second}),
 	firewall:        fixed(Read, 0, firewallRead, Plan{Workload: Inspection}),
 	changeUFW:       fixed(Write, 6, ufwChange, Plan{Workload: Mutation, Limit: 64 << 10, Timeout: 40 * time.Second}),
@@ -211,7 +213,7 @@ func (c Command) Prepare(sshPort int) (Plan, error) {
 	}
 	p := catalogue[c.op].plan
 	switch c.op {
-	case services, processes, security, firewall:
+	case services, processes, security, securityProbe, firewall:
 		// Fixed, argument-free reads.
 	case metrics:
 		if !(a[0] == "initial" && a[1] == "" ||
