@@ -33,7 +33,10 @@ func TestVerifiedRelay(t *testing.T) {
 					phases[phase] = done
 					return nil
 				}
-				if _, err := Relay(t.Context(), src, dst, from, to, strings.Repeat("x", 64), report); !errors.Is(err, ErrChanged) {
+				if _, err := Relay(t.Context(), src, dst, from, to, strings.Repeat("x", 64), report); !errors.Is(err, ErrInput) {
+					t.Fatal(err)
+				}
+				if _, err := Relay(t.Context(), src, dst, from, to, strings.Repeat("0", 64), report); !errors.Is(err, ErrChanged) {
 					t.Fatal(err)
 				}
 				if _, err := Relay(t.Context(), src, dst, from, "/etc", version, report); !errors.Is(err, ErrProtected) {

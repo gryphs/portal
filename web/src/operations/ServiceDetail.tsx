@@ -10,7 +10,7 @@ export const states:Record<string,string>={active:'已启动',inactive:'已停�
 export const enabled:Record<string,string>={enabled:'已启用',disabled:'已禁用',static:'静态',masked:'已屏蔽',alias:'别名',generated:'自动生成'}
 export const canInspect=(name:string)=>/^[a-zA-Z0-9_][a-zA-Z0-9_.@:-]{0,245}\.service$/.test(name)&&!name.endsWith('@.service')
 type Details={
-  name:string;aliases:string[];protected:boolean;load:string;active:string;sub:string;enabled:string;fragment:string
+  name:string;aliases:string[];protected:boolean;locked:boolean;load:string;active:string;sub:string;enabled:string;fragment:string
   type:string;user:string;dynamic:boolean;mainPid:number;restart:string;restarts?:number;canReload:boolean
   result:string;exitCode:string;exitStatus:string;started:string;changed:string
   tasks?:number;memory?:number;memoryPeak?:number;cpuSeconds?:number
@@ -54,7 +54,7 @@ export function ServiceDetail({node,initial,close}:Target&{initial:string;close:
           <div><span><Cpu/>累计 CPU</span><strong>{d.cpuSeconds==null?'—':+d.cpuSeconds.toFixed(2)+' s'}</strong></div>
           <div><span><Repeat2/>自动重启</span><strong>{d.restarts??'—'}</strong></div>
         </div>
-        {d.protected&&<Notice>关键服务。停止、重启、重载和禁用自启均受保护。</Notice>}
+        {d.protected&&<Notice>{d.locked?'该系统服务仅可查看，所有变更均受保护。':'关键服务。停止、重启、重载和禁用自启均受保护。'}</Notice>}
         {d.active==='failed'&&<Notice tone="error">运行失败 · {d.result||'原因未知'}{exits[d.exitCode]?' · '+exits[d.exitCode]+' '+d.exitStatus:''}，请检查服务日志。</Notice>}
         {name!==d.name&&<Notice>这是别名。请在主服务 {d.name} 下进行变更。</Notice>}
         <dl className="inspect-grid">

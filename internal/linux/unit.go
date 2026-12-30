@@ -25,6 +25,7 @@ type UnitDetails struct {
 	Name        string   `json:"name"`
 	Aliases     []string `json:"aliases"`
 	Protected   bool     `json:"protected"`
+	Locked      bool     `json:"locked"`
 	Load        string   `json:"load"`
 	Active      string   `json:"active"`
 	Sub         string   `json:"sub"`
@@ -117,6 +118,9 @@ func InspectService(r Runner, name string) (UnitDetails, error) {
 		d.CPUSeconds = &seconds
 	}
 	for _, alias := range names {
+		if lockedUnit(alias) {
+			d.Locked = true
+		}
 		if ProtectedUnit(alias) {
 			d.Protected = true
 		}

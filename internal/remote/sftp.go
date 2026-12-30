@@ -14,10 +14,13 @@ import (
 // Each operation gets a separate protocol budget, handle namespace and
 // cancellation boundary, even for two transfers on the same SSH transport.
 func (t *Tools) sftp(ctx context.Context, transfer bool, change linux.Change, fn func(*sftp.Client) error) error {
-	if !t.busy.CompareAndSwap(false, true) {
+	if t.leaseState == nil {
+		return linux.ErrProtected
+	}
+	if !t.mu.TryLock() {
 		return ErrBusy
 	}
-	defer t.busy.Store(false)
+	defer t.mu.Unlock()
 	t.previous = linux.Command{}
 	if err := t.ctx.Err(); err != nil {
 		return err
@@ -128,7 +131,7 @@ func (t *Tools) Download(path string, write func(linux.FileInfo, io.Reader) erro
 // Relay binds both channels to both leases. Revoking either host must
 // interrupt a blocked read or write on the other side as well.
 func (t *Tools) Relay(dst *Tools, from, to, version string, report linux.RelayProgress) (sum string, err error) {
-	if t == dst || t.link == dst.link {
+	if t == nil || dst == nil || t.link == nil || dst.link == nil || t.link == dst.link {
 		return "", linux.ErrInput
 	}
 	ctx, cancel := context.WithCancel(t.ctx)

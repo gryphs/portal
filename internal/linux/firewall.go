@@ -59,7 +59,7 @@ else
 fi
 `
 
-var zoneName = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,63}$`)
+var zoneName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,62}$`)
 
 func parsePort(port string) (int, string, bool) {
 	n, proto, ok := strings.Cut(port, "/")
@@ -75,7 +75,7 @@ func parsePort(port string) (int, string, bool) {
 
 func normalizeSource(s string) (string, error) {
 	s = strings.TrimSpace(s)
-	if s == "" || s == "any" || s == "Anywhere" {
+	if s == "any" || s == "Anywhere" {
 		return "any", nil
 	}
 	if prefix, err := netip.ParsePrefix(s); err == nil {
@@ -128,11 +128,14 @@ func Firewall(r Runner) (FirewallState, error) {
 	if err != nil {
 		return FirewallState{}, moduleError(err)
 	}
-	fields := strings.Split(string(data), "\x00")
-	if len(fields) < 3 {
+	fields := strings.SplitN(string(data), "\x00", 7)
+	if len(fields) < 3 || (fields[1] != "firewalld" && len(fields) != 3) {
 		return FirewallState{}, ErrFormat
 	}
-	state := FirewallState{Backend: fields[1], SSHPort: int(number(fields[0])), Rules: []FirewallRule{}, Version: digest(data)}
+	state := FirewallState{Backend: fields[1], Rules: []FirewallRule{}, Version: digest(data)}
+	if decimal(fields[0], 1, 65535) {
+		state.SSHPort = int(number(fields[0]))
+	}
 	state.Raw = strings.TrimSpace(fields[2])
 	switch state.Backend {
 	case "firewalld":
@@ -173,7 +176,8 @@ func Firewall(r Runner) (FirewallState, error) {
 			return a.Port < b.Port
 		})
 	case "ufw":
-		state.Active = strings.HasPrefix(state.Raw, "Status: active")
+		line, _, _ := strings.Cut(state.Raw, "\n")
+		state.Active = strings.TrimSpace(line) == "Status: active"
 		state.Rules = parseUFW(state.Raw)
 	case "nftables", "iptables":
 		state.Active = state.Raw != ""

@@ -139,3 +139,20 @@ func TestSecurityReport(t *testing.T) {
 		t.Fatal(f.calls())
 	}
 }
+
+func TestFirewallRequiresExplicitScope(t *testing.T) {
+	r := &stub{data: "22\x00ufw\x00Status: active\n"}
+	a := FirewallChange{Backend: "ufw", Action: "add", Version: digest([]byte(r.data)), FirewallRule: FirewallRule{Port: 443, Protocol: "tcp", Policy: "allow"}}
+	for _, source := range []string{"", " ", "\t"} {
+		a.Source = source
+		if err := ChangeFirewall(r, a, 22); !errors.Is(err, ErrInput) || r.script != "" {
+			t.Fatal("omitted source broadened a rule", err)
+		}
+	}
+	for _, data := range []string{"22\x00ufw\x00Status: active\x00extra", "22\x00firewalld\x00--help\x00\x00\x00invalid"} {
+		r.data = data
+		if _, err := Firewall(r); !errors.Is(err, ErrFormat) {
+			t.Fatal(err)
+		}
+	}
+}

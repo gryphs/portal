@@ -71,7 +71,8 @@ function Rules({state,node,refresh}:Target&{state:Data;refresh:()=>void}){
   const [busy,setBusy]=useState(false)
   const confirm=useConfirm()
   const supported=['ufw','firewalld'].includes(state.backend)
-  const editable=state.active&&supported
+  const knownPort=Number.isInteger(state.sshPort)&&state.sshPort>0&&state.sshPort<=65535
+  const editable=state.active&&supported&&knownPort
   const ports=[...new Set([22,node.port,state.sshPort,11888].filter(Boolean))]
   const {items,pagination,reset}=usePages(state.rules.filter(r=>(r.port+'/'+r.protocol+' '+r.source+' '+r.policy).includes(q.trim().toLowerCase())))
   async function erase(r:Rule) {
@@ -91,7 +92,7 @@ function Rules({state,node,refresh}:Target&{state:Data;refresh:()=>void}){
       <span className="wall-icon"><BrickWall/></span>
       <div className="grow">
         <h2 className="inline">{names[state.backend]}{supported&&<Flag dot tone={state.active?'success':'warning'}>{state.active?'已启用':'未启用'}</Flag>}</h2>
-        <p>{state.zone?'默认区域 '+state.zone+' · ':''}{editable?'仅管理可精确识别的单端口入站规则，完整配置见下方原始输出。':supported?'防火墙已停用。请从可信控制台检查配置后启用。':state.backend==='none'?'无法管理该节点的防火墙。':'当前后端提供只读原始输出。'}</p>
+        <p>{state.zone?'默认区域 '+state.zone+' · ':''}{editable?'仅管理可精确识别的单端口入站规则，完整配置见下方原始输出。':supported&&state.active?'无法确认实际 SSH 管理端口，防火墙仅可查看。':supported?'防火墙已停用。请从可信控制台检查配置后启用。':state.backend==='none'?'无法管理该节点的防火墙。':'当前后端提供只读原始输出。'}</p>
       </div>
       {editable&&<Button variant="primary" disabled={busy} icon={Plus} onClick={()=>setAdding(true)}>添加规则</Button>}
     </section>
@@ -127,7 +128,7 @@ function Rules({state,node,refresh}:Target&{state:Data;refresh:()=>void}){
       <div className="row"><span className="small muted">节点返回的只读配置</span><CopyButton text={state.raw}/></div>
       <pre className="raw-block">{state.raw}</pre>
     </details>}
-    {adding&&<RuleEditor node={node} state={state} protectedPorts={ports} close={()=>setAdding(false)} onSaved={()=>{setAdding(false);refresh()}}/>}
+    {editable&&adding&&<RuleEditor node={node} state={state} protectedPorts={ports} close={()=>setAdding(false)} onSaved={()=>{setAdding(false);refresh()}}/>}
   </div>
 }
 export default function Firewall({node}:Target){

@@ -34,6 +34,8 @@ func TestMultiHostRelay(t *testing.T) {
 	c.call("POST", src+"/relay", other, 409)
 	other = in
 	other.Version = strings.Repeat("x", 64)
+	c.call("POST", src+"/relay", other, 400)
+	other.Version = strings.Repeat("0", 64)
 	c.call("POST", src+"/relay", other, 409)
 	c.rev = "2"
 	c.call("POST", src+"/relay", in, 409)

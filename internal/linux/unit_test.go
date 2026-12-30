@@ -87,3 +87,31 @@ func TestUnitAliasProtection(t *testing.T) {
 		}
 	}
 }
+
+func TestDangerousServiceStarts(t *testing.T) {
+	for _, name := range []string{"systemd-poweroff.service", "systemd-reboot.service", "systemd-suspend.service",
+		"systemd-fsck@home.service", "shutdown.service", "rescue.service", "emergency.service", "firewalld.service", "ufw.service"} {
+		r := &stub{data: name + " loaded inactive dead Internal\n\x00" + name + " static\n"}
+		units, err := Services(r)
+		if err != nil || len(units) != 1 || units[0].Manageable || !units[0].Protected {
+			t.Errorf("unsafe service controls for %q", name)
+		}
+		for _, action := range []string{"start", "enable", "stop", "restart", "reload", "disable"} {
+			r.script = ""
+			if err := ChangeService(r, UnitAction{name, action}); !errors.Is(err, ErrProtected) || r.script != "" {
+				t.Errorf("sent a command for %q %q: %v", action, name, err)
+			}
+			if _, err := command(serviceChange, action, name).Prepare(22); !errors.Is(err, ErrProtected) {
+				t.Errorf("prepared unsafe command %q %q: %v", action, name, err)
+			}
+		}
+	}
+	r := &stub{data: strings.Replace(sampleUnit, "app-current.service", strings.Repeat("a.service ", 70)+"systemd-halt.service", 1)}
+	if err := ChangeService(r, UnitAction{"app.service", "start"}); !errors.Is(err, ErrProtected) || strings.Contains(r.script, "service-change") {
+		t.Fatal("late alias bypassed protection", err)
+	}
+	r.data = strings.Replace(sampleUnit, "LoadState=loaded", "LoadState=bad-setting", 1)
+	if err := ChangeService(r, UnitAction{"app.service", "start"}); !errors.Is(err, ErrChanged) {
+		t.Fatal(err)
+	}
+}

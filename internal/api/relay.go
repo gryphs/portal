@@ -42,7 +42,7 @@ func (s *Server) relay(q *request) (any, error) {
 		}
 		return nil, identity.ErrDenied
 	}
-	if in.Target == "" || in.Target == q.hostID() || !linux.ValidPath(in.Source) || !linux.ValidPath(in.Destination) || len(in.Version) != 64 {
+	if in.Target == "" || in.Target == q.hostID() || !linux.ValidPath(in.Source) || !linux.ValidPath(in.Destination) || !linux.IsSHA256(in.Version) {
 		return nil, errInput
 	}
 	dest, err := s.nodes.Host(in.Target)

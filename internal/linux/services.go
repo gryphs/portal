@@ -19,9 +19,26 @@ type Unit struct {
 
 var validUnit = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.@:-]{0,245}\.service$`)
 
+// Starting a systemd helper can itself power off, suspend, or reset the
+// machine. Firewall backends can also replace the whole active ruleset.
+// Keep these read-only even for start/enable and via alternate unit names.
+func lockedUnit(name string) bool {
+	if strings.HasPrefix(name, "systemd-") {
+		return true
+	}
+	base, _, _ := strings.Cut(strings.TrimSuffix(name, ".service"), "@")
+	switch base {
+	case "reboot", "poweroff", "halt", "shutdown", "kexec", "soft-reboot", "suspend", "hibernate",
+		"hybrid-sleep", "suspend-then-hibernate", "emergency", "rescue", "factory-reset",
+		"firewalld", "ufw", "nftables", "iptables", "ip6tables", "netfilter-persistent":
+		return true
+	}
+	return false
+}
+
 func ProtectedUnit(name string) bool {
-	return strings.HasPrefix(name, "systemd-") || strings.HasPrefix(name, "sshd@") || strings.HasPrefix(name, "ssh@") ||
-		slices.Contains([]string{"ssh.service", "sshd.service", "portal.service", "dbus.service", "network.service", "networking.service", "NetworkManager.service", "firewalld.service", "ufw.service", "nftables.service", "iptables.service", "dropbear.service"}, name)
+	return lockedUnit(name) || strings.HasPrefix(name, "sshd@") || strings.HasPrefix(name, "ssh@") ||
+		slices.Contains([]string{"ssh.service", "sshd.service", "portal.service", "dbus.service", "network.service", "networking.service", "NetworkManager.service", "dropbear.service"}, name)
 }
 
 const systemdCheck = `command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] || exit 127
@@ -65,7 +82,7 @@ func Services(r Runner) ([]Unit, error) {
 	out := make([]Unit, 0, len(units))
 	for _, u := range units {
 		u.Protected = ProtectedUnit(u.Name)
-		u.Manageable = serviceName(u.Name) && u.Enabled != "alias"
+		u.Manageable = serviceName(u.Name) && u.Enabled != "alias" && !lockedUnit(u.Name)
 		out = append(out, u)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -83,6 +100,9 @@ func (a UnitAction) Validate() error {
 	}
 	switch a.Action {
 	case "start", "enable":
+		if lockedUnit(a.Name) {
+			return ErrProtected
+		}
 	case "stop", "restart", "reload", "disable":
 		if ProtectedUnit(a.Name) {
 			return ErrProtected
@@ -110,10 +130,10 @@ func ChangeService(r Runner, a UnitAction) error {
 	if err != nil {
 		return err
 	}
-	if unit.Protected && a.Action != "start" && a.Action != "enable" {
+	if unit.Locked || unit.Protected && a.Action != "start" && a.Action != "enable" {
 		return ErrProtected
 	}
-	if unit.Name != a.Name {
+	if unit.Name != a.Name || unit.Load != "loaded" {
 		return ErrChanged
 	}
 	if a.Action == "reload" && !unit.CanReload {

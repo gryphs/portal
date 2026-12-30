@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -17,14 +18,20 @@ import (
 // Tools is scoped to one admitted operation. It intentionally exposes no
 // socket, SSH client, interactive session or general-purpose SFTP client.
 type Tools struct {
-	ctx      context.Context
-	link     *link
+	ctx    context.Context
+	link   *link
+	port   int
+	change linux.Change
+	*leaseState
+}
+
+// Copies of a handle share all authorization state. A callback cannot
+// duplicate its one write or race two concurrent calls by copying Tools.
+type leaseState struct {
+	mu       sync.Mutex
 	pending  *read
-	port     int
-	change   linux.Change
 	previous linux.Command
 	written  bool
-	busy     atomic.Bool
 }
 
 type Work func(context.Context, *Tools) error
@@ -43,10 +50,13 @@ func (t *Tools) authorize(change linux.Change) error {
 // Run only accepts an opaque Linux command. A mutation needs both an exact,
 // single-use grant and its own successful live check on this lease.
 func (t *Tools) Run(command linux.Command) ([]byte, error) {
-	if !t.busy.CompareAndSwap(false, true) {
+	if t == nil || t.leaseState == nil {
+		return nil, linux.ErrProtected
+	}
+	if !t.mu.TryLock() {
 		return nil, ErrBusy
 	}
-	defer t.busy.Store(false)
+	defer t.mu.Unlock()
 	if err := t.ctx.Err(); err != nil {
 		return nil, err
 	}

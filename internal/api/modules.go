@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"portal/internal/identity"
 	"portal/internal/inventory"
 	"portal/internal/linux"
 	"portal/internal/remote"
@@ -32,6 +33,14 @@ type work func(context.Context, *remote.Tools, inventory.Host) (any, error)
 // A stale tab must never apply a change to an edited destination.
 func (s *Server) execute(q *request, op operation, run work) (any, error) {
 	id := q.hostID()
+	// A mistakenly registered handler cannot upgrade a read-only route,
+	// an unverified POST, or a request for a different node to a write.
+	if id == "" || q.toolHost != id || op.mutation && (!q.toolWrite || op.action == "" || op.resource == "") {
+		return nil, identity.ErrDenied
+	}
+	if op.mutation && !q.session.Fresh(time.Now()) {
+		return nil, identity.ErrProof
+	}
 	h, err := s.nodes.Host(id)
 	if err != nil {
 		return nil, err

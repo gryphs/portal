@@ -26,7 +26,7 @@ func Relay(ctx context.Context, source, destination *sftp.Client, from, to, vers
 	if !mutable(to) {
 		return "", ErrProtected
 	}
-	if len(version) != 64 || !scanAllowed(from) {
+	if !IsSHA256(version) || !scanAllowed(from) {
 		return "", ErrInput
 	}
 	if err := ctx.Err(); err != nil {

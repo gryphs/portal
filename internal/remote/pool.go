@@ -227,14 +227,21 @@ func (p *Pool) Tools(ctx context.Context, id string, revision uint64, change lin
 		if l.ctx.Err() != nil {
 			return ErrConnect
 		}
-		t := &Tools{ctx: live, link: l, port: target.Port, change: change}
+		ctx, cancel := context.WithCancel(live)
+		state := new(leaseState)
+		t := &Tools{ctx: ctx, link: l, port: target.Port, change: change, leaseState: state}
 		if change != (linux.Change{}) {
 			l.cache.invalidate(true)
 			defer l.cache.invalidate(false)
 		}
 		success := false
-		defer func() { l.cache.finish(t.pending, success) }()
-		err = work(live, t)
+		defer func() {
+			cancel()
+			state.mu.Lock()
+			defer state.mu.Unlock()
+			l.cache.finish(state.pending, success)
+		}()
+		err = work(ctx, t)
 		success = err == nil && live.Err() == nil && l.ctx.Err() == nil
 		return err
 	})

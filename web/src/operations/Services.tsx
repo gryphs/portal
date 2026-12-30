@@ -68,7 +68,7 @@ export default function Services({node}:Target){
                 <td><div className="inline">
                   {canInspect(u.name)?<button type="button" className="mono truncate" title={u.name} aria-label={u.name+' 详情'} onClick={()=>setDetail(u.name)}>{u.name}</button>:
                     <b className="mono truncate" title={u.name}>{u.name}</b>}
-                  {u.protected&&<Tip label="关键服务，停用和重启受保护"><span className="protected-icon" tabIndex={0}><LockKeyhole/></span></Tip>}
+                  {u.protected&&<Tip label={u.manageable?'关键服务，停用和重启受保护':'系统服务仅可查看'}><span className="protected-icon" tabIndex={0}><LockKeyhole/></span></Tip>}
                 </div>
                 {u.description&&<small className="muted truncate" title={u.description}>{u.description}</small>}</td>
                 <td><Flag dot tone={running?'success':u.active==='failed'?'error':'neutral'}>{states[u.active]||u.active}</Flag> <span className="muted small">{u.sub}</span></td>

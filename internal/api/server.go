@@ -190,11 +190,13 @@ const (
 )
 
 type request struct {
-	w       http.ResponseWriter
-	r       *http.Request
-	session identity.Session
-	ip      string
-	sent    bool
+	w         http.ResponseWriter
+	r         *http.Request
+	session   identity.Session
+	ip        string
+	sent      bool
+	toolHost  string
+	toolWrite bool
 }
 
 func (q *request) actor() store.Actor   { return store.Actor{Name: q.session.User, IP: q.ip} }
@@ -267,6 +269,10 @@ func (s *Server) authorize(q *request, p permission, proof bool) error {
 	}
 	if proof && !session.Fresh(time.Now()) {
 		return identity.ErrProof
+	}
+	if p == hostOperate {
+		q.toolHost = q.hostID()
+		q.toolWrite = proof && q.r.Method == http.MethodPost
 	}
 	return nil
 }

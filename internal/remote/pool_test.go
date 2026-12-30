@@ -191,13 +191,14 @@ func TestToolWriteScope(t *testing.T) {
 	var saved *Tools
 	err := p.Tools(t.Context(), "id", 1, a.Change(), func(_ context.Context, c *Tools) error {
 		saved = c
+		other := *c
 		if err := c.ChangeFile(file); !errors.Is(err, linux.ErrProtected) {
 			t.Fatal("service grant applied to SFTP", err)
 		}
 		if err := linux.ChangeService(c, a); err != nil {
 			t.Fatal(err)
 		}
-		return linux.ChangeService(c, a)
+		return linux.ChangeService(&other, a)
 	})
 	if !errors.Is(err, linux.ErrProtected) || commands.Load() != 1 {
 		t.Fatal("write repeated", err, commands.Load())
