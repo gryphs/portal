@@ -213,7 +213,7 @@ func TestRedactReport(t *testing.T) {
 
 func commands(i int, name string) sshtest.ExecFunc {
 	var step, userTime atomic.Int64
-	var active, banChanged, ruleRemoved atomic.Bool
+	var active, banChanged, ruleRemoved, runtimeOnly atomic.Bool
 	active.Store(true)
 	return func(cmd string, in io.Reader, out, _ io.Writer) uint32 {
 		raw, err := io.ReadAll(io.LimitReader(in, 8192))
@@ -318,6 +318,14 @@ Conflicts=legacy.service
 				return 75
 			}
 		case strings.Contains(cmd, "portal:firewall\n"):
+			if i == 4 {
+				ports := "8080/tcp"
+				if runtimeOnly.Load() {
+					ports += " 9001/tcp"
+				}
+				fmt.Fprintf(out, "22\x00firewalld\x00public\x00%s\x008000-8100/tcp\x00public (active)\n  ports: %s\n", ports, ports)
+				return 0
+			}
 			io.WriteString(out, "22\x00ufw\x00Status: active\n22/tcp ALLOW IN Anywhere\n80/tcp ALLOW IN Anywhere\n")
 			if !ruleRemoved.Load() {
 				io.WriteString(out, "443/tcp ALLOW IN Anywhere\n443/tcp (v6) ALLOW IN Anywhere (v6)\n")
@@ -327,6 +335,11 @@ Conflicts=legacy.service
 			if input != "remove\nallow\n443\ntcp\nany\ndual\n" || !ruleRemoved.CompareAndSwap(false, true) {
 				return 75
 			}
+		case strings.Contains(cmd, "portal:firewalld-change"):
+			if i != 4 || input != "public\n9001/tcp\nadd\nyes\nyes\n" || !runtimeOnly.CompareAndSwap(false, true) {
+				return 75
+			}
+			return 74
 		case strings.Contains(cmd, "portal:disk"):
 			switch {
 			case strings.Contains(cmd, "-type f"):

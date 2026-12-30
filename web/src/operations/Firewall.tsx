@@ -8,8 +8,11 @@ import { Flag, Result, ToolHeader, usePages, useRemote, type Target } from './sh
 import './security.css'
 
 type Family='ipv4'|'ipv6'|'dual'
+type PortRange={first:number;last:number;protocol:string}
 type Rule={port:number;protocol:string;policy:string;source:string;runtime:boolean;permanent:boolean;family?:Family;changeFamily?:Family}
-type Data={backend:string;active:boolean;zone:string;sshPort:number;ufwFamily?:Family;rules:Rule[];raw:string;version:string}
+type Data={backend:string;active:boolean;zone:string;sshPort:number;ufwFamily?:Family;rules:Rule[];raw:string;version:string
+  portRanges?:PortRange[];unknownPorts?:boolean;permanentPorts?:string}
+const inRange=(state:Data,port:number,protocol:string)=>state.portRanges?.some(r=>r.protocol===protocol&&r.first<=port&&port<=r.last)
 const familyNames={ipv4:'IPv4',ipv6:'IPv6',dual:'IPv4 和 IPv6'}
 const names:Record<string,string>={ufw:'UFW',firewalld:'firewalld',nftables:'nftables',iptables:'iptables',none:'未检测到防火墙'}
 type FormProps=Target&{state:Data;close:()=>void;onSaved:()=>void;protectedPorts:number[]}
@@ -28,7 +31,8 @@ function RuleEditor({node,state,close,onSaved,protectedPorts}:FormProps){
   const family=ufw?(limit==='any'?state.ufwFamily:from.includes(':')?'ipv6':'ipv4'):undefined
   const unknown=ufw&&(!family||family==='ipv6'&&state.ufwFamily!=='dual')
   const blocked=protocol==='tcp'&&protectedPorts.includes(Number(port))
-  const invalid=!from||blocked||unknown||Number(port)<1||Number(port)>65535||!Number.isInteger(Number(port))||limit==='network'&&['any','Anywhere'].includes(from)
+  const overlap=inRange(state,Number(port),protocol)
+  const invalid=!from||blocked||unknown||overlap||Number(port)<1||Number(port)>65535||!Number.isInteger(Number(port))||limit==='network'&&['any','Anywhere'].includes(from)
   async function submit(){
     if(busy||invalid)return
     setBusy(true);setError('')
@@ -55,6 +59,7 @@ function RuleEditor({node,state,close,onSaved,protectedPorts}:FormProps){
             {limit==='network'&&<TextInput value={source} onChange={e=>setSource(e.target.value)} placeholder="192.0.2.0/24" required/>}
           </Field>
           {blocked&&<Notice tone="error">此 TCP 端口受保护，请选择其他端口。</Notice>}
+          {overlap&&<Notice tone="warning">运行时或永久配置中已存在覆盖此端口的端口段，不能单独变更。</Notice>}
           {unknown&&<Notice tone="warning">无法确认此地址族的生效范围。请核对 UFW 的 IPv6 设置或指定单个 IPv4 来源。</Notice>}
         {error&&<Notice tone="error">{error}</Notice>}
       </div>
@@ -73,7 +78,7 @@ function Rules({state,node,refresh}:Target&{state:Data;refresh:()=>void}){
   const write=useWrite()
   const supported=['ufw','firewalld'].includes(state.backend)
   const knownPort=Number.isInteger(state.sshPort)&&state.sshPort>0&&state.sshPort<=65535
-  const editable=state.active&&supported&&knownPort
+  const editable=state.active&&supported&&knownPort&&!state.unknownPorts
   const ports=[...new Set([22,node.port,state.sshPort,11888].filter(Boolean))]
   const {items,pagination,reset}=usePages(state.rules.filter(r=>(r.port+'/'+r.protocol+' '+r.source+' '+r.policy+' '+(r.family||'')).includes(q.trim().toLowerCase())))
   async function erase(r:Rule) {
@@ -90,7 +95,7 @@ function Rules({state,node,refresh}:Target&{state:Data;refresh:()=>void}){
       <span className="wall-icon"><BrickWall/></span>
       <div className="grow">
         <h2 className="inline">{names[state.backend]}{supported&&<Flag dot tone={state.active?'success':'warning'}>{state.active?'已启用':'未启用'}</Flag>}</h2>
-        <p>{state.zone?'默认区域 '+state.zone+' · ':''}{editable?'仅管理可精确识别的单端口入站规则，完整配置见下方原始输出。':supported&&state.active?'无法确认实际 SSH 管理端口，防火墙仅可查看。':supported?'防火墙已停用。请从可信控制台检查配置后启用。':state.backend==='none'?'无法管理该节点的防火墙。':'当前后端提供只读原始输出。'}</p>
+        <p>{state.zone?'默认区域 '+state.zone+' · ':''}{editable?'仅管理可精确识别的单端口入站规则，请结合下方原始输出核对。':state.unknownPorts?'无法完整识别端口列表，防火墙仅可查看。':supported&&state.active?'无法确认实际 SSH 管理端口，防火墙仅可查看。':supported?'防火墙已停用。请从可信控制台检查配置后启用。':state.backend==='none'?'无法管理该节点的防火墙。':'当前后端提供只读原始输出。'}</p>
       </div>
       {editable&&<Button variant="primary" disabled={busy} icon={Plus} onClick={()=>setAdding(true)}>添加规则</Button>}
     </section>
@@ -111,6 +116,7 @@ function Rules({state,node,refresh}:Target&{state:Data;refresh:()=>void}){
                   <td><Flag tone={r.policy==='allow'?'success':'error'}>{r.policy==='allow'?'允许':'拒绝'}</Flag></td>
                   <td>{r.permanent&&r.runtime?'运行时与永久':r.runtime?'仅运行时':'仅永久'}</td>
                   <td className="align-right">{locked?<Tip label="关键端口受保护"><span className="inline small muted" tabIndex={0}><LockKeyhole/>受保护</span></Tip>:
+                    inRange(state,r.port,r.protocol)?<Tip label="此端口与已配置的端口段重叠"><span className="inline small muted" tabIndex={0}><LockKeyhole/>端口段内</span></Tip>:
                     state.backend==='ufw'&&!r.changeFamily?<Tip label="地址族、注释或重复规则使变更范围不明确"><span className="inline small muted" tabIndex={0}><LockKeyhole/>仅查看</span></Tip>:
                     <Button disabled={busy} icon={Trash2} size="sm" variant="ghost" onClick={()=>erase(r)}>{r.changeFamily==='dual'?'移除双栈':'移除'}</Button>}</td>
                 </tr>
@@ -122,10 +128,14 @@ function Rules({state,node,refresh}:Target&{state:Data;refresh:()=>void}){
       </section>
       <Notice>受保护的 TCP 端口包括 {ports.join('、')}。提交前会重新读取防火墙状态，规则发生变化时将拒绝本次修改。</Notice>
     </>}
-    {state.raw&&<details className="card firewall-raw" open={!editable}>
+    {(state.raw||state.permanentPorts)&&<details className="card firewall-raw" open={!editable}>
       <summary><ChevronDown/>原始输出 <span className="muted small">{names[state.backend]}</span></summary>
       <div className="row"><span className="small muted">节点返回的只读配置</span><CopyButton text={state.raw}/></div>
       <pre className="raw-block">{state.raw}</pre>
+      {state.backend==='firewalld'&&<>
+        <div className="row"><span className="small muted">永久配置 · 默认区域端口</span>{state.permanentPorts&&<CopyButton text={state.permanentPorts}/>}</div>
+        <pre className="raw-block">{state.permanentPorts||'未列出端口'}</pre>
+      </>}
     </details>}
     {editable&&adding&&<RuleEditor node={node} state={state} protectedPorts={ports} close={()=>setAdding(false)} onSaved={()=>{setAdding(false);refresh()}}/>}
   </div>

@@ -338,3 +338,60 @@ func TestJailParameterRequiresExactPreviousValue(t *testing.T) {
 		t.Fatal(err, f.calls())
 	}
 }
+
+func TestFirewalldSinglePortNeverOverlapsRange(t *testing.T) {
+	const prefix = "22\x00firewalld\x00public\x00"
+	for _, tc := range []struct {
+		runtime, permanent string
+		unknown            bool
+	}{
+		{"443/tcp", "400-500/tcp", false},
+		{"443-444/tcp", "443/tcp", false},
+		{"400-443/tcp 443/tcp", "", false},
+		{"443/tcp", "443/tcp 443/tcp", true},
+		{"443/tcp", "500-400/tcp", true},
+		{"invalid", "443/tcp", true},
+	} {
+		s, err := parseFirewall([]byte(prefix + tc.runtime + "\x00" + tc.permanent + "\x00public"))
+		if err != nil || s.UnknownPorts != tc.unknown || s.PermanentPorts != tc.permanent || len(s.Rules) != 1 {
+			t.Fatal("incomplete scope", tc, s, err)
+		}
+		a := FirewallChange{Backend: "firewalld", Version: s.Version, FirewallRule: s.Rules[0]}
+		for _, action := range []string{"add", "remove"} {
+			a.Action = action
+			if _, err := a.resolve(s); !errors.Is(err, ErrRuleScope) {
+				t.Fatal("ambiguous port was actionable", tc, action, err)
+			}
+		}
+		if !tc.unknown {
+			a.Action = "add"
+			a.Protocol = "udp"
+			if _, err := a.resolve(s); err != nil {
+				t.Fatal("unrelated protocol rejected", err)
+			}
+		}
+	}
+	// A range created by another client after preflight must not count
+	// as success just because the original standalone port disappeared.
+	f := fakeOps{t: t, dir: t.TempDir(), response: prefix + "443/tcp 443/sctp 80-90/udp\x00\x00public", after: prefix + "400-450/tcp\x00\x00public"}
+	f.record(t, "firewall-cmd", false)
+	s, err := Firewall(f)
+	if err != nil || s.UnknownPorts || len(s.Rules) != 1 {
+		t.Fatal(err)
+	}
+	a := FirewallChange{Backend: "firewalld", Action: "remove", Version: s.Version, FirewallRule: s.Rules[0]}
+	if err := ChangeFirewall(f, a, 22); !errors.Is(err, ErrUncertain) {
+		t.Fatal("unconfirmed removal", err)
+	}
+}
+
+func TestUFWAdditionCannotReplacePolicy(t *testing.T) {
+	s, err := parseFirewall([]byte("22\x00ufw\x00Status: active\n8443/tcp DENY IN Anywhere\n8443/tcp (v6) DENY IN Anywhere (v6)\n\x00dual"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := FirewallChange{Backend: "ufw", Action: "add", Version: s.Version, FirewallRule: FirewallRule{Port: 8443, Protocol: "tcp", Source: "any", Policy: "allow", Family: "dual"}}
+	if _, err := a.resolve(s); !errors.Is(err, ErrRuleScope) {
+		t.Fatal("adding the opposite policy did not require a separate decision", err)
+	}
+}

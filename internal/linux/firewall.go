@@ -22,15 +22,27 @@ type FirewallRule struct {
 }
 
 type FirewallState struct {
-	Backend   string         `json:"backend"`
-	Active    bool           `json:"active"`
-	Zone      string         `json:"zone"`
-	SSHPort   int            `json:"sshPort"`
-	UFWFamily string         `json:"ufwFamily,omitempty"`
-	Rules     []FirewallRule `json:"rules"`
-	Raw       string         `json:"raw"`
-	Version   string         `json:"version"`
+	Backend        string         `json:"backend"`
+	Active         bool           `json:"active"`
+	Zone           string         `json:"zone"`
+	SSHPort        int            `json:"sshPort"`
+	UFWFamily      string         `json:"ufwFamily,omitempty"`
+	Rules          []FirewallRule `json:"rules"`
+	PortRanges     []PortRange    `json:"portRanges,omitempty"`
+	UnknownPorts   bool           `json:"unknownPorts,omitempty"`
+	PermanentPorts string         `json:"permanentPorts,omitempty"`
+	Raw            string         `json:"raw"`
+	Version        string         `json:"version"`
 }
+
+// A single-port operation must not touch a range in either scope.
+type PortRange struct {
+	First    int    `json:"first"`
+	Last     int    `json:"last"`
+	Protocol string `json:"protocol"`
+}
+
+var ErrRuleScope = errors.New("ambiguous firewall rule scope")
 
 type FirewallChange struct {
 	FirewallRule
@@ -61,6 +73,8 @@ const firewallRead = `# portal:firewall
 printf '%s\000' "${SSH_CONNECTION##* }"
 if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
   zone=$(firewall-cmd --get-default-zone) || exit 77
+  case "$zone" in ''|[!a-zA-Z0-9_]*|*[!a-zA-Z0-9_.-]*) exit 78;; esac
+  [ "${#zone}" -le 63 ] || exit 78
   printf 'firewalld\000%s\000' "$zone"
   firewall-cmd --zone="$zone" --list-ports || exit 77
   printf '\000'
@@ -95,6 +109,34 @@ func parsePort(port string) (int, string, bool) {
 		return 0, "", false
 	}
 	return p, proto, true
+}
+
+// firewall-cmd --list-ports includes intervals, even when the other
+// configuration has a plain port. An unrecognized token must never be
+// interpreted as evidence that a rule is absent.
+func (s *FirewallState) otherPort(token string) {
+	ports, protocol, ok := strings.Cut(token, "/")
+	if ok && (protocol == "sctp" || protocol == "dccp") {
+		return // Unsupported protocols cannot overlap TCP or UDP.
+	}
+	first, last, span := strings.Cut(ports, "-")
+	if !span || protocol != "tcp" && protocol != "udp" || !decimal(first, 1, 65535) || !decimal(last, 1, 65535) || number(first) > number(last) {
+		s.UnknownPorts = true
+		return
+	}
+	s.PortRanges = append(s.PortRanges, PortRange{int(number(first)), int(number(last)), protocol})
+}
+
+func (s FirewallState) ambiguousPort(r FirewallRule) bool {
+	if s.UnknownPorts {
+		return true
+	}
+	for _, p := range s.PortRanges {
+		if p.Protocol == r.Protocol && p.First <= r.Port && r.Port <= p.Last {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeSource(s string) (string, error) {
@@ -219,14 +261,19 @@ func parseFirewall(data []byte) (FirewallState, error) {
 		state.Zone = fields[2]
 		state.Active = true
 		state.Raw = strings.TrimSpace(fields[5])
+		state.PermanentPorts = strings.TrimSpace(fields[4])
 		items := make(map[string]FirewallRule)
 		for index, f := range fields[3:5] {
 			for port := range strings.FieldsSeq(f) {
 				p, proto, ok := parsePort(port)
 				if !ok {
+					state.otherPort(port)
 					continue
 				}
 				r := items[port]
+				if index == 0 && r.Runtime || index == 1 && r.Permanent {
+					state.UnknownPorts = true
+				}
 				r.Port = p
 				r.Protocol = proto
 				r.Policy = "allow"
@@ -423,7 +470,10 @@ func ChangeFirewall(r Runner, a FirewallChange, sshPort int) error {
 	// A non-zero result can still leave live changes. Never send an
 	// inverse operation. Re-read both scopes on this uncached lease.
 	after, readErr := Firewall(r)
-	if readErr != nil || after.Backend != a.Backend || !after.Active {
+	if readErr != nil || after.Backend != a.Backend || !after.Active || after.SSHPort == 0 || after.ambiguousPort(a.FirewallRule) {
+		return ErrUncertain
+	}
+	if a.Backend == "ufw" && (a.Source == "any" && after.UFWFamily != cmd.args[5] || cmd.args[5] == "ipv6" && after.UFWFamily != "dual") {
 		return ErrUncertain
 	}
 	want := a.Action == "add"
@@ -460,12 +510,21 @@ func (a FirewallChange) resolve(state FirewallState) (Command, error) {
 	if !state.Active {
 		return Command{}, ErrUnsupported
 	}
+	if state.ambiguousPort(a.FirewallRule) {
+		return Command{}, ErrRuleScope
+	}
 	if a.Backend == "ufw" && (a.Source == "any" && a.Family != state.UFWFamily ||
 		a.Family == "ipv6" && state.UFWFamily != "dual") {
 		return Command{}, ErrProtected
 	}
 	var current FirewallRule
 	for _, rule := range state.Rules {
+		if a.Backend == "ufw" && a.Action == "add" && rule.Port == a.Port && rule.Protocol == a.Protocol &&
+			rule.Source == a.Source && rule.Policy != a.Policy {
+			// A new policy for the same endpoint can replace an existing
+			// rule. Adding a rule does not confirm such a replacement.
+			return Command{}, ErrRuleScope
+		}
 		if sameRule(a.FirewallRule, rule) {
 			current = rule
 			break
