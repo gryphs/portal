@@ -71,7 +71,7 @@ sudo ./portal upgrade
 
 如需在升级时设置域名，可加上 `--proxy-domain=portal.example.com`，请替换为实际域名。Portal 始终监听 `127.0.0.1:11888`。同机代理用域名证书提供 HTTPS 443，保留外部 Host 和 Origin，转发 WebSocket 升级请求，回源到 **`https://127.0.0.1:11888`**。直连网段限制不会筛选代理背后的浏览器，请在代理处限制来源。[查看 Nginx 配置、证书与多域名示例](docs/DEPLOYMENT.md#本机反向代理)
 
-首次安装只需域名入口时，可用 `sudo ./portal install --bind=127.0.0.1 --proxy-domain=portal.example.com`。如需保留直连，按下文指定管理网 IP 和网段，再加上域名参数。
+首次安装只需域名入口时，可用 `sudo ./portal install --bind=127.0.0.1 --proxy-domain=portal.example.com`，并按下文设置管理员。若要保留直连，按下文指定管理网 IP 和网段，再加上域名参数。
 
 ### 安装为系统服务
 
@@ -90,7 +90,7 @@ sudo ./portal install \
   --ssh-cidr=10.80.2.0/24
 ```
 
-首次安装按本机终端提示为管理员 `admin` 设置至少 15 个字符的唯一密码。没有默认密码。安装器部署 `portal.service`，以动态非特权账号运行并启用开机启动。安装完成后检查服务、证书与入口。
+使用当前源码构建的版本首次安装时，按本机终端提示输入自选的管理员账号名，再设置至少 15 个字符的唯一密码。使用上文下载的 v1.2.0 时，请在安装命令中通过 `--admin` 显式指定自选账号名。安装器部署 `portal.service`，以动态非特权账号运行并启用开机启动。安装完成后检查服务、证书与入口。
 
 ```sh
 sudo /usr/local/bin/portal status
@@ -105,7 +105,7 @@ sudo /usr/local/bin/portal health \
 
 ### 本机试用
 
-如果只想先在本机体验，用普通用户在自己的私有目录中运行。按终端提示创建首位管理员 `admin`，密码至少 15 个字符。
+如果只想先在本机体验，用普通用户在自己的私有目录中运行。首次启动时，按终端提示设置管理员账号名和至少 15 个字符的密码。使用 v1.2.0 时，同样通过 `--admin` 指定账号名。
 
 ```sh
 ./portal run --bind=127.0.0.1

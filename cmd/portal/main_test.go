@@ -60,6 +60,25 @@ func TestCLIOptions(t *testing.T) {
 	}
 }
 
+func TestCLIAccountName(t *testing.T) {
+	c, _ := testCLI(t, "")
+	for _, action := range []string{"install", "init", "run", "reset-password"} {
+		cfg, err := c.parse([]string{action})
+		if err != nil || cfg.adminSet || cfg.admin != "" {
+			t.Fatal(action, cfg.admin, err)
+		}
+		for _, flag := range []string{"--admin=", "--admin=bad/name", "--admin=-bad"} {
+			if _, err := c.parse([]string{action, flag}); !errors.Is(err, identity.ErrName) {
+				t.Fatal(action, flag, err)
+			}
+		}
+		cfg, err = c.parse([]string{action, "--admin=  Portal.Owner-2_  "})
+		if err != nil || !cfg.adminSet || cfg.admin != "portal.owner-2_" {
+			t.Fatal(action, cfg.admin, err)
+		}
+	}
+}
+
 func TestCLIPassword(t *testing.T) {
 	for _, pw := range []string{"", "\n", strings.Repeat("x", 513), strings.Repeat("x", 2048)} {
 		c, _ := testCLI(t, pw)
@@ -94,7 +113,16 @@ func TestCLIRecovery(t *testing.T) {
 			t.Fatal("password echoed")
 		}
 	}
-	run("init", "--password-stdin", "--san=portal.example")
+	for _, flags := range [][]string{nil, {"--password-stdin"}} {
+		args := append([]string{"init"}, s...)
+		if err := c.run(append(args, flags...)); err == nil || !strings.Contains(err.Error(), "--admin") {
+			t.Fatal("initialization accepted an implicit account name", err)
+		}
+		if ready, err := paths.Initialized(); ready || err != nil {
+			t.Fatal("instance changed before an explicit account name was supplied", ready, err)
+		}
+	}
+	run("init", "--admin=Portal.Owner", "--password-stdin", "--san=portal.example")
 	if !strings.Contains(out.String(), "11888") || !strings.Contains(out.String(), "portal.example") {
 		t.Fatal(out.String())
 	}
@@ -125,7 +153,10 @@ func TestCLIRecovery(t *testing.T) {
 	run("rotate-key", "--old-key-out="+prev)
 	run("verify", "--checkpoint="+checkpoint)
 	c, out = testCLI(t, "different password, still quite long")
-	run("reset-password", "--password-stdin", "--reset-mfa")
+	if err := c.run(append([]string{"reset-password", "--password-stdin"}, s...)); err == nil || !strings.Contains(err.Error(), "--admin") {
+		t.Fatal("recovery accepted an implicit account name", err)
+	}
+	run("reset-password", "--admin=portal.owner", "--password-stdin", "--reset-mfa")
 	newer := filepath.Join(dir, "after-rotation.json")
 	run("verify", "--checkpoint="+checkpoint, "--save-checkpoint="+newer)
 	s[0] = "--data-dir=" + filepath.Join(dir, "recovered")

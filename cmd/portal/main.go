@@ -79,8 +79,8 @@ func explain(err error) error {
 		hint = "请检查 --proxy-domain，使用逗号分隔的完整域名，不含协议、端口、路径或通配符，最多 64 个"
 	case errors.Is(err, identity.ErrPassword):
 		hint = "密码应至少含 15 个字符，不超过 512 字节，请使用独特的长口令"
-	case errors.Is(err, identity.ErrProfile):
-		hint = "账号需以英文字母开头，长度 2–40，可包含字母、数字、点、横线与下划线"
+	case errors.Is(err, identity.ErrName), errors.Is(err, identity.ErrProfile):
+		hint = accountNameRequirements
 	case errors.Is(err, bolt.ErrTimeout):
 		hint = "数据库正在使用，请先停止对应的 Portal 实例"
 	case errors.Is(err, vault.ErrOpen):
@@ -311,11 +311,15 @@ func (c cli) run(args []string) error {
 		if err := db.Verify(); err != nil {
 			return err
 		}
+		name, err := c.accountName(cfg, "输入要重设密码的账号名  ")
+		if err != nil {
+			return err
+		}
 		password, err := c.password(cfg.passwordIn)
 		if err != nil {
 			return err
 		}
-		if err := identity.ResetLocal(db, cfg.admin, password, cfg.resetMFA); err != nil {
+		if err := identity.ResetLocal(db, name, password, cfg.resetMFA); err != nil {
 			return err
 		}
 		fmt.Fprintln(c.out, "已在本机重设账号密码。")
@@ -340,12 +344,16 @@ func (c cli) initialize(p platform.Paths, cfg options) (transport.Certificate, e
 	} else if exists {
 		return transport.Certificate{}, store.ErrConflict
 	}
-	fmt.Fprintf(c.err, "创建 Portal 平台管理员 %s。密码至少 15 个字符。\n", cfg.admin)
+	name, err := c.accountName(cfg, "设置 Portal 管理员账号名  ")
+	if err != nil {
+		return transport.Certificate{}, err
+	}
+	fmt.Fprintf(c.err, "创建 Portal 平台管理员 %s。密码至少 15 个字符。\n", name)
 	password, err := c.password(cfg.passwordIn)
 	if err != nil {
 		return transport.Certificate{}, err
 	}
-	return p.Init(cfg.admin, password, cfg.extra)
+	return p.Init(name, password, cfg.extra)
 }
 
 func (c cli) printPublic(p platform.Paths, pem bool) error {

@@ -6,11 +6,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"golang.org/x/term"
 	"io"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"golang.org/x/term"
 
 	"portal/internal/identity"
 	"portal/internal/platform"
@@ -53,7 +54,9 @@ Linux 系统服务
   cert --renew       重新签发证书，使用 --san 指定要保留的附加地址
 
 独立运行默认使用当前目录中的 .portal。在已安装的程序上不带参数时查看服务状态。
-每个命令可加 --help 查看选项。没有默认密码。`
+首次初始化会询问账号名和密码。每个命令可加 --help 查看选项。`
+
+const accountNameRequirements = "账号需以英文字母开头，长度 2–40，可包含字母、数字、点、横线与下划线"
 
 type options struct {
 	ip, certFile                                       string
@@ -110,8 +113,8 @@ func (c cli) parse(args []string) (cfg options, err error) {
 		fs.BoolVar(&system, "system", false, "使用系统服务的数据和主密钥路径")
 	}
 	if action == "run" || action == "init" || action == "install" || action == "reset-password" {
-		fs.StringVar(&cfg.admin, "admin", "admin", "平台账号名")
-		fs.BoolVar(&cfg.passwordIn, "password-stdin", false, "从管道或受保护的文件读取一行密码")
+		fs.StringVar(&cfg.admin, "admin", "", "平台账号名，省略时使用终端提示")
+		fs.BoolVar(&cfg.passwordIn, "password-stdin", false, "从管道或受保护的文件读取一行密码，须指定 --admin")
 	}
 	if slices.Contains([]string{"install", "serve", "init", "run", "restore", "cert"}, action) {
 		fs.StringVar(&san, "san", "", "附加的 HTTPS 证书 IP 或域名，用逗号分隔")
@@ -235,11 +238,35 @@ func (c cli) parse(args []string) (cfg options, err error) {
 	if cfg.policy, err = remote.ParsePolicy(cfg.unit.Networks); err != nil {
 		return cfg, errors.New("请检查 --ssh-cidr，使用网络地址或单台主机的 /32、/128 前缀，最多 64 个网段")
 	}
-	if cfg.admin != "" && (strings.ContainsAny(cfg.admin, "\r\n\t\x1b") || len(cfg.admin) > 40) {
-		return cfg, identity.ErrProfile
+	if cfg.adminSet {
+		if cfg.admin, err = identity.ParseName(cfg.admin); err != nil {
+			return cfg, err
+		}
 	}
 	cfg.action = action
 	return cfg, nil
+}
+
+func (c cli) accountName(cfg options, prompt string) (string, error) {
+	if cfg.adminSet {
+		return cfg.admin, nil
+	}
+	if cfg.passwordIn || !term.IsTerminal(int(c.in.Fd())) {
+		return "", errors.New("请在交互式终端输入账号名，或通过 --admin 指定账号名")
+	}
+	input := bufio.NewReader(c.in)
+	for {
+		fmt.Fprint(c.err, prompt)
+		line, err := input.ReadString('\n')
+		if err != nil {
+			return "", err
+		}
+		name, err := identity.ParseName(line)
+		if err == nil {
+			return name, nil
+		}
+		fmt.Fprintln(c.err, accountNameRequirements)
+	}
 }
 
 func (c cli) password(stdin bool) (string, error) {

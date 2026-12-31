@@ -21,13 +21,15 @@
 chmod 0755 ./portal
 ./portal version
 ./portal unit --bind=10.60.0.10 --web-cidr=10.60.0.0/16 --ssh-cidr=10.80.2.0/24
-sudo ./portal install --admin=admin --bind=10.60.0.10 --san=10.60.0.10 \
+sudo ./portal install --bind=10.60.0.10 --san=10.60.0.10 \
   --web-cidr=10.60.0.0/16 --ssh-cidr=10.80.2.0/24
 sudo /usr/local/bin/portal status
 sudo /usr/local/bin/portal cert
 ```
 
-`unit` 只输出计划中的服务单元。`install` 先检查已有受管记录、同名服务和路径，要求本地设置管理员密码，部署到 `/usr/local/bin/portal` 与 `/etc/systemd/system/portal.service`，启用服务并等待就绪。新管理员账号以英文字母开头，长度 2–40，可包含字母、数字、点、横线与下划线。密码至少 15 个字符，至多 512 字节。使用密码管理器生成长且唯一的口令。自动部署可使用 `--password-stdin` 从受保护的管道输入一行，避免使用命令行明文、环境变量、shell 历史或日志。平台主机管理员有权重置账号和撤销验证器。
+`unit` 只输出计划中的服务单元。`install` 先检查已有受管记录、同名服务和路径。首次安装时，按终端提示输入自选的管理员账号名和密码。`init` 和首次 `run` 使用相同的提示。账号名以英文字母开头，长度 2–40，可包含字母、数字、点、横线与下划线，按小写保存。密码至少 15 个字符，至多 512 字节。安装器部署程序和 `portal.service`，启用服务并等待就绪。
+
+自动部署时须同时指定 `--admin` 和 `--password-stdin`，从受保护的管道输入一行密码。请使用密码管理器生成长且唯一的口令，避免经命令行、环境变量、shell 历史或日志传递。平台主机管理员有权重置账号和撤销验证器。
 
 [systemd 对动态身份的规定](https://man7.org/linux/man-pages/man5/systemd.exec.5.html#USER/GROUP_IDENTITY)允许复用已有的同名静态账号。安装器检查本机 `/etc/passwd`、`/etc/group` 的名称和成员冲突。服务启动时检查凭据目录、动态 UID/GID 范围 61184–65519 和本机静态身份占用，再读取主密钥。如使用 LDAP 等外部目录，请在目录服务侧独立保留名称和范围。发生冲突时检查账号来源，避免直接删除其他应用使用的账号。仍可停止或卸载受管实例。
 
