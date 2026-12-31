@@ -7,7 +7,6 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"portal/internal/identity"
@@ -150,12 +149,9 @@ func (s *Server) execute(q *request, op operation, run work) (any, error) {
 		}
 		return err
 	}
-	switch {
-	case writing:
+	if writing {
 		err = s.exclusive("mutation:"+id, call)
-	case strings.HasPrefix(op.action, "disk."):
-		err = s.exclusive("scan:"+id, call)
-	default:
+	} else {
 		err = call()
 	}
 	return value, err
@@ -266,25 +262,8 @@ func (s *Server) modules() {
 			return nil, linux.ChangeFirewall(c, a, h.Port)
 		})
 	})
-	s.route("POST "+base+"disk", hostTool, false, 75*time.Second, func(q *request) (any, error) {
-		a, err := decode[struct {
-			Path   string `json:"path"`
-			Kind   string `json:"kind"`
-			MinMiB int    `json:"minMiB"`
-		}](q)
-		if err != nil {
-			return nil, err
-		}
-		if !linux.ValidPath(a.Path) || a.Kind != "usage" && a.Kind != "large" {
-			return nil, errInput
-		}
-		return s.execute(q, operation{access: linux.Read, action: "disk." + a.Kind, resource: a.Path}, func(_ context.Context, c *remote.Tools, _ inventory.Host) (any, error) {
-			if a.Kind == "usage" {
-				return linux.DiskUsage(c, a.Path)
-			}
-			return linux.LargeFiles(c, a.Path, a.MinMiB)
-		})
-	})
+	s.route("GET "+base+"disk/session", hostTool, false, short, s.diskSession)
+	s.route("POST "+base+"disk", hostTool, false, 75*time.Second, s.disk)
 	s.route("GET "+base+"files", hostTool, false, 30*time.Second, func(q *request) (any, error) {
 		p := q.r.URL.Query().Get("path")
 		return s.files(q, p, operation{access: linux.Read}, func(c *remote.Tools) (any, error) {

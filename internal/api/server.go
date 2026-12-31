@@ -49,6 +49,7 @@ type Server struct {
 	slots     chan struct{}
 	tickets   ticketStore
 	approvals approvalStore
+	disks     diskCache
 	terminals terminalRegistry
 	locks     map[string]bool
 }
@@ -89,6 +90,7 @@ func (s *Server) sweep() {
 			s.nodes.Sweep()
 			s.tickets.clean()
 			s.approvals.clean()
+			s.disks.clean()
 		}
 	}
 }
