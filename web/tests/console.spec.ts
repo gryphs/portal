@@ -2,6 +2,7 @@ import { expect, test, type Page, type Locator } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { TOTP } from 'otpauth'
+import type { Member } from '../src/model'
 
 interface Node {
   name: string
@@ -1251,7 +1252,9 @@ async function factors(page:Page) {
   await d.locator('input[type=password]').fill(state.login)
   await d.getByLabel('访问期限',{exact:true}).selectOption('8')
   await expect(d.locator('.grant-timing')).toContainText('截止至')
+  const memberCreated=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/api/members'))
   await button(d,'创建成员').click()
+  const created=await (await memberCreated).json() as Member
   await expect(page.locator('.member-table')).toContainText('待绑定')
   await expect(page.locator('.member-expiry')).toBeVisible()
   const expiresAt=await page.locator('.member-expiry').getAttribute('datetime')
@@ -1260,6 +1263,24 @@ async function factors(page:Page) {
   await page.getByRole('menuitem',{name:'编辑权限'}).click()
   await expect(d.getByLabel('访问期限',{exact:true})).toHaveValue('original')
   await button(d,'取消').click()
+  const renamed='reader-renamed'
+  await button(page,'reader 更多操作').click()
+  await page.getByRole('menuitem',{name:'修改账号名'}).click()
+  const nameInput=d.getByLabel('新账号名')
+  const saveName=button(d,'保存新账号名')
+  await nameInput.fill('reader')
+  await expect(saveName).toBeDisabled()
+  await nameInput.fill(state.admin)
+  const duplicate=page.waitForResponse(r=>r.request().method()==='PUT'&&r.url().endsWith('/name'))
+  await saveName.click()
+  expect((await duplicate).status()).toBe(409)
+  await expect(d.getByRole('alert')).toBeVisible()
+  await nameInput.fill(renamed.toUpperCase())
+  await saveName.click()
+  await expect(d).toBeHidden()
+  await expect(button(page,renamed+' 更多操作')).toBeVisible()
+  await expect(button(page,'reader 更多操作')).toHaveCount(0)
+  await expect(page.locator('.member-expiry')).toHaveAttribute('datetime',expiresAt!)
   await nav(page,'平台设置')
   await button(page,'检测连接').click()
   await expect(d).toContainText('WSS 收发正常')
@@ -1273,8 +1294,8 @@ async function factors(page:Page) {
   await expect(page.getByText('策略要求')).toBeVisible()
   await expect(page.getByText(/剩余 7 个/)).toBeVisible()
   await button(page,'退出登录').click()
-  const memberLogin=async(pw:string)=>{
-    await page.getByPlaceholder('输入平台账号').fill('reader')
+  const memberLogin=async(pw:string,name=renamed)=>{
+    await page.getByPlaceholder('输入平台账号').fill(name)
     await page.getByPlaceholder('输入密码').fill(pw)
     await button(page,'登录').click()
   }
@@ -1296,6 +1317,7 @@ async function factors(page:Page) {
   await button(page,'验证并启用').click()
   await expect(recovery).toHaveCount(8)
   const readerCode=await recovery.first().innerText()
+  const laterCode=await recovery.nth(1).innerText()
   await page.getByRole('checkbox').check()
   await button(page,'返回登录').click()
   await memberLogin(next)
@@ -1309,6 +1331,24 @@ async function factors(page:Page) {
   await expect(page.getByText('长期有效',{exact:true})).toHaveCount(0)
   await expect(button(page,'SBOM')).toHaveCount(0)
   await expect(page.getByText('SSH 运行状态')).toHaveCount(0)
+  await page.setViewportSize({width:320,height:844})
+  await button(page,'修改账号名').click()
+  await expect(d).toContainText(renamed)
+  await expect(d).toContainText('关联的 SSH 终端和文件传输将中断')
+  await expect(nameInput).toBeFocused()
+  const newName='reader-updated'
+  await nameInput.fill(newName)
+  await nameInput.press('Enter')
+  await expect(page.getByRole('heading',{name:'登录 Portal'})).toBeVisible()
+  await page.setViewportSize({width:1440,height:940})
+  await memberLogin(next)
+  await expect(page.getByRole('alert')).toContainText('账号、密码或动态口令不正确')
+  await memberLogin(next,newName)
+  await page.getByPlaceholder('输入验证码').fill(laterCode)
+  await button(page,'验证并登录').click()
+  await expect(page.getByRole('navigation')).toBeVisible()
+  const profile=await page.evaluate(async ()=>(await (await fetch('/api/session')).json()).profile as Member)
+  expect(profile).toMatchObject({id:created.id,name:newName,role:created.role,hosts:created.hosts,expiresAt,mfa:true})
   expect(await page.evaluate(()=>JSON.stringify(localStorage).includes('PRIVATE KEY')||JSON.stringify(sessionStorage).includes('PRIVATE KEY'))).toBeFalsy()
 }
 
@@ -1336,7 +1376,7 @@ test('standalone HTTPS • multi-host administration',async({page})=>{
     ['systemd, journal, disk, access controls and audit',modules],
     ['disk sessions, history, background scans, reload and expiry',diskSessions],
     ['alert rule, handling, targeted maintenance and reactivation',alerts],
-    ['MFA policy, one-use recovery, restricted enrollment and viewer scope',factors],
+    ['MFA policy, recovery, viewer scope and account rename',factors],
   ] as const) {
     await test.step(name,async()=>{
       const next=await page.context().newPage()

@@ -78,6 +78,12 @@ func describe(err error) problem {
 		return problem{429, "rate_limited", "尝试过于频繁，请稍后再试"}
 	case is(identity.ErrPassword):
 		return problem{400, "password", "请设置至少 15 个字符的新密码，避免重复字符或沿用旧密码"}
+	case is(identity.ErrName):
+		return problem{400, "account_name", "账号名须以英文字母开头，共 2 至 40 个字符，可使用英文字母、数字、点、下划线和连字符"}
+	case is(identity.ErrNameSame):
+		return problem{400, "account_name_unchanged", "请输入与当前不同的账号名"}
+	case is(identity.ErrNameTaken):
+		return problem{409, "account_name_taken", "此账号名已被使用，请更换名称"}
 	case is(identity.ErrExpiry):
 		return problem{400, "expiry", "请选择将来的期限，取消原有期限须明确确认，管理员仅支持长期访问"}
 	case is(identity.ErrProfile):

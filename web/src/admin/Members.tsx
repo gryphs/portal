@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Ellipsis, Eye, KeyRound, Pencil, RefreshCw, ShieldCheck, SquareTerminal, Trash2, UserPlus, UsersRound } from 'lucide-react'
+import { Ellipsis, Eye, KeyRound, Pencil, RefreshCw, ShieldCheck, SquareTerminal, Trash2, UserPlus, UserRoundPen, UsersRound } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, message, post, put, remove, serverNow } from '../api'
 import { address, cx, dateTime } from '../format'
 import { PolicyCard } from './Policy'
-import { roleNames, type Member, type Role } from '../model'
+import { RenameAccount } from './RenameAccount'
+import { accountNamePattern, roleNames, type Member, type Role } from '../model'
 import { Flag, Result, usePages } from '../operations/shared'
 import { Actions, Button, CardHeading, Empty, Field, Heading, Item, Menu, MenuDivider, Modal, Notice, SearchBox, SecretInput, Select, TextInput, Toggle, useConfirm } from '../ui'
 import { nodeSearch, useWorkspace } from '../workspace'
@@ -130,7 +131,7 @@ function EditMember({existing,close,saved}:{existing?:Member;close:()=>void;save
       </div>
       <Actions>
         <Button onClick={close} disabled={busy}>取消</Button>
-        <Button type="submit" variant="primary" busy={busy} disabled={!/^[a-z][a-z0-9._-]{1,39}$/.test(name)}>{existing?'保存权限':'创建成员'}</Button>
+        <Button type="submit" variant="primary" busy={busy} disabled={!accountNamePattern.test(name)}>{existing?'保存权限':'创建成员'}</Button>
       </Actions>
     </form>
   </Modal>
@@ -146,7 +147,8 @@ export default function Members(){
     const timer=setInterval(update,10_000)
     return ()=>clearInterval(timer)
   },[query.data])
-  const [edit,setEdit]=useState<{existing?:Member}|null>(null)
+  const [dialog,setDialog]=useState<{kind:'edit';member?:Member}|{kind:'rename';member:Member}|null>(null)
+  const close=()=>setDialog(null)
   const [q,setQ]=useState('')
   const [role,setRole]=useState('')
   const [pending,setPending]=useState('')
@@ -165,7 +167,7 @@ export default function Members(){
   return <>
     <Heading title="成员权限" note="按角色、节点和期限控制访问范围">
       <Button icon={RefreshCw} onClick={()=>query.refetch()} busy={query.isFetching}>刷新</Button>
-      <Button icon={UserPlus} variant="primary" disabled={loading||!!hostsError} onClick={()=>setEdit({})}>添加成员</Button>
+      <Button icon={UserPlus} variant="primary" disabled={loading||!!hostsError} onClick={()=>setDialog({kind:'edit'})}>添加成员</Button>
     </Heading>
     <div className="stack">
       <PolicyCard members={query.data}/>
@@ -188,7 +190,8 @@ export default function Members(){
                 {m.expiresAt&&<time className="member-expiry" dateTime={m.expiresAt} title={zone}>至 {dateTime(m.expiresAt,true)}</time>}</td>
                 <td className="muted">{m.lastLogin?dateTime(m.lastLogin):'尚未登录'}</td>
                 <td className="align-right">{m.id!==me.profile.id?<Menu trigger={<Button variant="ghost" className="icon-btn" size="sm" busy={pending===m.id} icon={Ellipsis} aria-label={m.name+' 更多操作'}/>}>
-                  <Item icon={Pencil} onClick={()=>setEdit({existing:m})} disabled={loading||!!hostsError}>编辑权限</Item>
+                  <Item icon={Pencil} onClick={()=>setDialog({kind:'edit',member:m})} disabled={loading||!!hostsError}>编辑权限</Item>
+                  <Item icon={UserRoundPen} onClick={()=>setDialog({kind:'rename',member:m})}>修改账号名</Item>
                   <MenuDivider/>
                   <Item danger icon={Trash2} onClick={()=>erase(m)}>删除成员</Item>
                 </Menu>:<span className="muted">—</span>}</td>
@@ -200,7 +203,8 @@ export default function Members(){
       </section>
       <div className="role-intro">{roles.map(r=><article key={r} className="card card-body"><h3>{roleNames[r]}</h3><p>{descriptions[r]}</p></article>)}</div>
     </div>
-    {edit&&<EditMember existing={edit.existing} close={()=>setEdit(null)} saved={()=>{setEdit(null);void query.refetch()}}/>}
+    {dialog?.kind==='edit'&&<EditMember existing={dialog.member} close={close} saved={()=>{close();void query.refetch()}}/>}
+    {dialog?.kind==='rename'&&<RenameAccount account={dialog.member} close={close} saved={()=>{void query.refetch()}}/>}
   </>
 }
 

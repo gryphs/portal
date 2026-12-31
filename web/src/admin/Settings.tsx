@@ -7,6 +7,7 @@ import { PasswordForm } from '../auth'
 import { ConnectionCheck } from './ConnectionCheck'
 import { LiveTerminals } from './LiveTerminals'
 import { Enrollment, FactorFields } from './Enrollment'
+import { RenameAccount } from './RenameAccount'
 import { dateTime, download, duration } from '../format'
 import { roleNames, type Device } from '../model'
 import { Flag, Result } from '../operations/shared'
@@ -52,7 +53,7 @@ function Account(){
   const {me,signedOut,showRecovery}=useWorkspace()
   const factors=useQuery({queryKey:['factors'],queryFn:({signal})=>api<{required:boolean;remaining:number}>('mfa',{signal}),enabled:me.profile.mfa,gcTime:0})
   const mandatory=factors.data?.required??me.profile.mfaRequired
-  const [panel,setPanel]=useState<'password'|'mfa'|'recovery'|null>(null)
+  const [panel,setPanel]=useState<'name'|'password'|'mfa'|'recovery'|null>(null)
   const close=()=>setPanel(null)
   return <section className="card account-settings">
     <CardHeading title="账号与安全"/>
@@ -62,8 +63,9 @@ function Account(){
         <div className="grow">
           <h3 className="truncate">{me.user}</h3>
           <p>{roleNames[me.profile.role]} · {me.ip}</p>
+          <p className="hide-mobile">登录于 {dateTime(me.created)}</p>
         </div>
-        <span className="small muted hide-mobile">登录于 {dateTime(me.created)}</span>
+        <Button size="sm" onClick={()=>setPanel('name')}>修改账号名</Button>
       </div>
       <div className="setting-item">
         <KeyRound/><div className="grow"><h3>登录密码</h3><p>修改密码后所有会话将退出</p></div>
@@ -84,6 +86,7 @@ function Account(){
       </div>}
       <ConnectionCheck/>
     </div>
+    {panel==='name'&&<RenameAccount account={me.profile} close={close}/>}
     {panel==='mfa'&&!me.profile.mfa&&<Enrollment close={close} showRecovery={showRecovery}/>}
     {(panel==='mfa'&&me.profile.mfa||panel==='recovery')&&<FactorChange close={close} disable={panel==='mfa'}/>}
     {panel==='password'&&<Modal title="修改登录密码" onClose={close}>

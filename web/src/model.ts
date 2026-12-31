@@ -1,4 +1,5 @@
 export type Role = 'admin' | 'operator' | 'viewer'
+export const accountNamePattern = /^[a-z][a-z0-9._-]{1,39}$/
 export interface Access {
   role: Role
   hosts: string[]

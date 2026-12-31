@@ -110,6 +110,7 @@ func (s *Server) accounts() {
 		cookie(q.w, "")
 		return nil, nil
 	})
+	s.route("PUT /api/account/name", signedIn, true, short, s.renameAccount)
 	s.route("POST /api/mfa/begin", enrollment, false, short, func(q *request) (any, error) {
 		in, err := decode[struct {
 			Password string `json:"password"`
@@ -196,6 +197,7 @@ func (s *Server) accounts() {
 		}
 		return nil, s.auth.Edit(q.session, q.ip, q.r.PathValue("id"), in.Revision, &in.AccessChange)
 	})
+	s.route("PUT /api/members/{id}/name", admin, true, short, s.renameAccount)
 	s.route("DELETE /api/members/{id}", admin, true, short, func(q *request) (any, error) {
 		in, err := decode[revisionInput](q)
 		if err != nil {
@@ -241,6 +243,27 @@ func (s *Server) accounts() {
 			"maxConnections": remote.MaxActive, "historyWriteFailed": s.sampler.PersistenceFailed(),
 		}, nil
 	})
+}
+
+func (s *Server) renameAccount(q *request) (any, error) {
+	in, err := decode[struct {
+		Name string `json:"name"`
+		revisionInput
+	}](q)
+	if err != nil {
+		return nil, err
+	}
+	id := q.r.PathValue("id")
+	if id == "" {
+		id = q.session.Profile.ID
+	}
+	if err := s.auth.Rename(q.session, q.ip, id, in.Revision, in.Name); err != nil {
+		return nil, err
+	}
+	if id == q.session.Profile.ID {
+		cookie(q.w, "")
+	}
+	return nil, nil
 }
 
 func (s *Server) audit(q *request) (any, error) {

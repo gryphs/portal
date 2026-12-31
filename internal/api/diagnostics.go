@@ -25,7 +25,7 @@ func (s *Server) diagnosticSocket(q *request) (any, error) {
 	if len(fields) != 2 || strings.TrimSpace(fields[0]) != diagnosticProtocol || strings.TrimSpace(fields[1]) != "page."+q.session.ID {
 		return nil, errInput
 	}
-	return nil, s.exclusive("diag:"+q.session.User, func() error {
+	return nil, s.exclusive("diag:"+q.session.Profile.ID, func() error {
 		q.sent = true
 		ws, err := websocket.Accept(q.w, q.r, &websocket.AcceptOptions{Subprotocols: []string{diagnosticProtocol}})
 		if err != nil {

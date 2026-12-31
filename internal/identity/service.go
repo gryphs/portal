@@ -91,11 +91,11 @@ func (s *Service) release() { <-s.gate }
 
 func (s *Service) checkPassword(name, password, ip string) (account, error) {
 	now := s.now()
-	name = normalizeName(name)
 	if !s.attempts.allow(now, "ip:"+ip, 24) {
 		return account{}, ErrBusy
 	}
-	if !validName.MatchString(name) || len(password) > 512 {
+	name, err := ParseName(name)
+	if err != nil || len(password) > 512 {
 		return account{}, ErrAuth
 	}
 	if !s.attempts.allow(now, "account:"+name, 12) || !s.acquire() {
@@ -103,7 +103,7 @@ func (s *Service) checkPassword(name, password, ip string) (account, error) {
 	}
 	defer s.release()
 	var a account
-	err := s.db.View(func(tx *store.Tx) error {
+	err = s.db.View(func(tx *store.Tx) error {
 		var err error
 		a, err = getByName(tx, name)
 		return err
@@ -236,10 +236,11 @@ func (s *Service) Reauthenticate(who Session, password, code, ip string) error {
 	return nil
 }
 
-// admin checks the actor against the current transaction, including forced
-// password changes, so stale grants cannot authorize a concurrent mutation.
-func (s *Service) admin(tx *store.Tx, who Session) error {
-	if who.Context.Err() != nil {
+// requireVerified checks current grants and security policy in the same
+// transaction as the mutation.
+func (s *Service) requireVerified(tx *store.Tx, who Session, adminOnly bool) error {
+	now := s.now()
+	if who.Context.Err() != nil || !now.Before(who.HardLimit()) {
 		return ErrExpired
 	}
 	a, err := s.latest(tx, who.Profile.ID, who.Profile.Revision)
@@ -250,10 +251,10 @@ func (s *Service) admin(tx *store.Tx, who Session) error {
 	if err != nil {
 		return err
 	}
-	if a.Role != Admin || a.MustChange || (policy.required(a.Role) && !a.MFA) {
+	if (adminOnly && a.Role != Admin) || a.MustChange || (policy.required(a.Role) && !a.MFA) {
 		return ErrDenied
 	}
-	if !who.Fresh(s.now()) {
+	if !who.Fresh(now) {
 		return ErrProof
 	}
 	return nil
@@ -301,7 +302,7 @@ func (s *Service) Create(who Session, ip, name, password string, access Access) 
 	}
 	var p Profile
 	err = s.db.Update(func(tx *store.Tx) error {
-		if err := s.admin(tx, who); err != nil {
+		if err := s.requireVerified(tx, who, true); err != nil {
 			return err
 		}
 		var err error
@@ -319,7 +320,7 @@ func (s *Service) Edit(who Session, ip, id string, revision uint64, access *Acce
 	s.commit.Lock()
 	defer s.commit.Unlock()
 	err := s.db.Update(func(tx *store.Tx) error {
-		if err := s.admin(tx, who); err != nil {
+		if err := s.requireVerified(tx, who, true); err != nil {
 			return err
 		}
 		a, err := store.Get[account](tx, store.Users, id)
@@ -365,6 +366,48 @@ func (s *Service) Edit(who Session, ip, id string, revision uint64, access *Acce
 			}
 		}
 		return tx.Audit(who.actor(ip), action, a.Name, "ok")
+	})
+	if err == nil {
+		s.sessions.invalidate(id)
+	}
+	return err
+}
+
+// Rename updates the login name of the caller or, for an administrator,
+// another account. The ID remains the key for all account-owned data.
+func (s *Service) Rename(who Session, ip, id string, revision uint64, name string) error {
+	name, err := ParseName(name)
+	if err != nil {
+		return err
+	}
+	s.commit.Lock()
+	defer s.commit.Unlock()
+	err = s.db.Update(func(tx *store.Tx) error {
+		if err := s.requireVerified(tx, who, id != who.Profile.ID); err != nil {
+			return err
+		}
+		a, err := store.Get[account](tx, store.Users, id)
+		if err != nil {
+			return err
+		}
+		if a.Revision != revision {
+			return store.ErrConflict
+		}
+		if name == a.Name {
+			return ErrNameSame
+		}
+		if _, err := getByName(tx, name); err == nil {
+			return ErrNameTaken
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		target := a.Name + " → " + name + " · " + a.ID
+		a.Name = name
+		a.Revision++
+		if err := tx.Put(store.Users, id, a); err != nil {
+			return err
+		}
+		return tx.Audit(who.actor(ip), "user.rename", target, "ok")
 	})
 	if err == nil {
 		s.sessions.invalidate(id)

@@ -27,6 +27,9 @@ var (
 	ErrProof      = errors.New("recent verification required")
 	ErrBusy       = errors.New("too many attempts")
 	ErrPassword   = errors.New("invalid password")
+	ErrName       = errors.New("invalid account name")
+	ErrNameSame   = errors.New("account name has not changed")
+	ErrNameTaken  = errors.New("account name already in use")
 	ErrExpiry     = errors.New("invalid or unconfirmed access expiry")
 	ErrProfile    = errors.New("invalid account configuration")
 	ErrEnrollment = errors.New("invalid or expired enrollment")
@@ -145,6 +148,15 @@ var validName = regexp.MustCompile(`^[a-z][a-z0-9._-]{1,39}$`)
 
 func normalizeName(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
+// ParseName normalizes and validates a platform login name.
+func ParseName(s string) (string, error) {
+	name := normalizeName(s)
+	if !validName.MatchString(name) {
+		return "", ErrName
+	}
+	return name, nil
+}
+
 func validPassword(s string) bool {
 	trimmed := strings.TrimSpace(s)
 	return utf8.ValidString(s) && len(s) <= 512 && utf8.RuneCountInString(trimmed) >= 15 &&
@@ -225,8 +237,8 @@ func getByName(tx *store.Tx, name string) (account, error) {
 }
 
 func add(tx *store.Tx, name string, pass hash, access Access, mustChange bool, actor store.Actor, now time.Time) (Profile, error) {
-	name = normalizeName(name)
-	if !validName.MatchString(name) {
+	name, err := ParseName(name)
+	if err != nil {
 		return Profile{}, ErrProfile
 	}
 	if err := access.normalize(tx, now, time.Time{}); err != nil {
@@ -259,8 +271,8 @@ func add(tx *store.Tx, name string, pass hash, access Access, mustChange bool, a
 
 // Owner returns a seed function for store.Init. No HTTP handler calls this.
 func Owner(name, password string) (func(*store.Tx) error, error) {
-	name = normalizeName(name)
-	if !validName.MatchString(name) {
+	name, err := ParseName(name)
+	if err != nil {
 		return nil, ErrProfile
 	}
 	pass, err := makeHash(password)
