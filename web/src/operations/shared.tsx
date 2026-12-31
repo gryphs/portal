@@ -17,14 +17,14 @@ export function useRemote<T>(node:Host,feature:string,refreshMs?:number){
   })
 }
 
-export function ToolHeader({node,page,query,children,noTerminal}:{node:Host;page?:Page;query?:Pick<UseQueryResult,'dataUpdatedAt'|'isFetching'|'refetch'>;children?:ReactNode;noTerminal?:boolean}){
+export function ToolHeader({node,page,query,children,noTerminal,refreshLabel='刷新'}:{node:Host;page?:Page;query?:Pick<UseQueryResult,'dataUpdatedAt'|'isFetching'|'refetch'>;children?:ReactNode;noTerminal?:boolean;refreshLabel?:string}){
   const {location,connect,go}=useWorkspace()
   return <Heading title={pageNames[page||location.page]} note={<span className="target-line">
     <Status status={node.state.status}/><button className="target-name truncate" onClick={()=>go('detail',node)}>{node.name}</button>
     <span className="mono truncate">{node.address}</span>{!!query?.dataUpdatedAt&&<span className="hide-mobile">· 更新于 {clock(new Date(query.dataUpdatedAt).toISOString())}</span>}
   </span>}>
     {children}
-    {query&&<Button busy={query.isFetching} icon={RefreshCw} onClick={()=>void query.refetch()}>刷新</Button>}
+    {query&&<Button busy={query.isFetching} icon={RefreshCw} onClick={()=>void query.refetch()}>{refreshLabel}</Button>}
     {!noTerminal&&<Button variant="primary" icon={SquareTerminal} onClick={()=>connect(node)}>终端</Button>}
   </Heading>
 }

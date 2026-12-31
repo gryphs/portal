@@ -840,6 +840,111 @@ async function securityPlatform(page:Page) {
   expect(changes).toBe(0)
 }
 
+async function diskSessions(page:Page) {
+  const scans:string[]=[]
+  page.on('request',req=>{
+    if(req.url().endsWith('/disk')&&req.method()==='POST')scans.push(req.postDataJSON().path)
+  })
+  await nav(page,'存储分析')
+  const root=page.getByLabel('扫描目录')
+  const options=page.getByLabel('会话结果')
+  const parent=page.locator('.disk-table .entry-name[title="/var"]')
+  const child=page.locator('.disk-table .entry-name[title="/var/log"]')
+  const first=await page.locator('.switch-node').innerText()
+  const second=first===state.nodes[5].name?state.nodes[3].name:state.nodes[5].name
+  async function switchTo(name:string){
+    await page.locator('.switch-node').click()
+    await page.getByRole('dialog').getByText(name,{exact:true}).click()
+    await expect(page.locator('.switch-node')).toHaveText(name)
+  }
+  await switchTo(second)
+  await button(page,'开始扫描').click()
+  await expect(parent).toBeVisible()
+  const firstTime=await options.inputValue()
+  // Keep the drill-down in flight while leaving and returning to the tool.
+  let release!:()=>void
+  const gate=new Promise<void>(resolve=>{release=resolve})
+  await page.route('**/hosts/*/disk',async route=>{
+    await gate
+    await route.continue()
+  },{times:1})
+  await parent.click()
+  await expect(button(page,'取消扫描')).toBeVisible()
+  await nav(page,'集群概览')
+  await nav(page,'存储分析')
+  await expect(button(page,'取消扫描')).toBeVisible()
+  release()
+  await expect(child).toBeVisible()
+  await expect(options.locator('option')).toHaveCount(2)
+  await page.goBack()
+  await expect(page.getByRole('navigation').getByLabel('集群概览')).toHaveAttribute('aria-current','page')
+  await page.goForward()
+  await expect(child).toBeVisible()
+  await button(page,'上级').click()
+  await expect(parent).toBeVisible()
+  await expect(options).toHaveValue(firstTime)
+  await page.goBack()
+  await expect(child).toBeVisible()
+  await page.goForward()
+  await expect(parent).toBeVisible()
+  await page.reload()
+  await expect(options).toHaveValue(firstTime)
+  await expect(parent).toBeVisible()
+  await parent.press('Enter')
+  await expect(child).toBeVisible()
+  await button(page,'打开目录').click()
+  await expect(page.locator('.files-panel')).toBeVisible()
+  await page.goBack()
+  await expect(child).toBeVisible()
+  await switchTo(first)
+  await expect(root).toHaveValue('/')
+  await expect(child).toHaveCount(0)
+  await switchTo(second)
+  await expect(child).toBeVisible()
+  await options.selectOption(firstTime)
+  await expect(parent).toBeVisible()
+  await root.fill('/var/')
+  await expect(child).toBeVisible()
+  await root.press('Enter')
+  expect(scans).toEqual(['/','/var'])
+  await button(page,'查找大文件').click()
+  const limit=page.getByLabel('最小大小 (MiB)')
+  await limit.fill('200')
+  await button(page,'开始扫描').click()
+  const archive=page.locator('.disk-table').getByText(/archive.tar/)
+  await expect(archive).toBeVisible()
+  await limit.fill('201')
+  await expect(archive).toHaveCount(0)
+  await expect(button(page,'开始扫描')).toBeEnabled()
+  await limit.fill('200')
+  await expect(archive).toBeVisible()
+  await button(page,'目录占用').click()
+  await expect(child).toBeVisible()
+  await button(page,'查找大文件').click()
+  const restored=page.waitForResponse(r=>r.url().endsWith('/disk/session'))
+  await page.reload()
+  const reports=await (await restored).json()
+  await expect(limit).toHaveValue('200')
+  await expect(archive).toBeVisible()
+  await expect(options.locator('option')).toHaveCount(3)
+  await page.setViewportSize({width:320,height:780})
+  await expect(button(page,'刷新会话')).toBeInViewport()
+  await expect.poll(()=>page.locator('.scanner').evaluate(el=>Math.max(el.scrollWidth-el.clientWidth,document.documentElement.scrollWidth-innerWidth))).toBeLessThanOrEqual(1)
+  await page.setViewportSize({width:1440,height:940})
+  // Advance only the scan deadline, keeping the real login valid.
+  await page.route('**/hosts/*/disk/session',async route=>{
+    const expires=new Date(Date.now()+2000).toISOString()
+    await route.fulfill({json:reports.map((r:object)=>({...r,expires}))})
+  },{times:1})
+  await page.reload()
+  await expect(archive).toBeVisible()
+  await expect(page.getByText(/分析会话已过期/)).toBeVisible()
+  await expect(options).toHaveCount(0)
+  await expect(archive).toHaveCount(0)
+  await expect(button(page,'开始扫描')).toBeEnabled()
+  expect(scans).toEqual(['/','/var','/var'])
+}
+
 async function modules(page:Page) {
   const d=page.getByRole('dialog')
   let reauth=0,serviceWrites=0,jailWrites=0
@@ -927,15 +1032,17 @@ async function modules(page:Page) {
   await button(page,'查找大文件').click()
   await button(page,'开始扫描').click()
   await expect(page.getByText(/archive.tar/).first()).toBeVisible()
+  await expect(page.getByLabel('会话结果').locator('option')).toHaveCount(2)
   for(const status of [200,429]){
     const response=page.waitForResponse(r=>r.url().endsWith('/disk')&&r.request().method()==='POST')
-    await button(page,'开始扫描').click()
+    await button(page,'刷新会话').click()
     const reply=await response
     expect(reply.status()).toBe(status)
     if(status===429)expect(Number(reply.headers()['retry-after'])).toBeGreaterThan(0)
+    await expect(page.getByLabel('会话结果').locator('option')).toHaveCount(1)
   }
   await expect(page.getByText(/扫描请求已限流.*手动重试.*保留上次/)).toBeVisible()
-  await expect(button(page,'开始扫描')).toBeDisabled()
+  await expect(button(page,'刷新会话')).toBeDisabled()
   await expect(page.getByText(/archive.tar/).first()).toBeVisible()
   await nav(page,'安全平台')
   await expect(page.getByText(/192.0.2.123/).first()).toBeVisible()
@@ -1227,6 +1334,7 @@ test('standalone HTTPS • multi-host administration',async({page})=>{
     ['interrupted upload distinguishes an in-flight write from the queued files',interruptedUpload],
     ['background SFTP, queue cancellation, logout protection and terminal focus',background],
     ['systemd, journal, disk, access controls and audit',modules],
+    ['disk sessions, history, background scans, reload and expiry',diskSessions],
     ['alert rule, handling, targeted maintenance and reactivation',alerts],
     ['MFA policy, one-use recovery, restricted enrollment and viewer scope',factors],
   ] as const) {

@@ -16,6 +16,7 @@ import { Button, Empty, ErrorState, IconButton, Item, Loading, Menu, MenuDivider
 import { hostPages, nodeSearch, pageNames, Workspace, useWorkspace, type LocationInfo, type TermRequest } from './workspace'
 import { useAlertSummary } from './alerts/data'
 import { WriteApprovalProvider } from './operations/WriteApproval'
+import { DiskSessions } from './operations/diskSession'
 import { Transfers } from './operations/files/queue'
 import { TransferButton, TransferHub } from './operations/files/TransferHub'
 import { HostForm } from './nodes/HostForm'
@@ -72,6 +73,8 @@ export function Console({ session: me, light, toggle, logout, signedOut, showRec
   const [termCount,setTermCount] = useState(0)
   const [termStarted,setTermStarted] = useState(screen.page === 'terminal')
   const [transfers]=useState(()=>new Transfers(me.id))
+  const [disks]=useState(()=>new DiskSessions(me.id))
+  useEffect(disks.connect,[disks])
   const [full,setFull] = useState(false)
   const scroll = useRef<HTMLDivElement>(null)
   const confirm = useConfirm()
@@ -85,8 +88,11 @@ export function Console({ session: me, light, toggle, logout, signedOut, showRec
   const hosts = useMemo(() => fleet.data || [], [fleet.data])
   const highRiskHosts = hosts.filter(h=>h.security?.level==='high'&&!h.security.stale).length
   useEffect(()=>{
-    if(fleet.isSuccess)transfers.reconcile(hosts.filter(h=>canManage(me.profile,h.id)))
-  },[transfers,fleet.isSuccess,hosts,me.profile])
+    if(!fleet.isSuccess)return
+    const allowed=hosts.filter(h=>canManage(me.profile,h.id))
+    transfers.reconcile(allowed)
+    disks.reconcile(allowed)
+  },[transfers,disks,fleet.isSuccess,hosts,me.profile])
   useEffect(()=>{
     window.addEventListener('pagehide',transfers.reset)
     return ()=>{window.removeEventListener('pagehide',transfers.reset);transfers.reset()}
@@ -189,7 +195,7 @@ export function Console({ session: me, light, toggle, logout, signedOut, showRec
     return () => window.removeEventListener('beforeunload',block)
   }, [termCount,transfers])
   return <Workspace.Provider value={{
-    me, hosts, transfers, selected, dashboardGroup,setDashboardGroup,location:screen, refreshing:fleet.isFetching, loading:fleet.isPending,
+    me, hosts, transfers, disks, selected, dashboardGroup,setDashboardGroup,location:screen, refreshing:fleet.isFetching, loading:fleet.isPending,
     hostsError:fleet.error, go, choose, connect, openMany, edit:(node,rotate)=>setForm({node,rotate}), removeHost, refresh,
     pick:(choose,activeOnly)=>setPicker({choose,activeOnly}), logout:attemptLogout, signedOut, showRecovery,
   }}>

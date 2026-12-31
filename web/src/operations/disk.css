@@ -45,3 +45,7 @@
   .scan-path { padding-inline: 15px }
 }
 
+.disk-session { border-top: 1px solid var(--hairline); padding-block: 12px }
+.disk-session .inline .lucide { color: var(--blue); width: 15px; height: 15px }
+.disk-session .select-wrap { flex: 1 1 200px; max-width: 100%; font-size: 13px }
+.disk-session select { text-overflow: ellipsis }
