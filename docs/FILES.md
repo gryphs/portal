@@ -25,7 +25,7 @@
 
 小于等于 2 MiB 的文件优先使用 Web Crypto。较大文件交给独立 Worker，每次处理 2 MiB，优先使用 [hash-wasm](https://github.com/Daninet/hash-wasm) 的 SHA-256。禁用 WebAssembly 时由同一 Worker 使用 @noble/hashes。取消会终止 Worker。此分块上限针对摘要计算，浏览器下载仍需容纳完整的 Blob，低内存设备应留意文件大小。
 
-页面脚本仅允许本站来源。只有内嵌的校验 Worker 响应允许编译 WebAssembly，禁止其发起网络连接，页面本身没有启用动态代码执行。策略依据 [Worker 内容安全策略](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers#content_security_policy) 与 [script-src 指令](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src)。
+页面脚本仅允许本站来源。内嵌的文件校验 Worker 可编译 WebAssembly，禁止其发起网络连接。页面本身没有启用动态代码执行。策略依据 [Worker 内容安全策略](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers#content_security_policy) 与 [script-src 指令](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src)。
 
 ## 操作限制
 

@@ -48,7 +48,7 @@ CGO_ENABLED=0 govulncheck ./...
 
 - Go 运行时及使用的标准库内置模块取自当前工具链，应用导入的模块按 `go list -deps` 收集，附加 Go 模块校验值。工具链自带模块版本与应用直接使用的版本可以不同。
 - 前端按 npm 生产依赖锁文件保守列出，包含可能经 tree shaking 移除的组件。SHA-512 对应 npm 分发归档。用于测试、字体子集生成和编译的开发依赖在完整锁文件中另行管理。
-- 第三方声明来自实际模块和包的许可文件。`@uiw/react-codemirror` 和 `@uiw/codemirror-extensions-basic-setup` 4.25.19 的 npm 归档缺少许可正文，使用同一 gitHead 关联的 [上游 MIT 许可](https://github.com/uiwjs/react-codemirror/blob/c810d0d7065f66d21a185b34d4bc9fe41e21873c/LICENSE) 并核对散列。另收录 hash-wasm SHA-256 C 实现、zstddec 内嵌 Zstandard 解码器和 Go Zstandard 编码器所用 xxhash 的声明。Portal SC 是从 Noto Sans SC 生成的本地字体子集，沿用 SIL OFL 1.1。
+- 第三方声明来自实际模块和包的许可文件。`@uiw/react-codemirror` 和 `@uiw/codemirror-extensions-basic-setup` 4.25.19 的 npm 归档缺少许可正文，使用同一 gitHead 关联的 [上游 MIT 许可](https://github.com/uiwjs/react-codemirror/blob/c810d0d7065f66d21a185b34d4bc9fe41e21873c/LICENSE) 并核对散列。另收录 hash-wasm 的 SHA-256、Argon2 和 BLAKE2b C 实现、zstddec 内嵌 Zstandard 解码器和 Go Zstandard 编码器所用 xxhash 的声明。Portal SC 是从 Noto Sans SC 生成的本地字体子集，沿用 SIL OFL 1.1。
 - 清单外的 `SHA256SUMS` 描述最终交付文件的实际字节。通过可信渠道校验，避免同时信任从未知位置取得的二进制和散列文件。清单没有提供独立的发布者签名。
 
 ## 嵌入目录保护

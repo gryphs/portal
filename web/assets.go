@@ -129,13 +129,11 @@ func serve(files fs.FS) http.Handler {
 				}
 			}
 		}
-		// Only the two self-contained workers may compile WASM. zstddec
-		// reads its embedded module via a data URL. Neither can reach a host.
+		// Only the self-contained workers may compile WASM. zstddec
+		// reads its embedded module via a data URL. None can reach a host.
 		if strings.HasSuffix(name, ".js") {
 			switch {
-			case strings.HasPrefix(name, "assets/login.worker-"):
-				h.Set("Content-Security-Policy", "default-src 'none'; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'")
-			case strings.HasPrefix(name, "assets/checksum.worker-"):
+			case strings.HasPrefix(name, "assets/login.worker-"), strings.HasPrefix(name, "assets/checksum.worker-"):
 				h.Set("Content-Security-Policy", "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 			case strings.HasPrefix(name, "assets/terminal.worker-"):
 				h.Set("Content-Security-Policy", "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src data:; base-uri 'none'; frame-ancestors 'none'")

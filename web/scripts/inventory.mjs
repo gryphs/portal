@@ -98,9 +98,11 @@ for(const key of Object.keys(dependencies).sort()){
     extra.push(read(license))
   }
   if(name==='hash-wasm'){
-    const c=read(join(root,'src/sha256.c')).match(/^\/\*[^]*?\*\//)?.[0]
-    if(!c)throw new Error('Missing embedded C attribution')
-    extra.push(c)
+    for (const file of ['sha256.c','argon2.c','blake2b.c']) {
+      const c=read(join(root,'src',file)).match(/^\/\*[^]*?\*\//)?.[0]
+      if(!c)throw new Error('Missing embedded C attribution for '+file)
+      extra.push(c)
+    }
   }
   add({
     name:parts.at(-1),group:parts.length===2?parts[0]:undefined,version:ver,

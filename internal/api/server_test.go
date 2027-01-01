@@ -74,6 +74,9 @@ func fixtureWithIngress(t *testing.T, ingress transport.Ingress) *testClient {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Exercise the real protocol with a small cost and no wall-clock wait.
+	// Packaged browser tests use the full production profile.
+	api.loginPoW.cost = testLoginCost()
 	t.Cleanup(api.Close)
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {

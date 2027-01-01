@@ -33,9 +33,11 @@ Portal 使用独立的平台账号。平台管理员可录入多个远程 Linux 
 
 在登录框中填写账号、密码或动态口令时，浏览器会在后台自动完成一次工作量证明（PoW）。无需点击验证码或接入第三方服务。自动填充后可直接按 Enter。长时间停留后提交时，页面会先更新快过期的证明。每次尝试都需要新的证明，包括提交动态口令或恢复码。
 
+从服务器签发挑战到接受证明至少需要 **3.5 秒**。这段时间可以与填写表单重叠。浏览器优先使用 WebAssembly 加速 Argon2id，禁用 WebAssembly 时会自动用 JavaScript 完成同一计算。实际耗时受设备性能和搜索次数影响，可能超过 4 秒。浏览器在 45 秒后中止未完成的验证。
+
 如果提示安全验证未完成，请检查浏览器是否允许同源 Web Worker，以及代理是否完整转发了 `/assets/` 和 `/api/` 请求。平台重启或访问来源变化可能使已准备的证明失效，请重新提交。升级前已打开的旧登录页需要刷新。
 
-PoW 增加批量尝试的计算成本，无法判断操作者是否为真人。请继续限制管理网来源并启用两步验证。参见 [OWASP 登录自动化防护建议](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#captcha)。
+串联计算增加批量尝试的成本，但不同挑战仍可并行求解，也无法判断操作者是否为真人。来自同一 IP 的登录共用验证额度。本机反向代理后的用户共享代理 IP，高峰时可能需要稍后重试。请继续限制管理网来源并启用两步验证。参见 [OWASP 登录自动化防护建议](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#captcha)。
 
 ## 初次访问与强制两步验证
 
