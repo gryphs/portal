@@ -11,7 +11,7 @@ func Network() string {
 		NetworkBoot,
 		"L 4 tcp 0.0.0.0:22 0 128 -\nP 23 304 sshd\n" +
 			"L 4 tcp 0.0.0.0:443 0 511 -\nP 535 102 nginx\nP 536 103 nginx\n" +
-			"L 4 tcp 0.0.0.0:3306 0 150 -\nP 636 112 mysqld\n" +
+			"L 4 tcp 0.0.0.0:3306 0 150 -\nP 638 102 mysqld\n" +
 			"L 4 udp 172.18.0.1:53 0 0 -\nP 741 401 dnsmasq\n" +
 			"L 4 tcp 127.0.0.1:6379 0 128 -\nP 617 102 cache-sync\n" +
 			"L 6 tcp [::]:8080 0 256 only\nP 941 210 api\n" +

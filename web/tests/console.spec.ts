@@ -1000,6 +1000,10 @@ async function networkTopology(page:Page) {
   await expect(d).toContainText('172.18.0.0/16')
   await expect(d).toContainText('10.1.1.5/32')
   await expect(d.locator('.net-access > span:first-child')).toContainText('阻断')
+  await expect(d).toContainText('mysql.service')
+  await d.locator('.net-proof summary').click()
+  await expect(d.locator('.net-proof')).toContainText('默认策略 · 拒绝')
+  await expect(d.locator('.net-proof')).toContainText('内网 1')
   await page.keyboard.press('Escape')
   await search.fill('nonexistent-port')
   await button(page,'清除筛选').click()
@@ -1024,6 +1028,12 @@ async function networkTopology(page:Page) {
     expect(await d.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
     await page.keyboard.press('Escape')
   }
+  await page.setViewportSize({width:1440,height:940})
+  await page.route('**/hosts/*/network',route=>route.fulfill({status:503,json:{error:'unavailable'}}),{times:1})
+  await button(page,'刷新').click()
+  await expect(page.locator('.net-workspace')).toContainText('暂时无法加载')
+  await button(page,'重试').click()
+  await expect(ports).toHaveCount(9)
   expect(writes).toBe(0)
 }
 

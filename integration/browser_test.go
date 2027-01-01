@@ -314,6 +314,9 @@ PropagatesReloadTo=worker.service
 			if input == "617\n" {
 				name, pid, parent, service = "cache-sync", "617", "1", "cache-sync.service"
 			}
+			if input == "638\n" {
+				name, pid, parent, service = "mysqld", "638", "1", "mysql.service"
+			}
 			if input == "1\n" {
 				name, pid, parent, service = "systemd", "1", "0", ""
 			}
