@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/gryphs/portal/releases/tag/v1.2.0"><strong>下载 v1.2.0</strong></a> ·
+  <a href="https://github.com/gryphs/portal/releases/tag/v1.3.0"><strong>下载 v1.3.0</strong></a> ·
   <a href="#安装与运行">安装</a> ·
   <a href="docs/PREVIEW.md">截图导览</a> ·
   <a href="#文档索引">手册</a>
@@ -33,10 +33,10 @@ Go 程序内嵌 React 控制台、字体、终端解压和文件校验模块，�
 
 ### 下载与校验
 
-在 [v1.2.0 发布页](https://github.com/gryphs/portal/releases/tag/v1.2.0) 下载 [portal](https://github.com/gryphs/portal/releases/download/v1.2.0/portal) 和 [portal.sha256](https://github.com/gryphs/portal/releases/download/v1.2.0/portal.sha256)，放在同一空目录。也可在已登录 GitHub CLI 的机器上执行以下命令。
+在 [v1.3.0 发布页](https://github.com/gryphs/portal/releases/tag/v1.3.0) 下载 [portal](https://github.com/gryphs/portal/releases/download/v1.3.0/portal) 和 [portal.sha256](https://github.com/gryphs/portal/releases/download/v1.3.0/portal.sha256)，放在同一空目录。也可在已登录 GitHub CLI 的机器上执行以下命令。
 
 ```sh
-gh release download v1.2.0 \
+gh release download v1.3.0 \
   --repo gryphs/portal \
   --pattern portal \
   --pattern portal.sha256
@@ -48,10 +48,10 @@ gh release download v1.2.0 \
 sha256sum -c portal.sha256
 ```
 
-确认显示 `portal: OK`，并通过可信渠道核对预期摘要。校验不符时停止安装。v1.2.0 的 Linux amd64 程序约 21.7 MiB，SHA-256 如下。
+确认显示 `portal: OK`，并通过可信渠道核对预期摘要。校验不符时停止安装。v1.3.0 的 Linux amd64 程序约 21.7 MiB，SHA-256 如下。
 
 ```text
-c0d03bd140375a69e9246742924db88ea5be0499019a981bd0f74b6b3acc9806
+6f05baa744b7da24bd8bb55dae6f91915c9ac290fb22e827ca599d91443f5371
 ```
 
 ```sh
@@ -67,7 +67,7 @@ chmod 0755 ./portal
 sudo ./portal upgrade
 ```
 
-升级到 1.2.0 后重新登录，打开 SSH 终端即可使用[弱网优化](docs/TERMINAL.md#弱网操作)，无需修改代理或子服务器配置。
+升级到 1.3.0 后用现有账号重新登录。可在「平台设置 → 账号与安全」修改自己的账号名。修改完成后，该账号的所有登录、SSH 终端和文件传输会断开，随后可用新账号名和现有凭据重新登录。[修改账号名](docs/ACCESS.md#修改账号名)
 
 如需在升级时设置域名，可加上 `--proxy-domain=portal.example.com`，请替换为实际域名。Portal 始终监听 `127.0.0.1:11888`。同机代理用域名证书提供 HTTPS 443，保留外部 Host 和 Origin，转发 WebSocket 升级请求，回源到 **`https://127.0.0.1:11888`**。直连网段限制不会筛选代理背后的浏览器，请在代理处限制来源。[查看 Nginx 配置、证书与多域名示例](docs/DEPLOYMENT.md#本机反向代理)
 
@@ -90,7 +90,7 @@ sudo ./portal install \
   --ssh-cidr=10.80.2.0/24
 ```
 
-使用当前源码构建的版本首次安装时，按本机终端提示输入自选的管理员账号名，再设置至少 15 个字符的唯一密码。使用上文下载的 v1.2.0 时，请在安装命令中通过 `--admin` 显式指定自选账号名。安装器部署 `portal.service`，以动态非特权账号运行并启用开机启动。安装完成后检查服务、证书与入口。
+首次安装时，按本机终端提示输入自选的管理员账号名，再设置至少 15 个字符的唯一密码。自动初始化须同时指定 `--admin` 和 `--password-stdin`。安装器部署 `portal.service`，以动态非特权账号运行并启用开机启动。安装完成后检查服务、证书与入口。[自动部署说明](docs/DEPLOYMENT.md#安装-linux-服务)
 
 ```sh
 sudo /usr/local/bin/portal status
@@ -105,7 +105,7 @@ sudo /usr/local/bin/portal health \
 
 ### 本机试用
 
-如果只想先在本机体验，用普通用户在自己的私有目录中运行。首次启动时，按终端提示设置管理员账号名和至少 15 个字符的密码。使用 v1.2.0 时，同样通过 `--admin` 指定账号名。
+如果只想先在本机体验，用普通用户在自己的私有目录中运行。首次启动时，按终端提示设置自选的管理员账号名和至少 15 个字符的密码。
 
 ```sh
 ./portal run --bind=127.0.0.1
@@ -144,10 +144,10 @@ sudo /usr/local/bin/portal health \
 | [SSH](docs/TERMINAL.md) | xterm.js 交互式 PTY、多标签和可拖动分屏、保存布局、跨终端搜索、常用命令、输入锁、SFTP 侧栏 |
 | [监控](docs/OPERATIONS.md#概览历史和告警) | 分组、标签、收藏、资源与网络趋势、CSV 导出、阈值与离线告警、确认接手和维护静默 |
 | [文件](docs/FILES.md) | SFTP 传输队列、跨主机复制、SHA-256 回读校验、CodeMirror 编辑与差异预览、权限管理。单文件上限 512 MiB |
-| [存储](docs/PREVIEW.md#存储分析) | 查看挂载点和空间，按需扫描目录占用，根据环形图沿目录逐层下钻，按大小查找文件 |
+| [存储](docs/OPERATIONS.md#目录和大文件) | 查看挂载点和空间，扫描目录占用并逐层下钻，按大小查找文件，在同一登录和节点的 30 分钟分析会话内跨页复用报告 |
 | [系统](docs/OPERATIONS.md) | 查看和控制 systemd 服务，定位关联进程与日志，管理受支持的 Fail2Ban 和防火墙规则 |
 | [安全平台](docs/OPERATIONS.md#安全平台) | 默认每 2 分钟只读巡检在线节点，也可手动探测。按 SSH、服务、系统、身份和网络五个平面核查异常登录、可疑自启、持续高 CPU、关键路径权限和监听风险 |
-| [权限](docs/ACCESS.md) | 按节点和时限授权、TOTP 与恢复码、撤销会话、盘点登录密钥复用、复核审计历史 |
+| [权限](docs/ACCESS.md) | 修改账号名、按节点和时限授权、TOTP 与恢复码、撤销会话、盘点登录密钥复用、复核审计历史 |
 
 **常用快捷键**　`Alt + T` 新建连接，`Alt + Shift + P` 切换终端，`Alt + Shift + G` 搜索全部终端输出，`Alt + Shift + E` 打开文件侧栏。默认断线保护允许原页面在网络中断后最多 45 秒内尝试续接原 PTY。输入不会重放。刷新页面或平台重启后需要新建连接。
 
@@ -220,11 +220,11 @@ Portal 面向一个受信管理域。平台主机能使用所有已登记的凭�
 
 ```sh
 gh repo clone gryphs/portal -- \
-  --branch v1.2.0 --depth 1
+  --branch v1.3.0 --depth 1
 cd portal
-make build VERSION=1.2.0 ARCH=amd64
+make build VERSION=1.3.0 ARCH=amd64
 ./bin/portal version
-make verify-binary VERSION=1.2.0 \
+make verify-binary VERSION=1.3.0 \
   ARCH=amd64
 ```
 

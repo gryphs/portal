@@ -9,7 +9,7 @@
 - 在项目根目录执行以下命令。`VERSION` 使用简短的发布标识，由字母、数字、点、横线、下划线和加号组成。省略时使用当前 Git 描述。`ARCH` 默认使用构建主机的 Go 架构。
 
 ```sh
-make build VERSION=1.2.0 ARCH=amd64
+make build VERSION=1.3.0 ARCH=amd64
 bin/portal version
 bin/portal sbom > portal.cdx.json
 bin/portal notices > THIRD_PARTY_NOTICES.txt
@@ -62,7 +62,7 @@ SBOM 根组件属性中 `portal:frontend:files` 表示前端文件数。`portal:
 在完成一次可信的原生 Linux 构建后，用相同工具链、构建目录、版本和目标路径执行以下命令。此步骤需要 GNU binutils 的 `readelf`。它会运行给定的程序，**只对自己刚刚构建或已经确认可信的文件使用**。不要用它试运行来源未知的二进制。
 
 ```sh
-make verify-binary VERSION=1.2.0 OUT=bin/portal
+make verify-binary VERSION=1.3.0 OUT=bin/portal
 ```
 
 检查 ELF 解释器与动态段、不可执行栈、目录和文件类型、Go 入口及编译选项、版本、SBOM、第三方声明、Go 依赖校验值、前端摘要以及两个锁文件摘要。输出 SHA-256。此检查不代替签名验证、漏洞扫描、依赖审查或浏览器功能测试。
