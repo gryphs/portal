@@ -154,7 +154,7 @@ func parseNetwork(out []byte) (NetworkReport, error) {
 		if e.Namespace != "" {
 			key = "namespaces"
 		}
-		if n.Coverage[key] == Complete && (e.Protocol == "tcp" && e.Forward == "" || e.Protocol == "udp" && e.Namespace == "" && n.Coverage["addresses"] == Complete) {
+		if n.Coverage[key] == Complete && (e.Protocol == "tcp" && e.Listening || e.Protocol == "udp" && e.Namespace == "" && n.Coverage["addresses"] == Complete) {
 			e.Traffic = &SocketTraffic{}
 		}
 	}
@@ -445,7 +445,9 @@ func (n *networkData) flow(ns, line, key string) {
 		return
 	}
 	e := n.find(ns, proto, local, dev)
-	if e == nil || e.Forward != "" && proto == "tcp" {
+	// ss sees local sockets. A listener can still accept connections that
+	// bypass a source-specific DNAT rule on the same host port.
+	if e == nil || !e.Listening && proto == "tcp" {
 		return
 	}
 	if e.Traffic == nil {

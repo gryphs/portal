@@ -255,11 +255,12 @@ func TestNetworkForwarding(t *testing.T) {
 	// Traffic excluded by PREROUTING falls back to the real host socket.
 	delete(data, "namespaces")
 	data["listeners"] = "L 4 tcp *:3306 0 128 -\nP 821 19 proxy"
+	data["tcp"] = "T 127.0.0.1:3306 127.0.0.1:50232 100 200"
 	data["routes"] = "forward 4 1"
 	data["ipv4"] = filter + strings.Replace(mapping, "-p tcp", "-s 10.1.1.5/32 -p tcp", 1) + "\nCOMMIT"
 	e = sampleNetwork(t, data).Endpoints[0]
 	checkReach(t, e, "blocked", "limited")
-	if !e.Listening || len(e.Owners) != 1 || e.Owners[0].Name != "proxy" {
+	if !e.Listening || len(e.Owners) != 1 || e.Owners[0].Name != "proxy" || e.Traffic == nil || e.Traffic.Local != 1 {
 		t.Fatal(e)
 	}
 }
