@@ -1,6 +1,7 @@
+import { useWorkspace } from '../workspace'
 import { useWrite } from './WriteApproval'
 import { useState } from 'react'
-import { BrickWall, ChevronDown, LockKeyhole, Plus, Shield, Trash2 } from 'lucide-react'
+import { BrickWall, ChevronDown, LockKeyhole, Network, Plus, Shield, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { message, needsRefresh } from '../api'
 import { Actions, Button, CardHeading, CopyButton, Empty, Field, Modal, Notice, SearchBox, Segments, Select, TextInput, Tip } from '../ui'
@@ -141,9 +142,10 @@ function Rules({state,node,refresh}:Target&{state:Data;refresh:()=>void}){
   </div>
 }
 export default function Firewall({node}:Target){
+  const {go}=useWorkspace()
   const query=useRemote<Data>(node,'firewall')
   return <>
-    <ToolHeader node={node} query={query}/>
+    <ToolHeader node={node} query={query}><Button icon={Network} onClick={()=>go('network',node)}>网络拓扑</Button></ToolHeader>
     <Result query={query}>{state=><Rules node={node} state={state} refresh={query.refetch}/>}</Result>
   </>
 }

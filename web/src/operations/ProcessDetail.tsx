@@ -21,13 +21,17 @@ function rate(curr:number|undefined,last:number|undefined,seconds:number){
 function speed(n?:number){return n==null?'—':bytes(n)+'/s'}
 
 export function ProcessDetail({node,pid,close}:Target&{pid:number;close:()=>void}){
-  const [trail,setTrail]=useState<Selection[]>([{pid}])
-  const selected=trail.at(-1)!
   return <Modal title="进程详情" description={node.name+' · '+connection(node)} onClose={close} className="inspect-modal" wide>
-    <Snapshot key={selected.pid} node={node} selection={selected} close={close}
+    <ProcessInspection node={node} pid={pid} close={close}/>
+  </Modal>
+}
+
+export function ProcessInspection({node,pid,version,close}:Target&Selection&{close:()=>void}){
+  const [trail,setTrail]=useState<Selection[]>([{pid,version}])
+  const selected=trail.at(-1)!
+  return <Snapshot key={selected.pid} node={node} selection={selected} close={close}
       back={trail.length>1?()=>setTrail(list=>list.slice(0,-1)):undefined}
       parent={d=>setTrail(list=>[...list.slice(-19,-1),{pid:d.pid,version:d.version},{pid:d.parent}])}/>
-  </Modal>
 }
 
 function Snapshot({node,selection,back,parent,close}:Target&{selection:Selection;back?:()=>void;parent:(d:Inspect)=>void;close:()=>void}){

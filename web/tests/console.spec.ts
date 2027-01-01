@@ -946,6 +946,87 @@ async function diskSessions(page:Page) {
   expect(scans).toEqual(['/','/var','/var'])
 }
 
+async function networkTopology(page:Page) {
+  const view=page.locator('.net-viewport'),canvas=view.locator('.net-canvas')
+  const d=page.getByRole('dialog'),ports=canvas.locator('.net-port')
+  const search=page.getByPlaceholder('搜索端口、进程、PID 或 IP')
+  const transform=()=>canvas.evaluate(el=>el.style.transform)
+  let writes=0
+  page.on('request',req=>{
+    if(req.url().includes('/hosts/')&&req.method()!=='GET')writes++
+  })
+  await nav(page,'网络拓扑')
+  await expect(ports).toHaveCount(9)
+  await expect(canvas.locator('.net-hub.net-external')).toHaveCount(1)
+  await expect(canvas.locator('.net-hub.net-internal')).toHaveCount(1)
+  await expect(canvas.locator('.net-wires .has-flow')).toHaveCount(5)
+  await expect(page.locator('.net-controls output')).not.toHaveText('100%')
+  const before=await transform()
+  await button(page,'放大拓扑').click()
+  await expect.poll(transform).not.toBe(before)
+  const afterZoom=await transform()
+  const box=(await view.boundingBox())!
+  await page.mouse.move(box.x+22,box.y+55)
+  await page.mouse.down()
+  await page.mouse.move(box.x+82,box.y+90,{steps:5})
+  await page.mouse.up()
+  await expect.poll(transform).not.toBe(afterZoom)
+  await button(page,'重置视图').click()
+  await expect.poll(transform).toBe(before)
+  await view.focus()
+  await page.keyboard.press('ArrowDown')
+  await expect.poll(transform).not.toBe(before)
+  await page.keyboard.press('0')
+  await expect.poll(transform).toBe(before)
+  await canvas.getByRole('button',{name:/查看 443\/TCP/}).click()
+  await expect(d).toContainText('33 / 33')
+  await expect(d.locator('.net-owners button')).toHaveCount(2)
+  await expect(d.locator('.net-traffic').first()).toContainText('已建立连接 2')
+  await expect(d.locator('.net-traffic').last()).toContainText('KiB/s')
+  await expect(d).toContainText('25.8 MiB')
+  await button(d,'nginx · 536').click()
+  await expect(d).toContainText('PID 已被复用')
+  await page.keyboard.press('Escape')
+  await page.locator('.net-summary .net-external').click()
+  await expect(ports).toHaveCount(3)
+  await expect(canvas).not.toContainText('3306')
+  await expect(canvas).toContainText('DNAT → 172.18.0.3:80')
+  await page.locator('.net-summary .net-internal').click()
+  await expect(ports).toHaveCount(6)
+  await search.fill('mysqld')
+  await expect(ports).toHaveCount(1)
+  await expect(ports).toContainText('仅内网')
+  await ports.press('Enter')
+  await expect(d).toContainText('172.18.0.0/16')
+  await expect(d).toContainText('10.1.1.5/32')
+  await expect(d.locator('.net-access > span:first-child')).toContainText('阻断')
+  await page.keyboard.press('Escape')
+  await search.fill('nonexistent-port')
+  await button(page,'清除筛选').click()
+  await page.getByLabel('传输协议').selectOption('udp')
+  await expect(ports).toHaveCount(1)
+  await expect(canvas).toContainText('dnsmasq')
+  await button(page,'列表视图').click()
+  await expect(page.locator('.net-list-row')).toContainText('89 B / 144 B')
+  await page.getByLabel('传输协议').selectOption('')
+  await page.getByLabel('端点类型').selectOption('blocked')
+  await page.locator('.net-list-row').click()
+  await expect(d).toContainText('未读取到所属进程')
+  await page.keyboard.press('Escape')
+  await page.getByLabel('端点类型').selectOption('local')
+  await button(page,'拓扑视图').click()
+  for(const width of [390,320]){
+    await page.setViewportSize({width,height:844})
+    await expect(canvas).toHaveClass(/narrow/)
+    await expect.poll(()=>page.locator('.content-scroll').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
+    await ports.click()
+    await expect(d).toContainText('cache-sync.service')
+    expect(await d.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
+    await page.keyboard.press('Escape')
+  }
+  expect(writes).toBe(0)
+}
+
 async function modules(page:Page) {
   const d=page.getByRole('dialog')
   let reauth=0,serviceWrites=0,jailWrites=0
@@ -1373,6 +1454,7 @@ test('standalone HTTPS • multi-host administration',async({page})=>{
     ['failed review, missing receipt and expired confirmation',reviewErrors],
     ['interrupted upload distinguishes an in-flight write from the queued files',interruptedUpload],
     ['background SFTP, queue cancellation, logout protection and terminal focus',background],
+    ['network exposure paths, traffic, zoom, PID identity and mobile layout',networkTopology],
     ['systemd, journal, disk, access controls and audit',modules],
     ['disk sessions, history, background scans, reload and expiry',diskSessions],
     ['alert rule, handling, targeted maintenance and reactivation',alerts],

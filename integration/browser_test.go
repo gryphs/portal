@@ -319,7 +319,7 @@ PropagatesReloadTo=worker.service
 			}
 			fmt.Fprint(out, strings.Join([]string{
 				"102 743 146 0", "Name: " + name + "\nPid: " + pid + "\nPPid: " + parent + "\nState: S (sleeping)\nUid: 0 33 33 33\nGid: 0 33 33 33\nThreads: 8\nVmRSS: 83832 kB\nVmHWM: 90000 kB\nVmSwap: 0 kB\nVmSize: 130200 kB\nvoluntary_ctxt_switches: 703421\nnonvoluntary_ctxt_switches: 813",
-				"read_bytes: 85983232\nwrite_bytes: 48640000", service, "48251.20", "100", "boot-test", "102 743 146 0",
+				"read_bytes: 85983232\nwrite_bytes: 48640000", service, "48251.20", "100", sshtest.NetworkBoot, "102 743 146 0",
 			}, "\x00"))
 		case strings.Contains(cmd, "portal:processes"):
 			io.WriteString(out, "1 root 0.0 0.2 12136 28412 Ss systemd\n535 www-data 13.5 2.3 83832 1362 S nginx\n636 postgres 6.1 15.6 546712 83156 R postgres\n617 www-data 0.1 0.8 15236 174 S cache-sync\n")
@@ -352,6 +352,8 @@ PropagatesReloadTo=worker.service
 			if input != "bantime\n600\n-1\n" || !banChanged.CompareAndSwap(false, true) {
 				return 75
 			}
+		case strings.Contains(cmd, "portal:network"):
+			io.WriteString(out, sshtest.Network())
 		case strings.Contains(cmd, "portal:firewall\n"):
 			if i == 4 {
 				ports := "8080/tcp"

@@ -97,6 +97,7 @@ for(const key of Object.keys(dependencies).sort()){
     if(sha256(license)!=='fd1f049b3bb5cbaf5143516b72dbc6805cd30cca0cda94edb37160e37662fd17')throw new Error('Review uiw license')
     extra.push(read(license))
   }
+  if(name==='@panzoom/panzoom')extra.push(read(join(root,'MIT-License.txt')))
   if(name==='hash-wasm'){
     for (const file of ['sha256.c','argon2.c','blake2b.c']) {
       const c=read(join(root,'src',file)).match(/^\/\*[^]*?\*\//)?.[0]

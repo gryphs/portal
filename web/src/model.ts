@@ -110,7 +110,7 @@ export interface AuditEvent {
   previous: string
 }
 export type Page = 'overview' | 'hosts' | 'alerts' | 'detail' | 'terminal' | 'files' | 'disk'
-  | 'services' | 'processes' | 'logs' | 'security' | 'firewall' | 'members' | 'audit' | 'settings'
+  | 'services' | 'processes' | 'logs' | 'network' | 'security' | 'firewall' | 'members' | 'audit' | 'settings'
 export const roleNames: Record<Role, string> = { admin: '管理员', operator: '运维员', viewer: '观察员' }
 export const healthNames: Record<Health, string> = {
   pending: '采集中', online: '在线', offline: '离线', blocked: '需检查', disabled: '已暂停',

@@ -35,11 +35,11 @@ export const useWorkspace = () => {
   if (!value) throw new Error('Workspace unavailable')
   return value
 }
-export const hostPages: Page[] = ['detail','files','disk','services','processes','logs','security','firewall']
+export const hostPages: Page[] = ['detail','files','disk','services','processes','logs','network','security','firewall']
 export const pageNames: Record<Page,string> = {
   overview: '集群概览', hosts: '节点管理', alerts:'告警中心', detail: '节点概览', terminal: 'SSH 工作台',
   files: '文件管理', disk: '存储分析', services: '系统服务', processes: '进程监控',
-  logs: '系统日志', security: '安全平台', firewall: '防火墙', members: '成员权限',
+  logs: '系统日志', network: '网络拓扑', security: '安全平台', firewall: '防火墙', members: '成员权限',
   audit: '审计日志', settings: '平台设置',
 }
 export function nodeSearch(h:Host) {

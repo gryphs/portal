@@ -161,6 +161,7 @@ function SecurityControls({node}:Target){
       </div>
       <div className="actions">
         <Button icon={FileClock} onClick={()=>go('logs',node,'sshd.service')}>SSHD 日志</Button>
+        <Button icon={Network} onClick={()=>go('network',node)}>网络拓扑</Button>
         <Button icon={BrickWall} onClick={()=>go('firewall',node)}>防火墙</Button>
         <Button busy={query.isFetching} icon={RefreshCw} onClick={()=>void query.refetch()}>刷新配置</Button>
       </div>

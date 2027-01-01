@@ -11,11 +11,12 @@ const Services=lazy(()=>import('./Services'))
 const Processes=lazy(()=>import('./Processes'))
 const Logs=lazy(()=>import('./Logs'))
 const Security=lazy(()=>import('./Security'))
+const Network=lazy(()=>import('./network/Network'))
 const Firewall=lazy(()=>import('./Firewall'))
 
 export default function Operations({node}:Target){
   const {location:{page,target}}=useWorkspace()
-  const pages={files:Files,disk:Disk,services:Services,processes:Processes,logs:Logs,security:Security,firewall:Firewall}
+  const pages={files:Files,disk:Disk,services:Services,processes:Processes,logs:Logs,network:Network,security:Security,firewall:Firewall}
   const Component=pages[page as keyof typeof pages]
   return <Suspense fallback={<Loading/>}>
     {node.state.reason&&<div className="ops-warning"><HostWarning node={node}/></div>}

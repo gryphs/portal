@@ -5,7 +5,7 @@ import {
   Activity, ArrowRight, BellRing, Boxes, ChevronDown, ChevronRight, CircleCheck, Command as CommandIcon,
   FileClock, FolderClosed, HardDrive, History, LayoutDashboard, LogOut, Menu as MenuIcon,
   PanelLeftClose, PanelLeftOpen, Sun, Moon, Plus, Search, Server, Settings2, ShieldCheck, SquareTerminal, UsersRound,
-  BrickWall, X, type LucideIcon,
+  BrickWall, Network, X, type LucideIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, message, queries, remove } from './api'
@@ -33,17 +33,17 @@ const Administration = lazy(() => import('./admin/Administration'))
 const icons: Record<Page,LucideIcon> = {
   overview: LayoutDashboard, hosts: Server, alerts:BellRing, detail: Activity, terminal: SquareTerminal,
   files: FolderClosed, disk: HardDrive, services: Boxes, processes: Activity,
-  logs: FileClock, security: ShieldCheck, firewall: BrickWall, members: UsersRound,
+  logs: FileClock, network: Network, security: ShieldCheck, firewall: BrickWall, members: UsersRound,
   audit: History, settings: Settings2,
 }
 const navigation: [string, Page[]][] = [
   ['工作空间', ['overview','hosts','terminal','alerts']],
-  ['节点工具', ['files','disk','services','processes','logs','security','firewall']],
+  ['节点工具', ['files','disk','services','processes','logs','network','security','firewall']],
   ['平台管理', ['members','audit','settings']],
 ]
 function visible(page:Page, session:Session) {
   if (page === 'members' || page === 'audit') return session.profile.role === 'admin'
-  if (['terminal','files','disk','services','processes','logs','security','firewall'].includes(page)) return session.profile.role !== 'viewer'
+  if (['terminal','files','disk','services','processes','logs','network','security','firewall'].includes(page)) return session.profile.role !== 'viewer'
   return true
 }
 function readLocation(): LocationInfo {
