@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/gryphs/portal/releases/tag/v1.3.2"><strong>下载 v1.3.2</strong></a> ·
+  <a href="https://github.com/gryphs/portal/releases/tag/v1.4.0"><strong>下载 v1.4.0</strong></a> ·
   <a href="#安装与运行">安装</a> ·
   <a href="docs/PREVIEW.md">截图导览</a> ·
   <a href="#文档索引">手册</a>
@@ -33,10 +33,10 @@ Go 程序内嵌 React 控制台、字体、终端解压和文件校验模块，�
 
 ### 下载与校验
 
-在 [v1.3.2 发布页](https://github.com/gryphs/portal/releases/tag/v1.3.2) 下载 [portal](https://github.com/gryphs/portal/releases/download/v1.3.2/portal) 和 [portal.sha256](https://github.com/gryphs/portal/releases/download/v1.3.2/portal.sha256)，放在同一空目录。也可在已登录 GitHub CLI 的机器上执行以下命令。
+在 [v1.4.0 发布页](https://github.com/gryphs/portal/releases/tag/v1.4.0) 下载 [portal](https://github.com/gryphs/portal/releases/download/v1.4.0/portal) 和 [portal.sha256](https://github.com/gryphs/portal/releases/download/v1.4.0/portal.sha256)，放在同一空目录。也可在已登录 GitHub CLI 的机器上执行以下命令。
 
 ```sh
-gh release download v1.3.2 \
+gh release download v1.4.0 \
   --repo gryphs/portal \
   --pattern portal \
   --pattern portal.sha256
@@ -48,10 +48,10 @@ gh release download v1.3.2 \
 sha256sum -c portal.sha256
 ```
 
-确认显示 `portal: OK`，并通过可信渠道核对预期摘要。校验不符时停止安装。v1.3.2 的 Linux amd64 程序约 21.7 MiB，SHA-256 如下。
+确认显示 `portal: OK`，并通过可信渠道核对预期摘要。校验不符时停止安装。v1.4.0 的 Linux amd64 程序约 21.9 MiB，SHA-256 如下。
 
 ```text
-7faf7601e7439795be4f8017eedd167bd2462fae492e46f7f95a69797d538ad0
+96f2498a10b0eeb482283ebac71f2b9da256e149abed7e9b43babce58494860e
 ```
 
 ```sh
@@ -67,7 +67,7 @@ chmod 0755 ./portal
 sudo ./portal upgrade
 ```
 
-升级到 1.3.2 后，请刷新已打开的登录页，用现有账号重新登录。浏览器会在填写登录信息时自动完成[工作量证明（PoW）](docs/ACCESS.md#登录时的自动验证)，无需额外操作。平台从签发挑战到接受证明至少间隔 3.5 秒。直接调用登录接口的客户端需改用[新版 Argon2id 计算规则](docs/ARCHITECTURE.md#入口与权限)。
+升级后可在「节点工具 → 网络拓扑」查看端口绑定、内外网放行范围、活跃流量和监听进程。判定以节点可读配置为依据，实际可达性还受云安全组、路由器和应用鉴权影响。详见[网络拓扑](docs/OPERATIONS.md#网络拓扑)。从 1.3.1 或更早版本升级时，请刷新登录页。直接调用登录接口的客户端需适配 [Argon2id 计算规则](docs/ARCHITECTURE.md#入口与权限)。
 
 如需在升级时设置域名，可加上 `--proxy-domain=portal.example.com`，请替换为实际域名。Portal 始终监听 `127.0.0.1:11888`。同机代理用域名证书提供 HTTPS 443，保留外部 Host 和 Origin，转发 WebSocket 升级请求，回源到 **`https://127.0.0.1:11888`**。直连网段限制不会筛选代理背后的浏览器，请在代理处限制来源。[查看 Nginx 配置、证书与多域名示例](docs/DEPLOYMENT.md#本机反向代理)
 
@@ -221,11 +221,11 @@ Portal 面向一个受信管理域。平台主机能使用所有已登记的凭�
 
 ```sh
 gh repo clone gryphs/portal -- \
-  --branch v1.3.2 --depth 1
+  --branch v1.4.0 --depth 1
 cd portal
-make build VERSION=1.3.2 ARCH=amd64
+make build VERSION=1.4.0 ARCH=amd64
 ./bin/portal version
-make verify-binary VERSION=1.3.2 \
+make verify-binary VERSION=1.4.0 \
   ARCH=amd64
 ```
 
