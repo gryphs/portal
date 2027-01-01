@@ -2,7 +2,7 @@
 
 初次审查基线为 `39cbdac`，原始报告保留在提交 `c78bd63`。下文记录整改后的行为，覆盖后台采集、工具 API、功能界面、SFTP 和 Web SSH。简版见[审查摘要](SSH_AUDIT_SUMMARY.md)。
 
-**16 类固定脚本中，12 类读、4 类写。** 读写按节点实际影响划分，与 HTTP 方法无关。登录与节点权限检查通过后，读操作直接执行。所有内部写操作都按危险操作处理，展示节点、账号、影响和可展开的执行内容，用户点击一次即可确认，无需再次输入密码、动态口令或文件名。读取也可能产生登录记录、文件访问时间变化或 I/O 负载。
+**17 类固定脚本中，13 类读、4 类写。** 读写按节点实际影响划分，与 HTTP 方法无关。登录与节点权限检查通过后，读操作直接执行。所有内部写操作都按危险操作处理，展示节点、账号、影响和可展开的执行内容，用户点击一次即可确认，无需再次输入密码、动态口令或文件名。读取也可能产生登录记录、文件访问时间变化或 I/O 负载。
 
 ## 审查问题与处理结果
 
@@ -45,6 +45,7 @@
 | [服务详情](../internal/linux/unit.go) | `systemctl show -p … -- UNIT` | 限 .service 名，拒绝选项、通配符、空模板。不取环境和启动命令，缓存 1 秒。 |
 | [进程列表](../internal/linux/services.go) | `ps -eo …,comm= --sort=-pcpu` 接 `head -n 2000` | 无外部参数，不取命令行。名称可变，列表截断，缓存 1 秒。 |
 | [进程详情](../internal/linux/process.go) | `cat`、`awk` 读 /proc 下的 stat、status、io、cgroup 等，`getconf CLK_TCK` | PID 限正整数，stat 后缀只分字段。前后核对启动时间，首次点开前仍可能复用 PID。 |
+| [网络拓扑](../internal/linux/network.sh) | `ss`、`netstat`、procfs、`ip`、`conntrack`、`lsns`、`nsenter -n`、`nft`、`iptables-save`、`ip6tables-save`、`ipset save`、UFW 和 firewalld 运行查询 | 无调用方参数。按 lsns 的数字 PID 读取网络命名空间。进程名、PID、接口、地址及规则依据可能敏感。浏览器只接收流量汇总，不返回远端对端清单或原始规则。 |
 | [系统及认证日志](../internal/linux/logs.go) | `tail -n N -- FILE`，限 /var/log 下 syslog、messages、auth.log、secure | 来源枚举，1–1000 行。进入并核对物理目录，拒绝链接文件，只选普通文件。日志可能含凭据。 |
 | [日志与内核](../internal/linux/logs.go) | `journalctl -q --no-pager --output=json --output-fields=… -n N -p P --since W`，可选 `-k` 或 `-u UNIT` | 1–1000 行，优先级 0–7，时间窗 15m/1h/6h/24h/7d，受限服务名。关键词筛选和导出在浏览器，须防泄露。 |
 | [目录占用](../internal/linux/disk.go) | `du -x -B1 --max-depth=1 --null -- .` | 进入并核对指定绝对路径，排除 /proc、/sys、/dev 作为起点。显示一层仍需遍历子树。 |
