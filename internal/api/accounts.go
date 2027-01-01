@@ -40,12 +40,22 @@ type proofInput struct {
 const short = 15 * time.Second
 
 func (s *Server) accounts() {
+	s.route("POST /api/login/challenge", public, false, short, func(q *request) (any, error) {
+		if _, err := decode[struct{}](q); err != nil {
+			return nil, err
+		}
+		return s.loginPoW.issue(q.ip)
+	})
 	s.route("POST /api/login", public, false, short, func(q *request) (any, error) {
 		in, err := decode[struct {
-			Name string `json:"name"`
+			Name string     `json:"name"`
+			PoW  loginProof `json:"pow"`
 			proofInput
 		}](q)
 		if err != nil {
+			return nil, err
+		}
+		if err := s.loginPoW.consume(in.PoW, q.ip); err != nil {
 			return nil, err
 		}
 		a, token, err := s.auth.Login(in.Name, in.Password, in.Code, q.ip, q.r.UserAgent())

@@ -115,6 +115,7 @@ func TestEmbeddedReleaseAssets(t *testing.T) {
 
 func TestWorkerPolicy(t *testing.T) {
 	fixtures := fstest.MapFS{
+		"assets/login.worker-123.js":    {Data: []byte("worker")},
 		"assets/checksum.worker-123.js": {Data: []byte("worker")},
 		"assets/terminal.worker-123.js": {Data: []byte("worker")},
 		"assets/app-abc.js":             {Data: []byte("app")},
@@ -130,7 +131,11 @@ func TestWorkerPolicy(t *testing.T) {
 		if strings.Contains(policy, "'unsafe-eval'") || w.Code != 200 {
 			t.Fatal(name, policy, w.Code)
 		}
-		if name == "assets/checksum.worker-123.js" || name == "assets/terminal.worker-123.js" {
+		if name == "assets/login.worker-123.js" {
+			if !strings.HasPrefix(policy, "default-src 'none'; connect-src 'none';") || strings.Contains(policy, "eval") {
+				t.Fatal(policy)
+			}
+		} else if name == "assets/checksum.worker-123.js" || name == "assets/terminal.worker-123.js" {
 			connect := "connect-src 'none';"
 			if name == "assets/terminal.worker-123.js" {
 				connect = "connect-src data:;"

@@ -66,7 +66,7 @@ func TestAccountExpiryClosesLiveAndDetachedPTY(t *testing.T) {
 	waitFor(t, func() bool { return node.Shells.Load() == 0 && len(c.server.terminals.list(user)) == 0 })
 	client.call("POST", f.base+"/terminal/resume", first, 401)
 	client.call("GET", "session", nil, 401)
-	denied := client.call("POST", "login", map[string]string{"name": "vendor", "password": password}, 401)
+	denied := client.call("POST", "login", client.loginBody("vendor", password, ""), 401)
 	if !bytes.Contains(denied, []byte("login_failed")) {
 		t.Fatal("expired account disclosed")
 	}

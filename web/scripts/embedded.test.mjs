@@ -22,8 +22,10 @@ test('allow only release artifacts and include their bytes in the manifest diges
   }
   assert.throws(()=>checkEmbeds(base),/Incomplete/)
   file(join(assets,'terminal.worker-AbCDe_gh.js.gz'))
+  assert.throws(()=>checkEmbeds(base),/Incomplete/)
+  file(join(assets,'login.worker-AbCDe_gh.js.gz'))
   const original=checkEmbeds(base)
-  assert.equal(original.count,8)
+  assert.equal(original.count,9)
   assert.equal(checkEmbeds(base).digest,original.digest)
   writeFileSync(join(web,'index.html'),'changed')
   assert.notEqual(checkEmbeds(base).digest,original.digest)

@@ -11,7 +11,7 @@ const out=join(web,'.generated')
 const file='node_modules/@fontsource-variable/noto-sans-sc/files/noto-sans-sc-chinese-simplified-wght-normal.woff2'
 const font=await readFile(join(web,file))
 const sources=(await readdir(source,{recursive:true})).filter(n=>/\.tsx?$/.test(n)).map(n=>n.replaceAll('\\','/')).sort()
-const auth=['auth.tsx','main.tsx','admin/Enrollment.tsx','admin/Recovery.tsx','ui.tsx','api.ts']
+const auth=['auth.tsx','loginWork.ts','main.tsx','admin/Enrollment.tsx','admin/Recovery.tsx','ui.tsx','api.ts']
 const common=['Console.tsx','workspace.ts','model.ts','nodes/NodeList.tsx','nodes/Dashboard.tsx','nodes/Trend.tsx','nodes/MountTable.tsx','format.ts']
 const ops=sources.filter(n=>!auth.includes(n)&&!common.includes(n))
 for(const name of ['errors','alerts'])ops.push(relative(source,join(web,'..','internal','api',name+'.go')))

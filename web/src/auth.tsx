@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, CircleHelp, Fingerprint, KeyRound, LockKeyhole, Moon, ShieldCheck, Sun, UserRound } from 'lucide-react'
 import { APIError, api, message, post } from './api'
+import { useLoginWork } from './loginWork'
 import { PortalArt } from './PortalArt'
 import { Actions, Button, Field, IconButton, Modal, Notice, SecretInput, TextInput } from './ui'
 import type { Session } from './model'
@@ -53,6 +54,7 @@ export function AuthFrame({ light, toggle, children }: AuthFrameProps) {
 }
 
 export function Login({ onLogin, expired }: { onLogin: (s:Session) => void; expired: boolean }) {
+  const work = useLoginWork()
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
@@ -65,31 +67,34 @@ export function Login({ onLogin, expired }: { onLogin: (s:Session) => void; expi
     setBusy(true)
     setError('')
     try {
-      onLogin(await post<Session>('login', { name: name.trim(), password, code }, { quiet: true }))
+      const pow = await work.take()
+      onLogin(await post<Session>('login', { name: name.trim(), password, code, pow }, { quiet: true, verify: false }))
     } catch (err) {
       if (err instanceof APIError && err.code === 'mfa_required') setSecond(true)
       else setError(message(err))
     } finally { setBusy(false) }
   }
-  return <form onSubmit={submit} className="auth-form">
+  return <form onSubmit={submit} className="auth-form" onFocus={e => {
+    if (!busy && e.target instanceof HTMLInputElement) work.prepare()
+  }}>
     <div className="auth-title">
       <div className="auth-tag"><span/> {second ? 'TWO-FACTOR AUTHENTICATION' : 'LINUX OPERATIONS'}</div>
       <h1>{second ? '两步验证' : '登录 Portal'}</h1>
       <p>{second ? '使用验证器动态口令或一次性恢复码完成登录。' : '使用平台账号进入多节点运维工作台'}</p>
     </div>
     {second ? <Field label="动态口令或恢复码">
-      <TextInput autoFocus required icon={Fingerprint} placeholder="输入验证码" value={code} autoComplete="one-time-code" onChange={e => setCode(e.target.value.trim())} maxLength={64}/>
+      <TextInput readOnly={busy} autoFocus required icon={Fingerprint} placeholder="输入验证码" value={code} autoComplete="one-time-code" onChange={e => setCode(e.target.value.trim())} maxLength={64}/>
     </Field> : <>
       <Field label="账号">
-        <TextInput icon={UserRound} placeholder="输入平台账号" autoComplete="username" required value={name} onChange={e => setName(e.target.value)} maxLength={40} autoCapitalize="off" spellCheck={false}/>
+        <TextInput readOnly={busy} icon={UserRound} placeholder="输入平台账号" autoComplete="username" required value={name} onChange={e => setName(e.target.value)} maxLength={40} autoCapitalize="off" spellCheck={false}/>
       </Field>
       <Field label="密码">
-        <SecretInput icon={LockKeyhole} placeholder="输入密码" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)}/>
+        <SecretInput readOnly={busy} icon={LockKeyhole} placeholder="输入密码" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)}/>
       </Field>
     </>}
     {error ? <Notice tone="error">{error}</Notice> : expired && !second && <Notice tone="warning">会话已结束，请重新登录。</Notice>}
     <Button type="submit" busy={busy} size="lg" variant="primary">{second ? '验证并登录' : '登录'}{!busy && <ArrowRight/>}</Button>
-    {second && <Button variant="ghost" icon={ArrowLeft} onClick={() => { setSecond(false); setError(''); setCode('') }}>返回账号登录</Button>}
+    {second && <Button disabled={busy} variant="ghost" icon={ArrowLeft} onClick={() => { setSecond(false); setError(''); setCode('') }}>返回账号登录</Button>}
   </form>
 }
 

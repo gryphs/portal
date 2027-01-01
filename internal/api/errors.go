@@ -17,11 +17,12 @@ import (
 )
 
 var (
-	errInput  = errors.New("invalid request")
-	errOrigin = errors.New("origin rejected")
-	errCSRF   = errors.New("CSRF rejected")
-	errTicket = errors.New("invalid ticket")
-	errChange = errors.New("password change required")
+	errInput      = errors.New("invalid request")
+	errOrigin     = errors.New("origin rejected")
+	errCSRF       = errors.New("CSRF rejected")
+	errLoginProof = errors.New("invalid login proof")
+	errTicket     = errors.New("invalid ticket")
+	errChange     = errors.New("password change required")
 )
 
 type problem struct {
@@ -50,6 +51,8 @@ func describe(err error) problem {
 		return problem{403, "mfa_policy", "平台策略要求此账号绑定两步验证"}
 	case is(identity.ErrAuthenticator):
 		return problem{401, "authenticator", "请输入验证器最新的 6 位动态口令。已使用的口令需等下一轮刷新"}
+	case is(errLoginProof):
+		return problem{403, "login_proof", "登录安全验证已失效，请重新提交"}
 	case is(identity.ErrAuth):
 		return problem{401, "login_failed", "账号、密码或动态口令不正确"}
 	case is(identity.ErrMFA):

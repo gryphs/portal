@@ -46,7 +46,7 @@ func TestRenameAccountAPI(t *testing.T) {
 	c.call("PUT", path, map[string]any{"name": "auditor", "revision": session.Profile.Revision}, 204)
 	c.call("GET", "session", nil, 200)
 	viewer.call("GET", "session", nil, 401)
-	viewer.call("POST", "login", map[string]string{"name": "reviewer", "password": newPassword}, 401)
+	viewer.call("POST", "login", viewer.loginBody("reviewer", newPassword, ""), 401)
 	renamed := viewer.login("auditor", newPassword)
 	if renamed.Profile.ID != profile.ID || renamed.Profile.Role != identity.Viewer || renamed.Profile.Revision != session.Profile.Revision+1 {
 		t.Fatal("mismatched member identity after rename")

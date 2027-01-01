@@ -29,7 +29,7 @@ func TestForcedEnrollmentCannotReachOperationalRoutes(t *testing.T) {
 	withMFA := func(code string) {
 		t.Helper()
 		var session identity.Session
-		if err := json.Unmarshal(c.call("POST", "login", map[string]string{"name": "admin", "password": loginPassword, "code": code}, 200), &session); err != nil {
+		if err := json.Unmarshal(c.call("POST", "login", c.loginBody("admin", loginPassword, code), 200), &session); err != nil {
 			t.Fatal(err)
 		}
 		c.csrf = session.CSRF
@@ -59,7 +59,7 @@ func TestForcedEnrollmentCannotReachOperationalRoutes(t *testing.T) {
 	pass["password"] = loginPassword + "2"
 	_, codes = enroll()
 	var session identity.Session
-	if err := json.Unmarshal(c.call("POST", "login", map[string]string{"name": "other", "password": loginPassword + "2", "code": codes[0]}, 200), &session); err != nil {
+	if err := json.Unmarshal(c.call("POST", "login", c.loginBody("other", loginPassword+"2", codes[0]), 200), &session); err != nil {
 		t.Fatal(err)
 	}
 	if session.Profile.Restricted() {

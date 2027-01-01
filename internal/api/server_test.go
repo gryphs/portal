@@ -156,7 +156,7 @@ func (c *testClient) callWithApproval(method, path string, data any, status int,
 
 func (c *testClient) login(name, pass string) identity.Session {
 	c.t.Helper()
-	b := c.call("POST", "login", map[string]string{"name": name, "password": pass}, 200)
+	b := c.call("POST", "login", c.loginBody(name, pass, ""), 200)
 	var a identity.Session
 	if err := json.Unmarshal(b, &a); err != nil {
 		c.t.Fatal(err)
@@ -182,7 +182,7 @@ func TestAuthBoundary(t *testing.T) {
 	c.origin = "https://bad.example"
 	c.call("POST", "login", nil, 403)
 	c.origin = testURL
-	c.call("POST", "login", map[string]any{"name": "admin", "password": "bad"}, 401)
+	c.call("POST", "login", c.loginBody("admin", "bad", ""), 401)
 	c.call("POST", "login", map[string]any{"name": "admin", "password": loginPassword, "role": "admin"}, 400)
 	s := c.login("admin", loginPassword)
 	c.identity = "stale-tab"

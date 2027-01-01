@@ -47,6 +47,7 @@ type Server struct {
 	closed    bool
 	wg        sync.WaitGroup
 	slots     chan struct{}
+	loginPoW  *loginWork
 	tickets   ticketStore
 	approvals approvalStore
 	disks     diskCache
@@ -56,7 +57,7 @@ type Server struct {
 
 func New(parent context.Context, cfg Config) (*Server, error) {
 	ctx, cancel := context.WithCancel(parent)
-	s := &Server{cfg: cfg, auth: identity.New(cfg.DB), nodes: inventory.New(cfg.DB, cfg.SSH), ctx: ctx, cancel: cancel,
+	s := &Server{cfg: cfg, loginPoW: newLoginWork(), auth: identity.New(cfg.DB), nodes: inventory.New(cfg.DB, cfg.SSH), ctx: ctx, cancel: cancel,
 		mux: http.NewServeMux(), slots: make(chan struct{}, 128), locks: make(map[string]bool)}
 	sampler, err := monitor.StartPersistent(ctx, s.nodes, cfg.DB)
 	if err != nil {
@@ -88,6 +89,7 @@ func (s *Server) sweep() {
 		case <-ticker.C:
 			s.auth.Sweep()
 			s.nodes.Sweep()
+			s.loginPoW.clean()
 			s.tickets.clean()
 			s.approvals.clean()
 			s.disks.clean()
@@ -344,6 +346,8 @@ func (s *Server) route(pattern string, p permission, proof bool, timeout time.Du
 		q.r = r.WithContext(ctx)
 		limit := int64(128 << 10)
 		switch pattern {
+		case "POST /api/login/challenge", "POST /api/login":
+			limit = 8 << 10
 		case "POST /api/workspaces":
 			limit = 16 << 10
 		case "POST /api/hosts/{host}/files", "POST /api/hosts/{host}/files/preview":
