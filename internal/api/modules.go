@@ -242,6 +242,14 @@ func (s *Server) modules() {
 			return nil, linux.ChangeJail(c, a, q.ip)
 		})
 	})
+	s.route("GET "+base+"network", hostTool, false, 30*time.Second, func(q *request) (any, error) {
+		if q.r.URL.RawQuery != "" {
+			return nil, errInput
+		}
+		return s.execute(q, operation{access: linux.Read}, func(_ context.Context, c *remote.Tools, _ inventory.Host) (any, error) {
+			return linux.Network(c)
+		})
+	})
 	s.route("GET "+base+"firewall", hostTool, false, 25*time.Second, func(q *request) (any, error) {
 		return s.execute(q, operation{access: linux.Read}, func(_ context.Context, c *remote.Tools, _ inventory.Host) (any, error) {
 			return linux.Firewall(c)

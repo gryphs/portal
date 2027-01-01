@@ -64,6 +64,10 @@ type ProcessDetails struct {
 	Service     string   `json:"service"`
 }
 
+func processVersion(pid, start, boot string) string {
+	return digest([]byte(strings.Join([]string{pid, start, boot}, "\x00")))
+}
+
 func InspectProcess(r Runner, pid, expected string) (ProcessDetails, error) {
 	id, err := strconv.ParseUint(pid, 10, 31)
 	if err != nil || id == 0 || strconv.FormatUint(id, 10) != pid || expected != "" && !IsSHA256(expected) {
@@ -85,7 +89,7 @@ func InspectProcess(r Runner, pid, expected string) (ProcessDetails, error) {
 	if len(begin) != 4 || len(end) != 4 || counter(begin[0]) == nil {
 		return ProcessDetails{}, ErrFormat
 	}
-	version := digest([]byte(strings.Join([]string{pid, begin[0], strings.TrimSpace(parts[6])}, "\x00")))
+	version := processVersion(pid, begin[0], strings.TrimSpace(parts[6]))
 	if begin[0] != end[0] || expected != "" && expected != version {
 		return ProcessDetails{}, ErrProcessChanged
 	}

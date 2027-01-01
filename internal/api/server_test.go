@@ -233,6 +233,8 @@ func fixtureCommand(cmd string, in io.Reader, out, stderr io.Writer) uint32 {
 	case strings.Contains(cmd, "portal:service-change"):
 	case strings.Contains(cmd, "portal:system-log"):
 		io.WriteString(out, "log line\n")
+	case strings.Contains(cmd, "portal:network"):
+		io.WriteString(out, sshtest.Network())
 	case strings.Contains(cmd, "portal:firewall"):
 		io.WriteString(out, "22\x00ufw\x00Status: active\n443/tcp ALLOW IN Anywhere\n")
 	case strings.Contains(cmd, "portal:disk"):
@@ -281,7 +283,7 @@ func TestHostRouting(t *testing.T) {
 	c.login("admin", loginPassword)
 	h := c.addHost(node)
 	base := "hosts/" + h.ID
-	for _, p := range []string{"hosts", "metrics", "metrics?range=24h", "metrics?range=7d", base, base + "/metrics?range=24h", base + "/services", base + "/logs?source=system&limit=10&priority=7", base + "/firewall", base + "/files?path=/"} {
+	for _, p := range []string{"hosts", "metrics", "metrics?range=24h", "metrics?range=7d", base, base + "/metrics?range=24h", base + "/services", base + "/logs?source=system&limit=10&priority=7", base + "/firewall", base + "/network", base + "/files?path=/"} {
 		data := c.call("GET", p, nil, 200)
 		if bytes.Contains(data, []byte(sshtest.Password)) {
 			t.Fatal("credential in API")
@@ -339,7 +341,7 @@ func TestViewerCannotOperate(t *testing.T) {
 		t.Fatal("viewer received security summary")
 	}
 	c.call("GET", base, nil, 200)
-	for _, p := range []string{"members", "system", "audit", "hosts/unknown", "hosts/unknown/metrics?range=7d", base + "/files?path=/", base + "/security", base + "/security/probe", base + "/services", base + "/services/detail?name=nginx.service", base + "/processes/detail?pid=1", base + "/logs", base + "/terminal"} {
+	for _, p := range []string{"members", "system", "audit", "hosts/unknown", "hosts/unknown/metrics?range=7d", base + "/files?path=/", base + "/network", base + "/security", base + "/security/probe", base + "/services", base + "/services/detail?name=nginx.service", base + "/processes/detail?pid=1", base + "/logs", base + "/terminal"} {
 		c.call("GET", p, nil, 403)
 	}
 	for _, p := range []string{"hosts", "hosts/probe", base + "/firewall", base + "/security/probe", base + "/terminal/ticket"} {

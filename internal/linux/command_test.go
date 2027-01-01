@@ -144,6 +144,7 @@ func TestCatalogueIntegrity(t *testing.T) {
 		{command(diskUsage, "/"), duScript, Scan, 0},
 		{command(largeFiles, "/tmp", "1"), largeScript, Scan, 0},
 		{command(security), securityScript, Inspection, 0},
+		{command(network), networkScript, Inspection, 0},
 		{command(securityProbe), probeScript, Inspection, 0},
 		{command(jailChange, "maxretry", "5", "4"), jailWrite, Mutation, 0},
 		{command(firewall), firewallRead, Inspection, 0},
