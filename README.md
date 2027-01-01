@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/gryphs/portal/releases/tag/v1.3.0"><strong>下载 v1.3.0</strong></a> ·
+  <a href="https://github.com/gryphs/portal/releases/tag/v1.3.1"><strong>下载 v1.3.1</strong></a> ·
   <a href="#安装与运行">安装</a> ·
   <a href="docs/PREVIEW.md">截图导览</a> ·
   <a href="#文档索引">手册</a>
@@ -33,10 +33,10 @@ Go 程序内嵌 React 控制台、字体、终端解压和文件校验模块，�
 
 ### 下载与校验
 
-在 [v1.3.0 发布页](https://github.com/gryphs/portal/releases/tag/v1.3.0) 下载 [portal](https://github.com/gryphs/portal/releases/download/v1.3.0/portal) 和 [portal.sha256](https://github.com/gryphs/portal/releases/download/v1.3.0/portal.sha256)，放在同一空目录。也可在已登录 GitHub CLI 的机器上执行以下命令。
+在 [v1.3.1 发布页](https://github.com/gryphs/portal/releases/tag/v1.3.1) 下载 [portal](https://github.com/gryphs/portal/releases/download/v1.3.1/portal) 和 [portal.sha256](https://github.com/gryphs/portal/releases/download/v1.3.1/portal.sha256)，放在同一空目录。也可在已登录 GitHub CLI 的机器上执行以下命令。
 
 ```sh
-gh release download v1.3.0 \
+gh release download v1.3.1 \
   --repo gryphs/portal \
   --pattern portal \
   --pattern portal.sha256
@@ -48,10 +48,10 @@ gh release download v1.3.0 \
 sha256sum -c portal.sha256
 ```
 
-确认显示 `portal: OK`，并通过可信渠道核对预期摘要。校验不符时停止安装。v1.3.0 的 Linux amd64 程序约 21.7 MiB，SHA-256 如下。
+确认显示 `portal: OK`，并通过可信渠道核对预期摘要。校验不符时停止安装。v1.3.1 的 Linux amd64 程序约 21.7 MiB，SHA-256 如下。
 
 ```text
-6f05baa744b7da24bd8bb55dae6f91915c9ac290fb22e827ca599d91443f5371
+8903dfb0140303b87a51f20d3b0e575984ca151141507723469a37fa26d4eb2b
 ```
 
 ```sh
@@ -67,7 +67,7 @@ chmod 0755 ./portal
 sudo ./portal upgrade
 ```
 
-升级到 1.3.0 后用现有账号重新登录。可在「平台设置 → 账号与安全」修改自己的账号名。修改完成后，该账号的所有登录、SSH 终端和文件传输会断开，随后可用新账号名和现有凭据重新登录。[修改账号名](docs/ACCESS.md#修改账号名)
+升级到 1.3.1 后，请刷新已打开的登录页，用现有账号重新登录。浏览器会在填写登录信息时自动完成[工作量证明（PoW）](docs/ACCESS.md#登录时的自动验证)，无需额外操作或外部服务。直接调用登录接口的客户端需按[新流程](docs/ARCHITECTURE.md#入口与权限)获取并提交一次性证明。
 
 如需在升级时设置域名，可加上 `--proxy-domain=portal.example.com`，请替换为实际域名。Portal 始终监听 `127.0.0.1:11888`。同机代理用域名证书提供 HTTPS 443，保留外部 Host 和 Origin，转发 WebSocket 升级请求，回源到 **`https://127.0.0.1:11888`**。直连网段限制不会筛选代理背后的浏览器，请在代理处限制来源。[查看 Nginx 配置、证书与多域名示例](docs/DEPLOYMENT.md#本机反向代理)
 
@@ -220,11 +220,11 @@ Portal 面向一个受信管理域。平台主机能使用所有已登记的凭�
 
 ```sh
 gh repo clone gryphs/portal -- \
-  --branch v1.3.0 --depth 1
+  --branch v1.3.1 --depth 1
 cd portal
-make build VERSION=1.3.0 ARCH=amd64
+make build VERSION=1.3.1 ARCH=amd64
 ./bin/portal version
-make verify-binary VERSION=1.3.0 \
+make verify-binary VERSION=1.3.1 \
   ARCH=amd64
 ```
 
